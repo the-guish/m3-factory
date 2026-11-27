@@ -1,0 +1,165 @@
+# AWS deployment: overview
+
+m3-factory runs coding agents as batch tasks on Amazon EKS. A task runs Claude Code alone, and ends
+with a result and a branch.
+
+## Goals
+
+1. **The agent holds no secret.** The agent sees placeholders. A credential proxy outside its
+   VM adds the real credentials.
+2. **One VM per part.** Every part runs in an EKS pod on AWS Fargate. Fargate runs each pod in a
+   VM of its own, with its own kernel.
+3. **TLS on every hop.** The parts talk over HTTPS. A private CA signs the certificates of the
+   internal services.
+4. **One task, one sandbox.** A task gets a fresh sandbox. The sandbox ends with the task.
+
+## The parts
+
+Each part is its own pod, so each runs in its own VM.
+
+| part | kind | what it runs | what it holds |
+|---|---|---|---|
+| `task-queue` | Deployment | the task queue ([components.md](../../architecture/components.md)) | the tasks, their results, the hashes of the admin's and the workers' tokens |
+| `worker` | Deployment | the task loop and NeMo Fabric's SDK | its token for the task queue |
+| `openshell-gateway` | Deployment, from OpenShell's Helm chart | the OpenShell gateway, with the `kubernetes` compute driver | the sandbox policies, and a provider per task |
+| `sandbox-<task>` | one pod per task, created by the gateway | the OpenShell supervisor and the workload: Fabric's runtime, the adapter `nvidia.fabric.claude`, Claude Code | placeholders |
+| `cred-proxy` | Deployment, 2 replicas or more | Envoy, as a reverse proxy | the TLS certificate of `cred-proxy` |
+| `cred-authz` | Deployment, 2 replicas or more | the authorization service of Envoy (`ext_authz`) | the Anthropic API key, the GitHub App's private key, the task tokens |
+
+- The Agent Sandbox controller (kubernetes-sigs/agent-sandbox) runs beside the gateway. The
+  gateway's `kubernetes` driver needs it.
+- A Fargate profile selects every namespace of m3-factory.
+- `cred-authz` reads its secrets from AWS Secrets Manager, through its `SecretSource` adapter for
+  AWS and EKS Pod Identity ([ports-and-adapters.md](../../architecture/ports-and-adapters.md)).
+
+```
+ task-queue ──► worker ───────► openshell-gateway ──creates──► sandbox-<task>
+          │  Fabric SDK                                         │  supervisor
+          │  task token ──► cred-authz                           │  workload: Fabric runtime,
+          │                    ▲                                │            Claude Code
+          ▼                    │ ext_authz                      │
+   task-queue (results)    cred-proxy (Envoy) ◄─────HTTPS───────┘
+                               │
+                               └──HTTPS──► api.anthropic.com, github.com, api.github.com
+```
+
+## A task
+
+1. The worker claims a task from the task queue. A task names a repository, a base branch, a
+   prompt and a deadline.
+2. The worker asks `cred-authz` for a task token. The token names the task and its repository, and
+   expires at the deadline.
+3. The worker creates an OpenShell provider for the task, with the task token as its credential.
+4. The worker runs the task with Fabric's environment calls: `prepare_environment`, then
+   `start_runtime_in`, then `release_environment`. The environment is an OpenShell sandbox with the
+   task's provider attached.
+5. Inside the sandbox, Fabric's runtime starts Claude Code through the adapter. Claude Code
+   clones the repository, works, and pushes a branch, all through `cred-proxy`.
+6. Fabric returns the invocation result. The worker reports it to the task queue.
+7. The worker deletes the task token and the provider. The gateway deletes the sandbox.
+
+Fabric's OpenShell environment returns a buffered result. A task reports its result when it
+ends.
+
+## Credentials
+
+The agent sees only the task token's placeholder, such as `openshell:resolve:env:TASK_TOKEN`. The
+supervisor puts the real task token in the request's `x-task-token` header, on requests to
+`cred-proxy` alone.
+
+`cred-proxy` checks each request with `cred-authz`. `cred-authz` reads the task token, picks the
+route's credential, and returns the header that Envoy adds to the request.
+
+| route on `cred-proxy` | upstream | credential added |
+|---|---|---|
+| `/anthropic/` | `https://api.anthropic.com` | the Anthropic API key, in `x-api-key` |
+| `/git/github.com/` | `https://github.com` | a GitHub App token for the task's repository, in `Authorization` as Basic `x-access-token:<token>` |
+| `/github-api/` | `https://api.github.com` | the same GitHub App token, in `Authorization` as Bearer |
+
+- `cred-authz` mints a GitHub App installation token per task. The token reaches the task's
+  repository alone, and expires within an hour.
+- A route accepts only its task's paths. `/git/github.com/` and `/github-api/` accept only the
+  repository the task token names.
+- `cred-authz` refuses a request without a valid task token. Envoy answers it with 403.
+- Envoy logs each request with its task, route, method, path and status.
+
+The workload points each client at `cred-proxy`:
+
+| client | setting |
+|---|---|
+| Claude Code | `ANTHROPIC_BASE_URL=https://cred-proxy.m3.internal/anthropic` |
+| git | `url."https://cred-proxy.m3.internal/git/github.com/".insteadOf https://github.com/` |
+| GitHub's REST API | base URL `https://cred-proxy.m3.internal/github-api` |
+
+Clients with a fixed address, such as `gh`, have no route. A new client gets a route of its own.
+
+## TLS
+
+The private CA is an AWS Private CA. cert-manager, with the AWS Private CA issuer, signs the
+certificates of `cred-proxy` and `cred-authz`, and renews them.
+
+| hop | TLS | trusted through |
+|---|---|---|
+| workload → supervisor | OpenShell's local channel; the supervisor terminates the workload's TLS | OpenShell's generated trust bundle |
+| supervisor → `cred-proxy` | HTTPS, with the certificate of `cred-proxy` | the private CA, in the supervisor's `additional_ca_bundle` |
+| `cred-proxy` → `cred-authz` | gRPC over TLS | the private CA, in Envoy's cluster for `cred-authz` |
+| `cred-proxy` → upstream | public TLS | the system's roots |
+
+The supervisor reads the private CA from the gateway's configuration:
+
+```toml
+[openshell.supervisor.network]
+additional_ca_bundle = "/etc/openshell/certs/m3-private-ca.pem"
+```
+
+`cred-proxy` listens on HTTPS alone. A change of the CA restarts the sandboxes, since the
+supervisor reads the bundle as it starts.
+
+## Network
+
+Fargate pods take their security groups from a `SecurityGroupPolicy`. The security groups are
+the fence between the pods.
+
+| security group | pods | outbound allowed |
+|---|---|---|
+| `sandbox-sg` | `sandbox-<task>` | `cred-proxy-sg` on 443, the gateway's supervisor port, DNS |
+| `cred-proxy-sg` | `cred-proxy` | `cred-authz-sg` on its gRPC port, the internet on 443 |
+| `cred-authz-sg` | `cred-authz` | Secrets Manager and GitHub's API on 443 |
+| `worker-sg` | `worker` | the task queue, the gateway and `cred-authz` |
+| `gateway-sg` | `openshell-gateway` | the Kubernetes API |
+
+- The sandbox reaches the internet only through `cred-proxy`. OpenShell's policy allows
+  `cred-proxy.m3.internal` alone, with its addresses in `allowed_ips`.
+- Secrets Manager has a VPC endpoint. The other outbound traffic leaves through a
+  NAT gateway.
+
+## Open
+
+- **OpenShell on Fargate.** A sandbox needs Landlock ABI 3 (Linux 6.2) and seccomp user
+  notification, and fails closed without them. AWS does not publish Fargate's kernel, so a first
+  sandbox on Fargate settles it.
+- **NetworkPolicy on Fargate.** OpenShell's `kubernetes` driver fences a sandbox with a
+  NetworkPolicy. The VPC CNI does not enforce NetworkPolicy on Fargate, so the security groups
+  replace it.
+- **Fabric's OpenShell environment for Claude.** Fabric's docs show OpenShell with the Hermes
+  harness alone. The first task on OpenShell checks the Claude adapter there.
+- **The supervisor's placement.** OpenShell's docs describe the supervisor's channel on
+  Kubernetes over TCP. The pod layout of the supervisor and the workload comes from the driver.
+- **NeMo Relay.** Relay sets `ANTHROPIC_BASE_URL` for its own gateway. Enabling Relay chains it
+  before `cred-proxy`.
+
+## Sources
+
+- [OpenShell: architecture](https://docs.nvidia.com/openshell/latest/about/architecture.md)
+- [OpenShell: providers](https://docs.nvidia.com/openshell/latest/how-it-works/providers/overview.md)
+- [OpenShell: network rules](https://docs.nvidia.com/openshell/latest/how-it-works/policies/network-rules.md)
+- [OpenShell: runtimes](https://docs.nvidia.com/openshell/latest/how-it-works/sandboxes/runtimes.md)
+- [OpenShell: support matrix](https://docs.nvidia.com/openshell/latest/about/support-matrix.md)
+- [OpenShell: Kubernetes setup](https://docs.nvidia.com/openshell/latest/kubernetes/setup.md)
+- [NeMo Fabric: Python SDK](https://docs.nvidia.com/nemo/fabric/latest/sdk/python-sdk.md)
+- [NeMo Fabric: environments](https://docs.nvidia.com/nemo/fabric/latest/sdk/environments-and-shared-services.md)
+- [NeMo Fabric: Claude Code adapter](https://docs.nvidia.com/nemo/fabric/latest/integrations/harness-integrations/claude-code.md)
+- [Amazon EKS: Fargate](https://docs.aws.amazon.com/eks/latest/userguide/fargate.html)
+- [Amazon EKS: security groups for pods](https://docs.aws.amazon.com/eks/latest/best-practices/sgpp.html)
+- [Envoy: external authorization](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/ext_authz_filter)
+- [cert-manager: AWS Private CA issuer](https://github.com/cert-manager/aws-privateca-issuer)
