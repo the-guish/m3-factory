@@ -1,6 +1,6 @@
 # Components
 
-m3-factory has five components, each built from a Dockerfile of its own. A component in Python
+m3-factory has six components, each built from a Dockerfile of its own. A component in Python
 uses Python 3.12 and `uv`.
 
 | component | folder | language | role |
@@ -10,6 +10,7 @@ uses Python 3.12 and `uv`.
 | sandbox | `components/sandbox/` | a Dockerfile alone | the image of the workload inside an OpenShell sandbox |
 | tools | `components/tools/` | Python, FastAPI and MCP | serves operations to the agent, as MCP tools and as an HTTP API |
 | reverse proxy | `components/cred-proxy/`, `components/cred-authz/` | Envoy with Lua; Python for `cred-authz` | adds the credentials to the agent's requests |
+| console | `components/console/` | HTML, CSS and JavaScript | shows the queues, the tasks, their graph, results and logs to people |
 
 The components share the library `m3-core`, with the models and the ports. Each port has adapters,
 in packages of their own ([ports-and-adapters.md](ports-and-adapters.md)).
@@ -152,6 +153,15 @@ The reverse proxy adds the credentials to the agent's requests, as
 `cred-authz` also mints the task tokens. The worker asks for a token as a run starts, and
 revokes the token as the run ends.
 
+## Console
+
+The console is the interface for people. It shows the queues, the tasks, the graph of a flow's
+tasks, and each task's result and logs.
+
+- The console is a mock, with fixed data. [components/console/README.md](../../components/console/README.md)
+  lists the endpoints and the data that it needs from the task queue.
+- The console is static files, served by its own image.
+
 ## Folders
 
 ```
@@ -168,6 +178,7 @@ components/
   tools/        Dockerfile, pyproject.toml, src/
   cred-proxy/   Dockerfile, envoy.yaml, lua/
   cred-authz/   Dockerfile, pyproject.toml, src/
+  console/      Dockerfile, static/: the console, a mock for now
 deploy/
   compose/      compose.yaml, the OpenShell gateway's configuration, a script for a local CA
   aws/          the EKS manifests, and images/: the AWS images of the task queue, the worker
