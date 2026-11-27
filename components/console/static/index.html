@@ -5,6 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>m3 console</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="themes.css">
+  <script>
+    // Apply the theme before the first paint: ?theme= wins, then the saved choice.
+    (function () {
+      var t = new URLSearchParams(location.search).get("theme");
+      try { t = t || localStorage.getItem("m3-theme"); } catch (e) {}
+      if (t && t !== "studio") document.documentElement.dataset.theme = t;
+    })();
+  </script>
 </head>
 <body>
   <aside class="rail">
@@ -13,7 +22,9 @@
       <a href="#/" data-top="queues">Queues</a>
       <a href="#/graph" data-top="graph">Task graph</a>
       <a href="#/workers" data-top="workers">Workers</a>
+      <a href="#/themes" data-top="themes">Themes</a>
     </nav>
+    <label class="themepick">Theme <select id="theme"></select></label>
     <div class="mockflag">Mock data. No server.</div>
   </aside>
   <main id="view"></main>

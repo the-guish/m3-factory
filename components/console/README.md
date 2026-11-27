@@ -22,10 +22,32 @@ The console then serves at `http://localhost:8080`. The Dockerfile serves the sa
 | Task | `#/tasks/<id>` | the inputs, the lease or the result, the timeline of states, and three logs: the worker's, the sandbox's and `cred-proxy`'s requests |
 | Task graph | `#/graph?flow=<flow>` | a flow's tasks as a graph; a task picked in the graph shows its result and its last log lines |
 | Workers | `#/workers` | each worker's source, its task in hand, and its last poll or heartbeat |
+| Themes | `#/themes` | each theme, on a live preview of the graph |
 
 - The console is static: HTML, CSS and JavaScript modules, with no build step.
 - A screen's state lives in its route. A link to a screen opens the same view.
-- The console follows the system's light or dark theme.
+- The base theme follows the system's light or dark mode.
+
+## Themes
+
+The console has seven themes. The picker under the menu chooses one, and the browser keeps the
+choice; `?theme=<name>` in the address opens one.
+
+| theme | look | graph |
+|---|---|---|
+| `studio` | the base theme, light or dark with the system | curved edges, 8px corners |
+| `telemetry` | deep navy, a cyan accent, monospace labels, a dot grid | square edges with round bends, handles, flowing live edges |
+| `ember` | charcoal with a coral glow, warm and rounded | curved edges, 14px corners |
+| `neon` | glass panels on near-black, violet handles, a teal button | curved edges, handles, flowing live edges |
+| `schematic` | paper and ink, square corners, thick rules, hard shadows | square edges, mint header bands |
+| `amber` | cream paper, honey accents, soft rounded cards | curved edges, 18px corners |
+| `clean` | white, electric blue, large type, faint dots | straight edges, handles |
+
+- Each theme draws on one family of styles among node-based tools, from React Flow's showcase.
+  A theme copies no product's name, logo or assets.
+- A theme's colours, fonts and corners are tokens in `static/themes.css`. Its edge routing and
+  node shape are in `THEMES`, in `static/app.js`.
+- A theme names its fonts with system fallbacks, and loads no font from the network.
 
 ## Open
 

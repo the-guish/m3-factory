@@ -4,6 +4,50 @@ const STATES = ["waiting", "queued", "leased", "finished", "delivered"];
 const byId = Object.fromEntries(tasks.map((t) => [t.id, t]));
 const view = document.getElementById("view");
 
+// The parts of a theme that CSS cannot reach: how the graph routes its edges and shapes its
+// nodes. The colours, fonts and corners live in style.css ("studio") and themes.css.
+//   edge:    "bezier" | "step" (square, with corners of radius `bend`) | "straight"
+//   rx:      the corner radius of a node
+//   head:    a header band on each node
+//   handles: a dot where an edge meets a node
+//   animate: dashes that run along the edges into a leased task
+export const THEMES = {
+  studio:    { label: "Studio",    note: "The base theme. Follows the system's light or dark mode.", edge: "bezier", rx: 8, head: false, handles: false, animate: false },
+  telemetry: { label: "Telemetry", note: "Deep navy, cyan signal, monospace labels, dot grid, square-routed edges.", edge: "step", bend: 8, rx: 4, head: false, handles: true, animate: true },
+  ember:     { label: "Ember",     note: "Charcoal with a coral glow; rounded and warm, for investigation canvases.", edge: "bezier", rx: 14, head: false, handles: false, animate: false },
+  neon:      { label: "Neon",      note: "Glass panels on near-black, violet handles, live edges that flow.", edge: "bezier", rx: 16, head: false, handles: true, animate: true },
+  schematic: { label: "Schematic", note: "Paper and ink: square corners, thick rules, hard shadows, mint headers.", edge: "step", bend: 0, rx: 0, head: true, handles: false, animate: false },
+  amber:     { label: "Amber",     note: "Cream paper, honey accents, soft rounded cards: a friendly desktop app.", edge: "bezier", rx: 18, head: false, handles: false, animate: false },
+  clean:     { label: "Clean",     note: "Crisp white, electric blue, large type, faint dots: enterprise SaaS.", edge: "straight", rx: 12, head: false, handles: true, animate: false },
+};
+const themeId = () => (THEMES[document.documentElement.dataset.theme] ? document.documentElement.dataset.theme : "studio");
+const theme = () => THEMES[themeId()];
+
+function setTheme(id) {
+  if (id === "studio") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = id;
+  try { localStorage.setItem("m3-theme", id); } catch (e) {}
+  route();
+}
+
+const picker = document.getElementById("theme");
+picker.innerHTML = Object.entries(THEMES).map(([id, t]) => `<option value="${id}">${t.label}</option>`).join("");
+picker.value = themeId();
+picker.onchange = () => setTheme(picker.value);
+
+function edgePath(x1, y1, x2, y2) {
+  const th = theme();
+  const mx = (x1 + x2) / 2;
+  if (th.edge === "straight") return `M${x1},${y1} L${x2},${y2}`;
+  if (th.edge === "step") {
+    const r = Math.min(th.bend ?? 0, Math.abs(y2 - y1) / 2, Math.abs(mx - x1));
+    if (r === 0 || y1 === y2) return `M${x1},${y1} H${mx} V${y2} H${x2}`;
+    const dy = y2 > y1 ? 1 : -1;
+    return `M${x1},${y1} H${mx - r} Q${mx},${y1} ${mx},${y1 + dy * r} V${y2 - dy * r} Q${mx},${y2} ${mx + r},${y2} H${x2}`;
+  }
+  return `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
+}
+
 // ---------- helpers ----------
 
 const esc = (v) =>
@@ -210,14 +254,16 @@ function graphScreen() {
   const list = tasks.filter((t) => t.flow === flow);
   const sel = byId[p.sel];
   const { pos, W, H, width, height } = layout(list);
+  const th = theme();
 
   const edges = list
     .flatMap((t) =>
       t.after.map((a) => {
         const s = pos[a], e = pos[t.id];
-        const x1 = s.x + W, y1 = s.y + H / 2, x2 = e.x, y2 = e.y + H / 2, mx = (x1 + x2) / 2;
+        const x1 = s.x + W, y1 = s.y + H / 2, x2 = e.x - (th.handles ? 4 : 0), y2 = e.y + H / 2;
         const hot = sel && (sel.id === a || sel.id === t.id);
-        return `<path class="edge ${hot ? "hot" : ""}" d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}" marker-end="url(#arrow)"/>`;
+        const live = th.animate && t.state === "leased";
+        return `<path class="edge ${hot ? "hot" : ""} ${live ? "live" : ""}" d="${edgePath(x1, y1, x2, y2)}" ${th.handles ? "" : 'marker-end="url(#arrow)"'}/>`;
       })
     )
     .join("");
@@ -226,11 +272,13 @@ function graphScreen() {
     .map((t) => {
       const { x, y } = pos[t.id];
       return `<g class="node s-${t.state} ${outcome(t)} ${sel?.id === t.id ? "sel" : ""}" data-id="${t.id}" transform="translate(${x},${y})">
-        <rect width="${W}" height="${H}" rx="8"/>
-        <rect class="stripe" width="5" height="${H}" rx="2"/>
-        <text x="16" y="24" class="nid">${t.id}</text>
-        <text x="16" y="44" class="nstate">${t.state}${t.result?.error ? " · error" : ""}${t.state === "leased" ? ` · ${t.worker}` : ""}</text>
-        ${t.state === "leased" ? `<circle class="pulse" cx="${W - 16}" cy="18" r="5"/>` : ""}
+        <rect class="body" width="${W}" height="${H}" rx="${th.rx}"/>
+        ${th.head ? `<rect class="head" x="1" y="1" width="${W - 2}" height="26"/><line x1="0" y1="27" x2="${W}" y2="27" class="rule"/>` : ""}
+        <rect class="stripe" width="5" height="${H}" rx="${Math.min(2, th.rx)}"/>
+        <text x="16" y="${th.head ? 19 : 24}" class="nid">${t.id}</text>
+        <text x="16" y="${th.head ? 48 : 44}" class="nstate">${t.state}${t.result?.error ? " · error" : ""}${t.state === "leased" ? ` · ${t.worker}` : ""}</text>
+        ${t.state === "leased" ? `<circle class="pulse" cx="${W - 16}" cy="${th.head ? 14 : 18}" r="5"/>` : ""}
+        ${th.handles ? `${t.after.length ? `<circle class="handle" cx="0" cy="${H / 2}" r="4"/>` : ""}${tasks.some((x) => x.after.includes(t.id)) ? `<circle class="handle" cx="${W}" cy="${H / 2}" r="4"/>` : ""}` : ""}
       </g>`;
     })
     .join("");
@@ -294,6 +342,25 @@ function workersScreen() {
     <p class="muted small">A worker late by more than 25 s shows in amber: it has missed a heartbeat.</p>`;
 }
 
+function themesScreen() {
+  const cards = Object.entries(THEMES)
+    .map(
+      ([id, t]) => `
+      <section class="card tcard ${id === themeId() ? "sel" : ""}">
+        <div class="qhead"><h2>${t.label}</h2>${id === themeId() ? '<span class="muted small">in use</span>' : `<button class="btn ghost" data-use="${id}">Use</button>`}</div>
+        <p class="muted small">${t.note}</p>
+        <div class="frame"><iframe loading="lazy" title="${t.label}" src="index.html?theme=${id}&embed=1#/graph?flow=deps-bump&sel=c09d2f17"></iframe></div>
+        <p class="muted small">Edges: ${t.edge}${t.animate ? ", animated when live" : ""}. Nodes: ${t.rx}px corners${t.head ? ", header band" : ""}${t.handles ? ", handles" : ""}.</p>
+      </section>`
+    )
+    .join("");
+  view.innerHTML = `
+    <header class="page"><h1>Themes</h1></header>
+    <p class="muted">Each theme draws on one family of styles seen among node-based tools. A link opens a theme with <span class="mono">?theme=&lt;name&gt;</span>.</p>
+    <section class="tgrid">${cards}</section>`;
+  view.querySelectorAll("[data-use]").forEach((b) => (b.onclick = () => { picker.value = b.dataset.use; setTheme(b.dataset.use); }));
+}
+
 // ---------- router ----------
 
 function route() {
@@ -303,6 +370,7 @@ function route() {
   if (top === "tasks" && id) taskScreen(id);
   else if (top === "graph") graphScreen();
   else if (top === "workers") workersScreen();
+  else if (top === "themes") themesScreen();
   else queuesScreen();
 }
 
@@ -331,6 +399,8 @@ setInterval(() => {
     bar.style.width = `${(left / 60) * 100}%`;
   }
 }, 1000);
+
+if (new URLSearchParams(location.search).has("embed")) document.body.classList.add("embed");
 
 window.addEventListener("hashchange", route);
 route();
