@@ -19,7 +19,8 @@ Each part is its own pod, so each runs in its own VM.
 
 | part | kind | what it runs | what it holds |
 |---|---|---|---|
-| `worker` | Deployment | the job loop and NeMo Fabric's SDK | its IAM role for SQS, S3 and the gateway |
+| `task-queue` | Deployment | the task queue ([components.md](../../architecture/components.md)) | the tasks, their results, the hashes of the admin's and the workers' tokens |
+| `worker` | Deployment | the job loop and NeMo Fabric's SDK | its token for the task queue |
 | `openshell-gateway` | Deployment, from OpenShell's Helm chart | the OpenShell gateway, with the `kubernetes` compute driver | the sandbox policies, and a provider per job |
 | `sandbox-<job>` | one pod per job, created by the gateway | the OpenShell supervisor and the workload: Fabric's runtime, the adapter `nvidia.fabric.claude`, Claude Code | placeholders |
 | `cred-proxy` | Deployment, 2 replicas or more | Envoy, as a reverse proxy | the TLS certificate of `cred-proxy` |
@@ -31,20 +32,20 @@ Each part is its own pod, so each runs in its own VM.
 - `cred-authz` reads its secrets from AWS Secrets Manager, through EKS Pod Identity.
 
 ```
- SQS ──► worker ──────────────► openshell-gateway ──creates──► sandbox-<job>
+ task-queue ──► worker ───────► openshell-gateway ──creates──► sandbox-<job>
           │  Fabric SDK                                         │  supervisor
           │  job token ──► cred-authz                           │  workload: Fabric runtime,
           │                    ▲                                │            Claude Code
           ▼                    │ ext_authz                      │
-          S3 (results)     cred-proxy (Envoy) ◄─────HTTPS───────┘
+   task-queue (results)    cred-proxy (Envoy) ◄─────HTTPS───────┘
                                │
                                └──HTTPS──► api.anthropic.com, github.com, api.github.com
 ```
 
 ## A job
 
-1. The worker takes a message from SQS. A message names a repository, a base branch, a prompt
-   and a deadline.
+1. The worker claims a task from the task queue. A task names a repository, a base branch, a
+   prompt and a deadline.
 2. The worker asks `cred-authz` for a job token. The token names the job and its repository, and
    expires at the deadline.
 3. The worker creates an OpenShell provider for the job, with the job token as its credential.
@@ -53,7 +54,7 @@ Each part is its own pod, so each runs in its own VM.
    job's provider attached.
 5. Inside the sandbox, Fabric's runtime starts Claude Code through the adapter. Claude Code
    clones the repository, works, and pushes a branch, all through `cred-proxy`.
-6. Fabric returns the invocation result. The worker writes it to S3.
+6. Fabric returns the invocation result. The worker reports it to the task queue.
 7. The worker deletes the job token and the provider. The gateway deletes the sandbox.
 
 Fabric's OpenShell environment returns a buffered result. A job reports its result when it
@@ -123,12 +124,12 @@ the fence between the pods.
 | `sandbox-sg` | `sandbox-<job>` | `cred-proxy-sg` on 443, the gateway's supervisor port, DNS |
 | `cred-proxy-sg` | `cred-proxy` | `cred-authz-sg` on its gRPC port, the internet on 443 |
 | `cred-authz-sg` | `cred-authz` | Secrets Manager and GitHub's API on 443 |
-| `worker-sg` | `worker` | the gateway, `cred-authz`, SQS and S3 |
+| `worker-sg` | `worker` | the task queue, the gateway and `cred-authz` |
 | `gateway-sg` | `openshell-gateway` | the Kubernetes API |
 
 - The sandbox reaches the internet only through `cred-proxy`. OpenShell's policy allows
   `cred-proxy.m3.internal` alone, with its addresses in `allowed_ips`.
-- SQS, S3 and Secrets Manager have VPC endpoints. The other outbound traffic leaves through a
+- Secrets Manager has a VPC endpoint. The other outbound traffic leaves through a
   NAT gateway.
 
 ## Open
