@@ -1,6 +1,6 @@
 # AWS deployment: overview
 
-m3-factory runs coding agents as batch jobs on Amazon EKS. A job runs Claude Code alone, and ends
+m3-factory runs coding agents as batch tasks on Amazon EKS. A task runs Claude Code alone, and ends
 with a result and a branch.
 
 ## Goals
@@ -11,7 +11,7 @@ with a result and a branch.
    VM of its own, with its own kernel.
 3. **TLS on every hop.** The parts talk over HTTPS. A private CA signs the certificates of the
    internal services.
-4. **One job, one sandbox.** A job gets a fresh sandbox. The sandbox ends with the job.
+4. **One task, one sandbox.** A task gets a fresh sandbox. The sandbox ends with the task.
 
 ## The parts
 
@@ -20,21 +20,22 @@ Each part is its own pod, so each runs in its own VM.
 | part | kind | what it runs | what it holds |
 |---|---|---|---|
 | `task-queue` | Deployment | the task queue ([components.md](../../architecture/components.md)) | the tasks, their results, the hashes of the admin's and the workers' tokens |
-| `worker` | Deployment | the job loop and NeMo Fabric's SDK | its token for the task queue |
-| `openshell-gateway` | Deployment, from OpenShell's Helm chart | the OpenShell gateway, with the `kubernetes` compute driver | the sandbox policies, and a provider per job |
-| `sandbox-<job>` | one pod per job, created by the gateway | the OpenShell supervisor and the workload: Fabric's runtime, the adapter `nvidia.fabric.claude`, Claude Code | placeholders |
+| `worker` | Deployment | the task loop and NeMo Fabric's SDK | its token for the task queue |
+| `openshell-gateway` | Deployment, from OpenShell's Helm chart | the OpenShell gateway, with the `kubernetes` compute driver | the sandbox policies, and a provider per task |
+| `sandbox-<task>` | one pod per task, created by the gateway | the OpenShell supervisor and the workload: Fabric's runtime, the adapter `nvidia.fabric.claude`, Claude Code | placeholders |
 | `cred-proxy` | Deployment, 2 replicas or more | Envoy, as a reverse proxy | the TLS certificate of `cred-proxy` |
-| `cred-authz` | Deployment, 2 replicas or more | the authorization service of Envoy (`ext_authz`) | the Anthropic API key, the GitHub App's private key, the job tokens |
+| `cred-authz` | Deployment, 2 replicas or more | the authorization service of Envoy (`ext_authz`) | the Anthropic API key, the GitHub App's private key, the task tokens |
 
 - The Agent Sandbox controller (kubernetes-sigs/agent-sandbox) runs beside the gateway. The
   gateway's `kubernetes` driver needs it.
 - A Fargate profile selects every namespace of m3-factory.
-- `cred-authz` reads its secrets from AWS Secrets Manager, through EKS Pod Identity.
+- `cred-authz` reads its secrets from AWS Secrets Manager, through its `SecretSource` adapter for
+  AWS and EKS Pod Identity ([ports-and-adapters.md](../../architecture/ports-and-adapters.md)).
 
 ```
- task-queue ──► worker ───────► openshell-gateway ──creates──► sandbox-<job>
+ task-queue ──► worker ───────► openshell-gateway ──creates──► sandbox-<task>
           │  Fabric SDK                                         │  supervisor
-          │  job token ──► cred-authz                           │  workload: Fabric runtime,
+          │  task token ──► cred-authz                           │  workload: Fabric runtime,
           │                    ▲                                │            Claude Code
           ▼                    │ ext_authz                      │
    task-queue (results)    cred-proxy (Envoy) ◄─────HTTPS───────┘
@@ -42,45 +43,45 @@ Each part is its own pod, so each runs in its own VM.
                                └──HTTPS──► api.anthropic.com, github.com, api.github.com
 ```
 
-## A job
+## A task
 
 1. The worker claims a task from the task queue. A task names a repository, a base branch, a
    prompt and a deadline.
-2. The worker asks `cred-authz` for a job token. The token names the job and its repository, and
+2. The worker asks `cred-authz` for a task token. The token names the task and its repository, and
    expires at the deadline.
-3. The worker creates an OpenShell provider for the job, with the job token as its credential.
-4. The worker runs the job with Fabric's environment calls: `prepare_environment`, then
+3. The worker creates an OpenShell provider for the task, with the task token as its credential.
+4. The worker runs the task with Fabric's environment calls: `prepare_environment`, then
    `start_runtime_in`, then `release_environment`. The environment is an OpenShell sandbox with the
-   job's provider attached.
+   task's provider attached.
 5. Inside the sandbox, Fabric's runtime starts Claude Code through the adapter. Claude Code
    clones the repository, works, and pushes a branch, all through `cred-proxy`.
 6. Fabric returns the invocation result. The worker reports it to the task queue.
-7. The worker deletes the job token and the provider. The gateway deletes the sandbox.
+7. The worker deletes the task token and the provider. The gateway deletes the sandbox.
 
-Fabric's OpenShell environment returns a buffered result. A job reports its result when it
+Fabric's OpenShell environment returns a buffered result. A task reports its result when it
 ends.
 
 ## Credentials
 
-The agent sees only the job token's placeholder, such as `openshell:resolve:env:JOB_TOKEN`. The
-supervisor puts the real job token in the request's `x-job-token` header, on requests to
+The agent sees only the task token's placeholder, such as `openshell:resolve:env:TASK_TOKEN`. The
+supervisor puts the real task token in the request's `x-task-token` header, on requests to
 `cred-proxy` alone.
 
-`cred-proxy` checks each request with `cred-authz`. `cred-authz` reads the job token, picks the
+`cred-proxy` checks each request with `cred-authz`. `cred-authz` reads the task token, picks the
 route's credential, and returns the header that Envoy adds to the request.
 
 | route on `cred-proxy` | upstream | credential added |
 |---|---|---|
 | `/anthropic/` | `https://api.anthropic.com` | the Anthropic API key, in `x-api-key` |
-| `/git/github.com/` | `https://github.com` | a GitHub App token for the job's repository, in `Authorization` as Basic `x-access-token:<token>` |
+| `/git/github.com/` | `https://github.com` | a GitHub App token for the task's repository, in `Authorization` as Basic `x-access-token:<token>` |
 | `/github-api/` | `https://api.github.com` | the same GitHub App token, in `Authorization` as Bearer |
 
-- `cred-authz` mints a GitHub App installation token per job. The token reaches the job's
+- `cred-authz` mints a GitHub App installation token per task. The token reaches the task's
   repository alone, and expires within an hour.
-- A route accepts only its job's paths. `/git/github.com/` and `/github-api/` accept only the
-  repository the job token names.
-- `cred-authz` refuses a request without a valid job token. Envoy answers it with 403.
-- Envoy logs each request with its job, route, method, path and status.
+- A route accepts only its task's paths. `/git/github.com/` and `/github-api/` accept only the
+  repository the task token names.
+- `cred-authz` refuses a request without a valid task token. Envoy answers it with 403.
+- Envoy logs each request with its task, route, method, path and status.
 
 The workload points each client at `cred-proxy`:
 
@@ -121,7 +122,7 @@ the fence between the pods.
 
 | security group | pods | outbound allowed |
 |---|---|---|
-| `sandbox-sg` | `sandbox-<job>` | `cred-proxy-sg` on 443, the gateway's supervisor port, DNS |
+| `sandbox-sg` | `sandbox-<task>` | `cred-proxy-sg` on 443, the gateway's supervisor port, DNS |
 | `cred-proxy-sg` | `cred-proxy` | `cred-authz-sg` on its gRPC port, the internet on 443 |
 | `cred-authz-sg` | `cred-authz` | Secrets Manager and GitHub's API on 443 |
 | `worker-sg` | `worker` | the task queue, the gateway and `cred-authz` |
@@ -141,7 +142,7 @@ the fence between the pods.
   NetworkPolicy. The VPC CNI does not enforce NetworkPolicy on Fargate, so the security groups
   replace it.
 - **Fabric's OpenShell environment for Claude.** Fabric's docs show OpenShell with the Hermes
-  harness alone. The first job on OpenShell checks the Claude adapter there.
+  harness alone. The first task on OpenShell checks the Claude adapter there.
 - **The supervisor's placement.** OpenShell's docs describe the supervisor's channel on
   Kubernetes over TCP. The pod layout of the supervisor and the workload comes from the driver.
 - **NeMo Relay.** Relay sets `ANTHROPIC_BASE_URL` for its own gateway. Enabling Relay chains it
