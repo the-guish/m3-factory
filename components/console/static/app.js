@@ -84,28 +84,167 @@ function setParams(p) {
 
 // ---------- screens ----------
 
-function queuesScreen() {
-  const p = params();
-  const counts = (q) => Object.fromEntries(STATES.map((s) => [s, tasks.filter((t) => t.queue === q && t.state === s).length]));
+// The figures of one queue. Completed and errors count the results of the last hour: a
+// completed task finished with success, an error finished with an error (the deadline included).
+const HOUR = 3600 * 1000;
+function queueStats(q) {
+  const mine = tasks.filter((t) => t.queue === q.name);
+  const recent = mine.filter((t) => t.finishedAt && Date.now() - Date.parse(t.finishedAt) <= HOUR);
+  return {
+    name: q.name,
+    queued: mine.filter((t) => t.state === "queued").length,
+    running: mine.filter((t) => t.state === "leased").length,
+    completed: recent.filter((t) => t.result?.status === "success").length,
+    errors: recent.filter((t) => t.result?.status === "error").length,
+  };
+}
 
-  const cards = queues
-    .map((q) => {
-      const c = counts(q.name);
-      const busy = workers.filter((w) => w.queue === q.name && w.task).length;
-      return `
-      <a class="card qcard ${p.queue === q.name ? "sel" : ""}" href="#/?queue=${p.queue === q.name ? "" : q.name}">
-        <div class="qhead"><h3>${q.name}</h3><span class="muted small">${q.delivery} · ${q.store}</span></div>
-        <div class="counts">
-          ${STATES.map((s) => `<div><span class="num s-${s}-fg">${c[s]}</span><span class="lbl">${s}</span></div>`).join("")}
-        </div>
-        <div class="bar">${STATES.map((s) => `<i class="s-${s}" style="flex:${c[s]}"></i>`).join("")}</div>
-        <div class="muted small">${busy} of ${q.workers} workers busy</div>
-      </a>`;
+// Clean axis ticks: 0 and steps of 1, 2 or 5 times a power of ten, about four of them.
+function ticks(max) {
+  if (max <= 0) return [0, 1];
+  const raw = max / 4, pow = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map((m) => m * pow).find((v) => v >= raw);
+  const out = [];
+  for (let v = 0; v <= max + step * 0.001 || out.length < 2; v += step) out.push(v);
+  if (out.at(-1) < max) out.push(out.at(-1) + step);
+  return out;
+}
+
+// A horizontal bar chart of the queued tasks, one bar per queue, in lexicographical order.
+function queuedChart(stats) {
+  const rows = [...stats].sort((a, b) => a.name.localeCompare(b.name));
+  const tk = ticks(Math.max(...rows.map((r) => r.queued)));
+  const top = tk.at(-1);
+  // The chart takes the width of its card, so its text keeps its size on every screen.
+  const cs = getComputedStyle(view);
+  const inner = view.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const W = Math.max(260, (inner || 800) - 34); // 34: the card's padding and border
+  const BAR = 18, ROW = 30, PAD = 36;
+  const LABEL = Math.min(120, 24 + 7.5 * Math.max(...rows.map((r) => r.name.length)));
+  const plotW = W - LABEL - PAD;
+  const H = rows.length * ROW + 28;
+  const x = (v) => LABEL + (v / top) * plotW;
+
+  const grid = tk
+    .map((v) => `<line class="grid" x1="${x(v)}" x2="${x(v)}" y1="0" y2="${rows.length * ROW}"/>
+                 <text class="tick" x="${x(v)}" y="${rows.length * ROW + 18}" text-anchor="middle">${v}</text>`)
+    .join("");
+
+  const bars = rows
+    .map((r, i) => {
+      const y = i * ROW + (ROW - BAR) / 2, w = x(r.queued) - LABEL, rr = Math.min(4, w);
+      // Square at the baseline, a 4px round at the data end.
+      const d = w > 0
+        ? `M${LABEL},${y} H${LABEL + w - rr} Q${LABEL + w},${y} ${LABEL + w},${y + rr} V${y + BAR - rr} Q${LABEL + w},${y + BAR} ${LABEL + w - rr},${y + BAR} H${LABEL} Z`
+        : "";
+      return `<g class="brow" data-q="${esc(r.name)}" tabindex="0" role="link"
+                 aria-label="${esc(r.name)}: ${r.queued} queued, ${r.running} running">
+        <rect class="hit" x="0" y="${i * ROW}" width="${W}" height="${ROW}"/>
+        <text class="blabel" x="${LABEL - 10}" y="${y + BAR / 2}" text-anchor="end" dominant-baseline="central">${esc(r.name)}</text>
+        ${d ? `<path class="bar-mark" d="${d}"/>` : ""}
+        <text class="bval" x="${LABEL + w + 6}" y="${y + BAR / 2}" dominant-baseline="central">${r.queued}</text>
+      </g>`;
     })
     .join("");
 
+  return `
+    <section class="card chart">
+      <h2>Queued tasks by queue</h2>
+      <div class="chart-box">
+        <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Queued tasks per queue, in lexicographical order">
+          ${grid}${bars}
+        </svg>
+        <div class="tip" hidden></div>
+      </div>
+    </section>`;
+}
+
+const COLS = [
+  ["name", "queue"],
+  ["queued", "queued"],
+  ["running", "running"],
+  ["completed", "completed (1 h)"],
+  ["errors", "errors (1 h)"],
+];
+
+function queuesScreen() {
+  const p = params();
+  const stats = queues.map(queueStats);
+  const sort = COLS.some(([k]) => k === p.sort) ? p.sort : "name";
+  const dir = p.dir === "desc" ? -1 : 1;
+  const sorted = [...stats].sort((a, b) =>
+    (sort === "name" ? a.name.localeCompare(b.name) : a[sort] - b[sort] || a.name.localeCompare(b.name)) * dir
+  );
+  const total = (k) => stats.reduce((n, r) => n + r[k], 0);
+
+  const head = COLS.map(([k, label]) => {
+    const on = k === sort;
+    const next = on && dir === 1 ? "desc" : on ? "asc" : k === "name" ? "asc" : "desc";
+    return `<th class="${k === "name" ? "" : "num"}" aria-sort="${on ? (dir === 1 ? "ascending" : "descending") : "none"}">
+      <button class="sort ${on ? "on" : ""}" data-sort="${k}" data-dir="${next}">${label}<span class="arrow">${on ? (dir === 1 ? "▲" : "▼") : "↕"}</span></button></th>`;
+  }).join("");
+
+  const rows = sorted
+    .map((r) => `
+      <tr onclick="location.hash='#/queues/${encodeURIComponent(r.name)}'">
+        <td><a href="#/queues/${encodeURIComponent(r.name)}">${esc(r.name)}</a></td>
+        <td class="num">${r.queued}</td>
+        <td class="num">${r.running}</td>
+        <td class="num">${r.completed}</td>
+        <td class="num ${r.errors ? "st-bad" : "muted"}">${r.errors}</td>
+      </tr>`)
+    .join("");
+
+  view.innerHTML = `
+    <header class="page"><h1>Queues</h1><button class="btn" onclick="alert('Mock: opens a form for POST /tasks')">Publish a task</button></header>
+    ${queuedChart(stats)}
+    <section class="card scroll">
+      <table class="tasks qtable">
+        <thead><tr>${head}</tr></thead>
+        <tbody>${rows}</tbody>
+        <tfoot><tr><td>all queues</td><td class="num">${total("queued")}</td><td class="num">${total("running")}</td><td class="num">${total("completed")}</td><td class="num">${total("errors")}</td></tr></tfoot>
+      </table>
+    </section>`;
+
+  view.querySelectorAll(".sort").forEach((b) => (b.onclick = () => setParams({ sort: b.dataset.sort, dir: b.dataset.dir })));
+
+  // The chart's hover layer: a tooltip per bar; a click or Enter opens the queue.
+  const box = view.querySelector(".chart-box"), tip = box.querySelector(".tip");
+  const byName = Object.fromEntries(stats.map((r) => [r.name, r]));
+  box.querySelectorAll(".brow").forEach((g) => {
+    const r = byName[g.dataset.q];
+    const show = (ev) => {
+      tip.innerHTML = `<b>${esc(r.name)}</b><div><i class="sw"></i>queued <span>${r.queued}</span></div>
+        <div class="muted">running <span>${r.running}</span></div><div class="muted">completed (1 h) <span>${r.completed}</span></div>
+        <div class="muted">errors (1 h) <span>${r.errors}</span></div>`;
+      tip.hidden = false;
+      const b = box.getBoundingClientRect(), m = g.querySelector(".hit").getBoundingClientRect();
+      const left = Math.min((ev?.clientX ?? m.left + 160) - b.left + 14, b.width - tip.offsetWidth - 4);
+      tip.style.left = `${Math.max(4, left)}px`;
+      tip.style.top = `${m.top - b.top + m.height}px`;
+      g.classList.add("on");
+    };
+    const hide = () => { tip.hidden = true; g.classList.remove("on"); };
+    const open = () => (location.hash = `#/queues/${encodeURIComponent(r.name)}`);
+    g.addEventListener("mousemove", show);
+    g.addEventListener("mouseleave", hide);
+    g.addEventListener("focus", () => show());
+    g.addEventListener("blur", hide);
+    g.addEventListener("click", open);
+    g.addEventListener("keydown", (e) => e.key === "Enter" && open());
+  });
+}
+
+function queueScreen(name) {
+  const q = queues.find((x) => x.name === name);
+  if (!q) {
+    view.innerHTML = `<header class="page"><h1>Queue not found</h1></header><p><a href="#/">Back to the queues</a></p>`;
+    return;
+  }
+  const p = params();
+  const st = queueStats(q);
   const rows = tasks
-    .filter((t) => !p.queue || t.queue === p.queue)
+    .filter((t) => t.queue === name)
     .filter((t) => !p.state || t.state === p.state)
     .filter((t) => !p.q || `${t.id} ${t.repository} ${t.prompt}`.toLowerCase().includes(p.q.toLowerCase()))
     .map(
@@ -113,19 +252,24 @@ function queuesScreen() {
       <tr onclick="location.hash='#/tasks/${t.id}'">
         <td>${taskLink(t.id)}</td>
         <td>${badge(t)}</td>
-        <td>${esc(t.queue)}</td>
         <td><span class="mono">${esc(t.repository)}</span><span class="muted"> @ ${esc(t.baseBranch)}</span></td>
         <td class="prompt">${esc(t.prompt)}</td>
         <td>${t.flow ? `<a href="#/graph?flow=${t.flow}" onclick="event.stopPropagation()">${t.flow}</a>` : '<span class="muted">—</span>'}</td>
         <td class="mono">${esc(t.worker ?? "—")}</td>
-        <td data-ago="${t.state === "leased" ? t.leaseEnd : ""}">${t.state === "leased" ? `lease ${ago(t.leaseEnd)}` : `<span class="muted">${ago(t.published)}</span>`}</td>
+        <td data-ago="${t.state === "leased" ? t.leaseEnd : ""}">${t.state === "leased" ? `lease ${ago(t.leaseEnd)}` : `<span class="muted">${ago(t.finishedAt ?? t.published)}</span>`}</td>
       </tr>`
     )
     .join("");
 
   view.innerHTML = `
-    <header class="page"><h1>Queues</h1><button class="btn" onclick="alert('Mock: opens a form for POST /tasks')">Publish a task</button></header>
-    <section class="cards">${cards}</section>
+    <nav class="crumbs"><a href="#/">Queues</a> / ${esc(name)}</nav>
+    <header class="page"><h1>${esc(name)}</h1><span class="muted small">${q.delivery} · ${q.store} · ${q.workers} workers</span></header>
+    <section class="stats">
+      <div class="card stat"><span class="lbl">Queued</span><span class="val">${st.queued}</span></div>
+      <div class="card stat"><span class="lbl">Running</span><span class="val">${st.running}</span></div>
+      <div class="card stat"><span class="lbl">Completed in the last hour</span><span class="val">${st.completed}</span></div>
+      <div class="card stat"><span class="lbl">Errors in the last hour</span><span class="val ${st.errors ? "st-bad" : ""}">${st.errors}</span></div>
+    </section>
     <section class="card">
       <div class="filters">
         <input id="q" type="search" placeholder="Search id, repository, prompt" value="${esc(p.q)}">
@@ -136,15 +280,15 @@ function queuesScreen() {
       </div>
       <div class="scroll">
       <table class="tasks">
-        <thead><tr><th>task</th><th>state</th><th>queue</th><th>repository</th><th>prompt</th><th>flow</th><th>worker</th><th>time</th></tr></thead>
-        <tbody>${rows || '<tr><td colspan="8" class="muted center">No task matches.</td></tr>'}</tbody>
+        <thead><tr><th>task</th><th>state</th><th>repository</th><th>prompt</th><th>flow</th><th>worker</th><th>time</th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="7" class="muted center">No task matches.</td></tr>'}</tbody>
       </table>
       </div>
     </section>`;
 
   view.querySelectorAll(".chip").forEach((b) => (b.onclick = () => setParams({ ...p, state: b.dataset.state })));
-  const q = view.querySelector("#q");
-  q.onchange = () => setParams({ ...p, q: q.value });
+  const qi = view.querySelector("#q");
+  qi.onchange = () => setParams({ ...p, q: qi.value });
 }
 
 function taskScreen(id) {
@@ -166,7 +310,7 @@ function taskScreen(id) {
   }[tab];
 
   view.innerHTML = `
-    <nav class="crumbs"><a href="#/?queue=${t.queue}">${t.queue}</a> / <span class="mono">${t.id}</span></nav>
+    <nav class="crumbs"><a href="#/">Queues</a> / <a href="#/queues/${encodeURIComponent(t.queue)}">${t.queue}</a> / <span class="mono">${t.id}</span></nav>
     <header class="page">
       <h1><span class="mono">${t.id}</span> ${badge(t)}</h1>
       <div class="actions">
@@ -366,8 +510,9 @@ function themesScreen() {
 function route() {
   const path = location.hash.slice(1).split("?")[0] || "/";
   const [, top, id] = path.split("/");
-  document.querySelectorAll(".nav a").forEach((a) => a.classList.toggle("on", a.dataset.top === (top || "queues") || (top === "tasks" && a.dataset.top === "queues")));
+  document.querySelectorAll(".nav a").forEach((a) => a.classList.toggle("on", a.dataset.top === (top || "queues") || ((top === "tasks" || top === "queues") && a.dataset.top === "queues")));
   if (top === "tasks" && id) taskScreen(id);
+  else if (top === "queues" && id) queueScreen(decodeURIComponent(id));
   else if (top === "graph") graphScreen();
   else if (top === "workers") workersScreen();
   else if (top === "themes") themesScreen();
@@ -403,4 +548,9 @@ setInterval(() => {
 if (new URLSearchParams(location.search).has("embed")) document.body.classList.add("embed");
 
 window.addEventListener("hashchange", route);
+let resizeTimer;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => document.querySelector(".chart") && route(), 150);
+});
 route();

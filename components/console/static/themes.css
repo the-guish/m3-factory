@@ -5,6 +5,7 @@
 
 /* Telemetry: deep navy, cyan signal, monospace labels, dot grid, square-routed edges. */
 :root[data-theme="telemetry"] {
+  --bar: #0ea5e9; /* the chart's bars: a darker step of queued, inside the dark lightness band */
   color-scheme: dark;
   --bg: #070b16; --panel: #0d1424; --ink: #d7e3f4; --muted: #6f84a3; --line: #1c2a44; --accent: #22d3ee;
   --waiting: #475569; --queued: #38bdf8; --leased: #facc15; --finished: #34d399; --delivered: #a78bfa; --error: #fb7185;
@@ -23,6 +24,7 @@
 
 /* Ember: charcoal with a coral glow, rounded and warm, for investigation-style canvases. */
 :root[data-theme="ember"] {
+  --bar: #d97a3e; /* the chart's bars: a darker step of queued, inside the dark lightness band */
   color-scheme: dark;
   --bg: #141010; --panel: #1d1716; --ink: #f3e9e6; --muted: #a08f8a; --accent: #ff6b57;
   --line: #352b28;
@@ -40,6 +42,7 @@
 
 /* Neon: near-black glass panels, violet handles, teal call to action, animated live edges. */
 :root[data-theme="neon"] {
+  --bar: #3b82f6; /* the chart's bars: a darker step of queued, inside the dark lightness band */
   color-scheme: dark;
   --bg: #07070b; --panel: rgb(22 22 32 / .72); --ink: #ececf4; --muted: #8d8da6; --line: #2a2a3d; --accent: #a78bfa;
   --waiting: #4b4b63; --queued: #60a5fa; --leased: #e879f9; --finished: #2dd4bf; --delivered: #a78bfa; --error: #f87171;
@@ -117,3 +120,4 @@
 :root[data-theme="clean"] h1 { font-size: 26px; letter-spacing: -.02em; }
 :root[data-theme="clean"] .rail { background: #f9fafb; }
 :root[data-theme="clean"] .badge { font-weight: 600; }
+:root[data-theme="schematic"] .chart .grid { stroke: #d9d8cf; }

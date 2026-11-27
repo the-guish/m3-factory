@@ -8,6 +8,12 @@ const s = (sec) => new Date(now + sec * 1000).toISOString();
 export const queues = [
   { name: "default", delivery: "inprocess", store: "sqlite", workers: 3 },
   { name: "nightly", delivery: "sqs", store: "postgres", workers: 2 },
+  { name: "security", delivery: "sqs", store: "postgres", workers: 4 },
+  { name: "backports", delivery: "inprocess", store: "sqlite", workers: 2 },
+  { name: "migrations", delivery: "redis", store: "postgres", workers: 3 },
+  { name: "reviews", delivery: "sqs", store: "postgres", workers: 6 },
+  { name: "ci-fixes", delivery: "redis", store: "postgres", workers: 5 },
+  { name: "docs", delivery: "inprocess", store: "sqlite", workers: 1 },
 ];
 
 export const workers = [
@@ -28,6 +34,7 @@ export const tasks = [
     prompt: "List the outdated Python dependencies of every service, and write the list to deps.md.",
     state: "delivered", published: s(-3600), deadline: s(-1800),
     worker: "worker-7f3a", attempts: 1,
+    finishedAt: s(-3000),
     result: { status: "success", branch: "m3/1f0a77b2-deps-list", output: "Found 14 outdated packages across 4 services. Wrote deps.md.", error: null },
   },
   {
@@ -50,6 +57,7 @@ export const tasks = [
     prompt: "Bump the dependencies of services/notify listed in deps.md, and run its tests.",
     state: "finished", published: s(-1700), deadline: s(1900),
     worker: "worker-0e55", attempts: 1,
+    finishedAt: s(-1100),
     result: { status: "error", branch: null, output: "", error: "tests failed: 3 of 212 in tests/test_templates.py" },
   },
   {
@@ -71,6 +79,7 @@ export const tasks = [
     repository: "acme/handbook", baseBranch: "main",
     prompt: "Find the pages whose code samples no longer match the API, and list them.",
     state: "delivered", published: s(-7200), deadline: s(-3600), worker: "neorc-2", attempts: 1,
+    finishedAt: s(-6600),
     result: { status: "success", branch: null, output: "7 pages with stale samples.", error: null },
   },
   {
@@ -92,6 +101,7 @@ export const tasks = [
     repository: "acme/web", baseBranch: "release/2.4",
     prompt: "Backport the fix of PR 812 to release/2.4.",
     state: "finished", published: s(-900), deadline: s(-60), worker: "worker-0e55", attempts: 1,
+    finishedAt: s(-60),
     result: { status: "error", branch: null, output: "", error: "deadline" },
   },
   {
@@ -170,4 +180,68 @@ export function logs(task) {
   ];
   if (task.result?.branch) proxy.push([t(561), "/git/github.com/", "POST", `/${task.repository}.git/git-receive-pack`, 200]);
   return { worker, sandbox, proxy };
+}
+
+// ---------- generated tasks ----------
+// The queues past "default" and "nightly" get tasks from a seeded generator, so the counts of
+// the Queues screen match the task lists behind them, and stay the same between reloads.
+
+function rng(seed) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const rand = rng(20261127);
+const pick = (xs) => xs[Math.floor(rand() * xs.length)];
+const hex = () => Math.floor(rand() * 0xffffffff).toString(16).padStart(8, "0");
+
+// queued, running, finished in the last hour, of which errors, finished earlier
+const mix = {
+  security:   [9, 4, 14, 2, 30],
+  backports:  [3, 2, 5, 1, 12],
+  migrations: [17, 3, 6, 3, 8],
+  reviews:    [24, 6, 41, 1, 90],
+  "ci-fixes": [12, 5, 22, 6, 40],
+  docs:       [0, 1, 4, 0, 10],
+};
+const repos = ["acme/web", "acme/payments", "acme/infra", "acme/mobile", "acme/handbook", "acme/data"];
+const prompts = {
+  security:   ["Upgrade the package flagged by advisory GHSA-{n}, and run the tests.", "Rotate the hard-coded test key in fixtures, and load it from the environment."],
+  backports:  ["Backport the fix of PR {n} to release/2.{m}.", "Cherry-pick commit {h} onto release/2.{m}, and resolve the conflicts."],
+  migrations: ["Move the module legacy/{w} to the new client API.", "Replace the deprecated call {w}() across the repository."],
+  reviews:    ["Review PR {n}, and leave comments on correctness alone.", "Check that PR {n} has tests for each new branch of code."],
+  "ci-fixes": ["Fix the failing job lint on main.", "Make the flaky test test_{w} deterministic."],
+  docs:       ["Update the README of {w} after its last release.", "Write the changelog of release 2.{m}."],
+};
+const errs = ["tests failed: 2 of 118", "deadline", "push refused: branch protected", "merge conflict in src/{w}.py", "cred-proxy: 403 on /github-api/"];
+const words = ["billing", "auth", "search", "export", "router", "cache", "reports"];
+const fill = (t) => t.replace("{n}", 100 + Math.floor(rand() * 900)).replace("{m}", 1 + Math.floor(rand() * 6)).replace("{h}", hex().slice(0, 7)).replace(/\{w\}/g, pick(words));
+
+for (const [queue, [nq, nr, nf, ne, nold]] of Object.entries(mix)) {
+  const base = { queue, flow: null, after: [] };
+  const mk = (extra) => {
+    const published = -60 - Math.floor(rand() * 3000);
+    return { ...base, id: hex(), repository: pick(repos), baseBranch: "main", prompt: fill(pick(prompts[queue])),
+      published: s(published), deadline: s(published + 3600), attempts: 0, result: null, ...extra };
+  };
+  for (let i = 0; i < nq; i++) tasks.push(mk({ state: "queued" }));
+  for (let i = 0; i < nr; i++) {
+    const w = `${queue}-w${i + 1}`;
+    const t = mk({ state: "leased", worker: w, leaseEnd: s(20 + Math.floor(rand() * 40)), attempts: 1 });
+    tasks.push(t);
+    workers.push({ id: w, queue, source: queues.find((q) => q.name === queue).delivery === "inprocess" ? "http" : queues.find((q) => q.name === queue).delivery, task: t.id, lastBeat: s(-Math.floor(rand() * 20)), started: s(-7200) });
+  }
+  for (let i = 0; i < nf + nold; i++) {
+    const err = i < ne;
+    const finishedAt = i < nf ? -Math.floor(rand() * 3500) - 30 : -3700 - Math.floor(rand() * 20000);
+    tasks.push(mk({
+      state: rand() < 0.6 ? "delivered" : "finished", worker: `${queue}-w${1 + Math.floor(rand() * 3)}`, attempts: 1,
+      published: s(finishedAt - 600), deadline: s(finishedAt + 3000), finishedAt: s(finishedAt),
+      result: err ? { status: "error", branch: null, output: "", error: fill(pick(errs)) }
+                  : { status: "success", branch: `m3/${hex()}`, output: "Done; pushed a branch.", error: null },
+    }));
+  }
 }

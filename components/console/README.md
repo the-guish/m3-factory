@@ -18,7 +18,8 @@ The console then serves at `http://localhost:8080`. The Dockerfile serves the sa
 
 | screen | route | shows |
 |---|---|---|
-| Queues | `#/` | each queue's tasks per state and its busy workers; the tasks, filtered by queue, state and text |
+| Queues | `#/` | a bar chart of the queued tasks per queue, in lexicographical order; then one row per queue with its queued and running tasks, and its completed tasks and errors of the last hour, sortable by any column |
+| Queue | `#/queues/<name>` | the queue's four figures, and its tasks, filtered by state and text |
 | Task | `#/tasks/<id>` | the inputs, the lease or the result, the timeline of states, and three logs: the worker's, the sandbox's and `cred-proxy`'s requests |
 | Task graph | `#/graph?flow=<flow>` | a flow's tasks as a graph; a task picked in the graph shows its result and its last log lines |
 | Workers | `#/workers` | each worker's source, its task in hand, and its last poll or heartbeat |
@@ -26,6 +27,8 @@ The console then serves at `http://localhost:8080`. The Dockerfile serves the sa
 
 - The console is static: HTML, CSS and JavaScript modules, with no build step.
 - A screen's state lives in its route. A link to a screen opens the same view.
+- A completed task finished with success. An error finished with an error, the deadline included.
+  Both count the results of the last hour.
 - The base theme follows the system's light or dark mode.
 
 ## Themes
@@ -66,4 +69,7 @@ real data.
   a task whose `after` has not finished. neorc's flows may hold them instead of the task queue.
 - **Logs.** The worker, the sandbox and `cred-proxy` each log elsewhere. The console needs one
   place that holds them per task, such as a log store queried by task id.
-- **Queues.** The task queue has one queue. The mock shows two, to test the layout.
+- **Queues.** The task queue has one queue. The mock shows eight, to test the layout; a seeded
+  generator in `static/data.js` makes the tasks of six of them.
+- **Finish times.** A task records no finish time. The counts of the last hour need one on each
+  result.
