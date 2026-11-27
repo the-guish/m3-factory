@@ -1,0 +1,19 @@
+"""The worker's ``Runner``.
+
+The run with NeMo Fabric and OpenShell comes later. This runner stands in for it: it prints
+that a task arrived, and ends at once.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from m3_core import Outcome, Runner, Task
+
+
+class ReceiptRunner(Runner):
+    """Prints ``task received``, with the task's id when the task has one."""
+
+    async def run(self, task: Task, deadline: datetime) -> Outcome:
+        print("task received" if task.id is None else f"task received {task.id}", flush=True)
+        return Outcome(result="received")
