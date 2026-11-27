@@ -3,7 +3,7 @@
 ## Branching
 
 `main` is the only long-lived branch. Changes reach it through pull requests, from a short-lived
-branch prefixed `feature/` or `fix/`.
+branch prefixed `feature/`, `fix/` or `docs/`.
 
 ## Developer Certificate of Origin
 
