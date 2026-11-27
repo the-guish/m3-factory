@@ -10,7 +10,7 @@ uses Python 3.12 and `uv`.
 | sandbox | `components/sandbox/` | a Dockerfile alone | the image of the workload inside an OpenShell sandbox |
 | tools | `components/tools/` | Python, FastAPI and MCP | serves operations to the agent, as MCP tools and as an HTTP API |
 | reverse proxy | `components/cred-proxy/`, `components/cred-authz/` | Envoy with Lua; Python for `cred-authz` | adds the credentials to the agent's requests |
-| console | `components/console/` | HTML, CSS and JavaScript | shows the queues, the tasks, their graph, results and logs to people |
+| console | `components/console/` | HTML, CSS and JavaScript | submits tasks, and shows the queues, workers, tasks, results and logs to people |
 
 The components share the library `m3-core`, with the models and the ports. Each port has adapters,
 in packages of their own ([ports-and-adapters.md](ports-and-adapters.md)).
@@ -155,7 +155,7 @@ revokes the token as the run ends.
 
 ## Console
 
-The console is the interface for people. It shows the queues, the tasks, the graph of a flow's
+The console is the interface for people. It submits tasks, and shows the queues, the workers, the
 tasks, and each task's result and logs.
 
 - The console is a mock, with fixed data. [components/console/README.md](../../components/console/README.md)

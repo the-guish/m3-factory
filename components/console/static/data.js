@@ -5,6 +5,10 @@
 const now = Date.now();
 const s = (sec) => new Date(now + sec * 1000).toISOString();
 
+// The person signed in. The real console reads the user, and the user's preferences, from the
+// server; the mock keeps the preferences in the browser, under the user's id.
+export const me = { id: "u-1042", name: "Alex Rivera", email: "alex.rivera@example.com", role: "admin" };
+
 export const queues = [
   { name: "default", delivery: "inprocess", store: "sqlite", workers: 3 },
   { name: "nightly", delivery: "sqs", store: "postgres", workers: 2 },
@@ -17,11 +21,11 @@ export const queues = [
 ];
 
 export const workers = [
-  { id: "worker-7f3a", queue: "default", source: "http", task: "3b1e9c40", lastBeat: s(-6), started: s(-5400) },
-  { id: "worker-a210", queue: "default", source: "http", task: "c09d2f17", lastBeat: s(-14), started: s(-5400) },
-  { id: "worker-0e55", queue: "default", source: "http", task: null, lastBeat: s(-2), started: s(-1800) },
-  { id: "neorc-1", queue: "nightly", source: "sqs", task: "8e44aa01", lastBeat: s(-9), started: s(-86000) },
-  { id: "neorc-2", queue: "nightly", source: "sqs", task: null, lastBeat: s(-31), started: s(-86000) },
+  { id: "worker-7f3a", queue: "default", source: "http", task: "3b1e9c40", lastBeat: s(-6), started: s(-5400), cpu: 72, mem: 2860, memLimit: 4096 },
+  { id: "worker-a210", queue: "default", source: "http", task: "c09d2f17", lastBeat: s(-14), started: s(-5400), cpu: 94, mem: 3720, memLimit: 4096 },
+  { id: "worker-0e55", queue: "default", source: "http", task: null, lastBeat: s(-2), started: s(-1800), cpu: 3, mem: 410, memLimit: 4096 },
+  { id: "neorc-1", queue: "nightly", source: "sqs", task: "8e44aa01", lastBeat: s(-9), started: s(-86000), cpu: 41, mem: 1980, memLimit: 8192 },
+  { id: "neorc-2", queue: "nightly", source: "sqs", task: null, lastBeat: s(-31), started: s(-86000), cpu: 0, mem: 380, memLimit: 8192 },
 ];
 
 // A task as components.md defines it, plus `queue`, `flow` and `after`, which the console needs
@@ -70,7 +74,7 @@ export const tasks = [
     id: "e61b0f3c", queue: "default", flow: "deps-bump", after: ["3b1e9c40", "c09d2f17", "5d2e0b9a", "a7c3d4e8"],
     repository: "acme/payments", baseBranch: "main",
     prompt: "Review the four bump branches, and open one pull request that merges the ones whose tests pass.",
-    state: "waiting", published: null, deadline: null, attempts: 0, result: null,
+    state: "waiting", created: s(-1700), published: null, deadline: null, attempts: 0, result: null,
   },
 
   // flow: nightly-docs — a chain
@@ -92,7 +96,7 @@ export const tasks = [
     id: "4ab02d6f", queue: "nightly", flow: "nightly-docs", after: ["8e44aa01"],
     repository: "acme/handbook", baseBranch: "main",
     prompt: "Open a pull request from the samples branch, and request a review.",
-    state: "waiting", published: null, deadline: null, attempts: 0, result: null,
+    state: "waiting", created: s(-3500), published: null, deadline: null, attempts: 0, result: null,
   },
 
   // single tasks, no flow
@@ -232,7 +236,11 @@ for (const [queue, [nq, nr, nf, ne, nold]] of Object.entries(mix)) {
     const w = `${queue}-w${i + 1}`;
     const t = mk({ state: "leased", worker: w, leaseEnd: s(20 + Math.floor(rand() * 40)), attempts: 1 });
     tasks.push(t);
-    workers.push({ id: w, queue, source: queues.find((q) => q.name === queue).delivery === "inprocess" ? "http" : queues.find((q) => q.name === queue).delivery, task: t.id, lastBeat: s(-Math.floor(rand() * 20)), started: s(-7200) });
+    const delivery = queues.find((q) => q.name === queue).delivery;
+    const memLimit = pick([4096, 8192]);
+    workers.push({ id: w, queue, source: delivery === "inprocess" ? "http" : delivery, task: t.id,
+      lastBeat: s(-Math.floor(rand() * (i === 2 ? 40 : 20))), started: s(-7200),
+      cpu: Math.round(15 + rand() * 85), mem: Math.round(memLimit * (0.15 + rand() * rand() * 0.85)), memLimit });
   }
   for (let i = 0; i < nf + nold; i++) {
     const err = i < ne;

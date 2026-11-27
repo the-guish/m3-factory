@@ -1,51 +1,36 @@
-import { queues, workers, tasks, events, logs } from "./data.js";
+import { me, queues, workers, tasks, events, logs } from "./data.js";
 
 const STATES = ["waiting", "queued", "leased", "finished", "delivered"];
 const byId = Object.fromEntries(tasks.map((t) => [t.id, t]));
 const view = document.getElementById("view");
 
-// The parts of a theme that CSS cannot reach: how the graph routes its edges and shapes its
-// nodes. The colours, fonts and corners live in style.css ("studio") and themes.css.
-//   edge:    "bezier" | "step" (square, with corners of radius `bend`) | "straight"
-//   rx:      the corner radius of a node
-//   head:    a header band on each node
-//   handles: a dot where an edge meets a node
-//   animate: dashes that run along the edges into a leased task
+// ---------- themes and preferences ----------
+
+// The themes of the console. Their tokens live in style.css (studio) and themes.css.
 export const THEMES = {
-  studio:    { label: "Studio",    note: "The base theme. Follows the system's light or dark mode.", edge: "bezier", rx: 8, head: false, handles: false, animate: false },
-  telemetry: { label: "Telemetry", note: "Deep navy, cyan signal, monospace labels, dot grid, square-routed edges.", edge: "step", bend: 8, rx: 4, head: false, handles: true, animate: true },
-  ember:     { label: "Ember",     note: "Charcoal with a coral glow; rounded and warm, for investigation canvases.", edge: "bezier", rx: 14, head: false, handles: false, animate: false },
-  neon:      { label: "Neon",      note: "Glass panels on near-black, violet handles, live edges that flow.", edge: "bezier", rx: 16, head: false, handles: true, animate: true },
-  schematic: { label: "Schematic", note: "Paper and ink: square corners, thick rules, hard shadows, mint headers.", edge: "step", bend: 0, rx: 0, head: true, handles: false, animate: false },
-  amber:     { label: "Amber",     note: "Cream paper, honey accents, soft rounded cards: a friendly desktop app.", edge: "bezier", rx: 18, head: false, handles: false, animate: false },
-  clean:     { label: "Clean",     note: "Crisp white, electric blue, large type, faint dots: enterprise SaaS.", edge: "straight", rx: 12, head: false, handles: true, animate: false },
+  clean:     { label: "Clean",     note: "Crisp white, electric blue, large type." },
+  studio:    { label: "Studio",    note: "Neutral; follows the system's light or dark mode." },
+  telemetry: { label: "Telemetry", note: "Deep navy, cyan signal, monospace labels." },
+  ember:     { label: "Ember",     note: "Charcoal with a coral glow, warm and rounded." },
+  neon:      { label: "Neon",      note: "Glass panels on near-black, violet and teal." },
+  schematic: { label: "Schematic", note: "Paper and ink, square corners, hard shadows." },
+  amber:     { label: "Amber",     note: "Cream paper, honey accents, soft cards." },
 };
-const themeId = () => (THEMES[document.documentElement.dataset.theme] ? document.documentElement.dataset.theme : "studio");
-const theme = () => THEMES[themeId()];
+export const DEFAULT_THEME = "clean";
 
-function setTheme(id) {
-  if (id === "studio") delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = id;
-  try { localStorage.setItem("m3-theme", id); } catch (e) {}
-  route();
+// A person's preferences. The real console stores them on the server, per user; the mock keeps
+// them in this browser under the user's id. index.html reads the same key before the first paint.
+const PREFS_KEY = `m3-prefs:${me.id}`;
+function loadPrefs() {
+  try { return JSON.parse(localStorage.getItem(PREFS_KEY)) || {}; } catch (e) { return {}; }
 }
-
-const picker = document.getElementById("theme");
-picker.innerHTML = Object.entries(THEMES).map(([id, t]) => `<option value="${id}">${t.label}</option>`).join("");
-picker.value = themeId();
-picker.onchange = () => setTheme(picker.value);
-
-function edgePath(x1, y1, x2, y2) {
-  const th = theme();
-  const mx = (x1 + x2) / 2;
-  if (th.edge === "straight") return `M${x1},${y1} L${x2},${y2}`;
-  if (th.edge === "step") {
-    const r = Math.min(th.bend ?? 0, Math.abs(y2 - y1) / 2, Math.abs(mx - x1));
-    if (r === 0 || y1 === y2) return `M${x1},${y1} H${mx} V${y2} H${x2}`;
-    const dy = y2 > y1 ? 1 : -1;
-    return `M${x1},${y1} H${mx - r} Q${mx},${y1} ${mx},${y1 + dy * r} V${y2 - dy * r} Q${mx},${y2} ${mx + r},${y2} H${x2}`;
-  }
-  return `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
+function savePrefs(p) {
+  try { localStorage.setItem(PREFS_KEY, JSON.stringify(p)); } catch (e) {}
+}
+const themeId = () => document.documentElement.dataset.theme || DEFAULT_THEME;
+function setTheme(id) {
+  document.documentElement.dataset.theme = id;
+  savePrefs({ ...loadPrefs(), theme: id });
 }
 
 // ---------- helpers ----------
@@ -61,6 +46,9 @@ function ago(iso) {
   return d >= 0 ? `${txt} ago` : `in ${txt}`;
 }
 
+const clock = (iso) => (iso ? new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—");
+const created = (t) => t.created ?? t.published;
+
 function outcome(t) {
   if (!t.result) return "";
   return t.result.status === "success" ? "ok" : "err";
@@ -70,6 +58,7 @@ const badge = (t) =>
   `<span class="badge s-${t.state} ${outcome(t)}">${t.state}${t.result?.error ? " · error" : ""}</span>`;
 
 const taskLink = (id) => `<a class="mono" href="#/tasks/${id}">${id}</a>`;
+const queueLink = (q) => `<a href="#/tasks?queue=${encodeURIComponent(q)}">${esc(q)}</a>`;
 
 function params() {
   const q = location.hash.split("?")[1] || "";
@@ -82,7 +71,44 @@ function setParams(p) {
   location.hash = q ? `${base}?${q}` : base;
 }
 
-// ---------- screens ----------
+// A sortable table. Each column has a key, a label, a value to sort by, and a cell. The sort
+// lives in the route (?sort=<key>&dir=asc|desc), so a link opens the same order.
+function sortable(rows, cols, p, def) {
+  const col = cols.find((c) => c.k === p.sort) || cols.find((c) => c.k === def.sort);
+  const dir = (p.sort ? p.dir : def.dir) === "desc" ? -1 : 1;
+  const cmp = (a, b) => {
+    const x = col.get(a), y = col.get(b);
+    if (x == null && y == null) return 0;
+    if (x == null) return 1; // empty values last, either way
+    if (y == null) return -1;
+    return (typeof x === "string" ? x.localeCompare(y) : x - y) * dir;
+  };
+  const sorted = [...rows].sort(cmp);
+  const head = cols
+    .map((c) => {
+      const on = c === col;
+      const next = on ? (dir === 1 ? "desc" : "asc") : c.num ? "desc" : "asc";
+      return `<th class="${c.num ? "num" : ""}" aria-sort="${on ? (dir === 1 ? "ascending" : "descending") : "none"}">
+        <button class="sort ${on ? "on" : ""}" data-sort="${c.k}" data-dir="${next}">${c.label}<span class="arrow">${on ? (dir === 1 ? "▲" : "▼") : "↕"}</span></button></th>`;
+    })
+    .join("");
+  const body = sorted.map((r) => cols.map((c) => `<td class="${c.num ? "num" : ""} ${c.cls?.(r) ?? ""}">${c.cell(r)}</td>`).join(""));
+  return { sorted, head, body };
+}
+
+function bindSort(p) {
+  view.querySelectorAll(".sort").forEach((b) => (b.onclick = () => setParams({ ...p, sort: b.dataset.sort, dir: b.dataset.dir, page: "" })));
+}
+
+// A meter: the fill carries the severity, the track is a lighter step of the same colour.
+function meter(frac, label) {
+  const pct = Math.max(0, Math.min(1, frac)) * 100;
+  const level = pct >= 90 ? "crit" : pct >= 70 ? "warn" : "ok";
+  return `<span class="meter m-${level}" role="meter" aria-valuenow="${Math.round(pct)}" aria-valuemin="0" aria-valuemax="100">
+    <i style="width:${pct}%"></i></span><span class="mlabel">${label}</span>`;
+}
+
+// ---------- queues ----------
 
 // The figures of one queue. Completed and errors count the results of the last hour: a
 // completed task finished with success, an error finished with an error (the deadline included).
@@ -159,54 +185,30 @@ function queuedChart(stats) {
     </section>`;
 }
 
-const COLS = [
-  ["name", "queue"],
-  ["queued", "queued"],
-  ["running", "running"],
-  ["completed", "completed (1 h)"],
-  ["errors", "errors (1 h)"],
-];
-
 function queuesScreen() {
   const p = params();
   const stats = queues.map(queueStats);
-  const sort = COLS.some(([k]) => k === p.sort) ? p.sort : "name";
-  const dir = p.dir === "desc" ? -1 : 1;
-  const sorted = [...stats].sort((a, b) =>
-    (sort === "name" ? a.name.localeCompare(b.name) : a[sort] - b[sort] || a.name.localeCompare(b.name)) * dir
-  );
+  const cols = [
+    { k: "name", label: "queue", get: (r) => r.name, cell: (r) => queueLink(r.name) },
+    { k: "queued", label: "queued", num: true, get: (r) => r.queued, cell: (r) => r.queued },
+    { k: "running", label: "running", num: true, get: (r) => r.running, cell: (r) => r.running },
+    { k: "completed", label: "completed (1 h)", num: true, get: (r) => r.completed, cell: (r) => r.completed },
+    { k: "errors", label: "errors (1 h)", num: true, get: (r) => r.errors, cell: (r) => r.errors, cls: (r) => (r.errors ? "st-bad" : "muted") },
+  ];
+  const { sorted, head, body } = sortable(stats, cols, p, { sort: "name", dir: "asc" });
   const total = (k) => stats.reduce((n, r) => n + r[k], 0);
 
-  const head = COLS.map(([k, label]) => {
-    const on = k === sort;
-    const next = on && dir === 1 ? "desc" : on ? "asc" : k === "name" ? "asc" : "desc";
-    return `<th class="${k === "name" ? "" : "num"}" aria-sort="${on ? (dir === 1 ? "ascending" : "descending") : "none"}">
-      <button class="sort ${on ? "on" : ""}" data-sort="${k}" data-dir="${next}">${label}<span class="arrow">${on ? (dir === 1 ? "▲" : "▼") : "↕"}</span></button></th>`;
-  }).join("");
-
-  const rows = sorted
-    .map((r) => `
-      <tr onclick="location.hash='#/queues/${encodeURIComponent(r.name)}'">
-        <td><a href="#/queues/${encodeURIComponent(r.name)}">${esc(r.name)}</a></td>
-        <td class="num">${r.queued}</td>
-        <td class="num">${r.running}</td>
-        <td class="num">${r.completed}</td>
-        <td class="num ${r.errors ? "st-bad" : "muted"}">${r.errors}</td>
-      </tr>`)
-    .join("");
-
   view.innerHTML = `
-    <header class="page"><h1>Queues</h1><button class="btn" onclick="alert('Mock: opens a form for POST /tasks')">Publish a task</button></header>
+    <header class="page"><h1>Queues</h1></header>
     ${queuedChart(stats)}
     <section class="card scroll">
       <table class="tasks qtable">
         <thead><tr>${head}</tr></thead>
-        <tbody>${rows}</tbody>
+        <tbody>${body.map((cells, i) => `<tr onclick="location.hash='#/tasks?queue=${encodeURIComponent(sorted[i].name)}'">${cells}</tr>`).join("")}</tbody>
         <tfoot><tr><td>all queues</td><td class="num">${total("queued")}</td><td class="num">${total("running")}</td><td class="num">${total("completed")}</td><td class="num">${total("errors")}</td></tr></tfoot>
       </table>
     </section>`;
-
-  view.querySelectorAll(".sort").forEach((b) => (b.onclick = () => setParams({ sort: b.dataset.sort, dir: b.dataset.dir })));
+  bindSort(p);
 
   // The chart's hover layer: a tooltip per bar; a click or Enter opens the queue.
   const box = view.querySelector(".chart-box"), tip = box.querySelector(".tip");
@@ -225,7 +227,7 @@ function queuesScreen() {
       g.classList.add("on");
     };
     const hide = () => { tip.hidden = true; g.classList.remove("on"); };
-    const open = () => (location.hash = `#/queues/${encodeURIComponent(r.name)}`);
+    const open = () => (location.hash = `#/tasks?queue=${encodeURIComponent(r.name)}`);
     g.addEventListener("mousemove", show);
     g.addEventListener("mouseleave", hide);
     g.addEventListener("focus", () => show());
@@ -235,44 +237,39 @@ function queuesScreen() {
   });
 }
 
-function queueScreen(name) {
-  const q = queues.find((x) => x.name === name);
-  if (!q) {
-    view.innerHTML = `<header class="page"><h1>Queue not found</h1></header><p><a href="#/">Back to the queues</a></p>`;
-    return;
-  }
+// ---------- tasks ----------
+
+const PAGE = 25;
+
+function tasksScreen() {
   const p = params();
-  const st = queueStats(q);
-  const rows = tasks
-    .filter((t) => t.queue === name)
+  const list = tasks
+    .filter((t) => !p.queue || t.queue === p.queue)
     .filter((t) => !p.state || t.state === p.state)
-    .filter((t) => !p.q || `${t.id} ${t.repository} ${t.prompt}`.toLowerCase().includes(p.q.toLowerCase()))
-    .map(
-      (t) => `
-      <tr onclick="location.hash='#/tasks/${t.id}'">
-        <td>${taskLink(t.id)}</td>
-        <td>${badge(t)}</td>
-        <td><span class="mono">${esc(t.repository)}</span><span class="muted"> @ ${esc(t.baseBranch)}</span></td>
-        <td class="prompt">${esc(t.prompt)}</td>
-        <td>${t.flow ? `<a href="#/graph?flow=${t.flow}" onclick="event.stopPropagation()">${t.flow}</a>` : '<span class="muted">—</span>'}</td>
-        <td class="mono">${esc(t.worker ?? "—")}</td>
-        <td data-ago="${t.state === "leased" ? t.leaseEnd : ""}">${t.state === "leased" ? `lease ${ago(t.leaseEnd)}` : `<span class="muted">${ago(t.finishedAt ?? t.published)}</span>`}</td>
-      </tr>`
-    )
-    .join("");
+    .filter((t) => !p.q || `${t.id} ${t.repository} ${t.prompt} ${t.worker ?? ""}`.toLowerCase().includes(p.q.toLowerCase()));
+  const cols = [
+    { k: "id", label: "task", get: (t) => t.id, cell: (t) => taskLink(t.id) },
+    { k: "created", label: "created at", get: (t) => (created(t) ? Date.parse(created(t)) : null), cell: (t) => `<span class="nowrap">${clock(created(t))}</span> <span class="muted small">${ago(created(t))}</span>` },
+    { k: "queue", label: "queue", get: (t) => t.queue, cell: (t) => queueLink(t.queue) },
+    { k: "worker", label: "worker", get: (t) => t.worker ?? null, cell: (t) => (t.worker ? `<span class="mono">${esc(t.worker)}</span>` : '<span class="muted">—</span>') },
+    { k: "state", label: "status", get: (t) => STATES.indexOf(t.state) * 2 + (t.result?.error ? 1 : 0), cell: badge },
+    { k: "repository", label: "repository", get: (t) => t.repository, cell: (t) => `<span class="mono">${esc(t.repository)}</span>` },
+  ];
+  const { sorted, head, body } = sortable(list, cols, p, { sort: "created", dir: "desc" });
+  const pages = Math.max(1, Math.ceil(sorted.length / PAGE));
+  const page = Math.min(pages, Math.max(1, Number(p.page) || 1));
+  const from = (page - 1) * PAGE;
+  const rows = body.slice(from, from + PAGE).map((cells, i) => `<tr onclick="location.hash='#/tasks/${sorted[from + i].id}'">${cells}</tr>`).join("");
 
   view.innerHTML = `
-    <nav class="crumbs"><a href="#/">Queues</a> / ${esc(name)}</nav>
-    <header class="page"><h1>${esc(name)}</h1><span class="muted small">${q.delivery} · ${q.store} · ${q.workers} workers</span></header>
-    <section class="stats">
-      <div class="card stat"><span class="lbl">Queued</span><span class="val">${st.queued}</span></div>
-      <div class="card stat"><span class="lbl">Running</span><span class="val">${st.running}</span></div>
-      <div class="card stat"><span class="lbl">Completed in the last hour</span><span class="val">${st.completed}</span></div>
-      <div class="card stat"><span class="lbl">Errors in the last hour</span><span class="val ${st.errors ? "st-bad" : ""}">${st.errors}</span></div>
-    </section>
+    <header class="page"><h1>Tasks</h1><a class="btn" href="#/submit">Submit a task</a></header>
     <section class="card">
       <div class="filters">
-        <input id="q" type="search" placeholder="Search id, repository, prompt" value="${esc(p.q)}">
+        <input id="q" type="search" placeholder="Search id, repository, prompt, worker" value="${esc(p.q)}">
+        <select id="queue" aria-label="Queue">
+          <option value="">all queues</option>
+          ${[...queues].sort((a, b) => a.name.localeCompare(b.name)).map((q) => `<option ${p.queue === q.name ? "selected" : ""}>${esc(q.name)}</option>`).join("")}
+        </select>
         <div class="chips">
           <button class="chip ${!p.state ? "on" : ""}" data-state="">all</button>
           ${STATES.map((s) => `<button class="chip ${p.state === s ? "on" : ""}" data-state="${s}">${s}</button>`).join("")}
@@ -280,21 +277,31 @@ function queueScreen(name) {
       </div>
       <div class="scroll">
       <table class="tasks">
-        <thead><tr><th>task</th><th>state</th><th>repository</th><th>prompt</th><th>flow</th><th>worker</th><th>time</th></tr></thead>
-        <tbody>${rows || '<tr><td colspan="7" class="muted center">No task matches.</td></tr>'}</tbody>
+        <thead><tr>${head}</tr></thead>
+        <tbody>${rows || `<tr><td colspan="${cols.length}" class="muted center">No task matches.</td></tr>`}</tbody>
       </table>
+      </div>
+      <div class="pager">
+        <span class="muted small">${sorted.length ? `${from + 1}–${Math.min(from + PAGE, sorted.length)} of ${sorted.length}` : "0 tasks"}</span>
+        <span class="spacer"></span>
+        <button class="btn ghost" data-page="${page - 1}" ${page <= 1 ? "disabled" : ""}>Previous</button>
+        <span class="small">Page ${page} of ${pages}</span>
+        <button class="btn ghost" data-page="${page + 1}" ${page >= pages ? "disabled" : ""}>Next</button>
       </div>
     </section>`;
 
-  view.querySelectorAll(".chip").forEach((b) => (b.onclick = () => setParams({ ...p, state: b.dataset.state })));
+  bindSort(p);
+  view.querySelectorAll(".chip").forEach((b) => (b.onclick = () => setParams({ ...p, state: b.dataset.state, page: "" })));
+  view.querySelectorAll("[data-page]").forEach((b) => (b.onclick = () => setParams({ ...p, page: b.dataset.page })));
+  view.querySelector("#queue").onchange = (e) => setParams({ ...p, queue: e.target.value, page: "" });
   const qi = view.querySelector("#q");
-  qi.onchange = () => setParams({ ...p, q: qi.value });
+  qi.onchange = () => setParams({ ...p, q: qi.value, page: "" });
 }
 
 function taskScreen(id) {
   const t = byId[id];
   if (!t) {
-    view.innerHTML = `<header class="page"><h1>Task not found</h1></header><p><a href="#/">Back to the queues</a></p>`;
+    view.innerHTML = `<header class="page"><h1>Task not found</h1></header><p><a href="#/tasks">Back to the tasks</a></p>`;
     return;
   }
   const tab = params().log || "worker";
@@ -310,12 +317,11 @@ function taskScreen(id) {
   }[tab];
 
   view.innerHTML = `
-    <nav class="crumbs"><a href="#/">Queues</a> / <a href="#/queues/${encodeURIComponent(t.queue)}">${t.queue}</a> / <span class="mono">${t.id}</span></nav>
+    <nav class="crumbs"><a href="#/tasks">Tasks</a> / <span class="mono">${t.id}</span></nav>
     <header class="page">
       <h1><span class="mono">${t.id}</span> ${badge(t)}</h1>
       <div class="actions">
-        ${t.flow ? `<a class="btn ghost" href="#/graph?flow=${t.flow}&sel=${t.id}">Show in graph</a>` : ""}
-        <button class="btn ghost" onclick="alert('Mock: publishes the same inputs as a new task')">Run again</button>
+        <a class="btn ghost" href="#/submit?from=${t.id}">Run again</a>
       </div>
     </header>
 
@@ -323,12 +329,13 @@ function taskScreen(id) {
       <section class="card">
         <h2>Inputs</h2>
         <dl>
+          <dt>queue</dt><dd>${queueLink(t.queue)}</dd>
           <dt>repository</dt><dd class="mono">${esc(t.repository)}</dd>
           <dt>base branch</dt><dd class="mono">${esc(t.baseBranch)}</dd>
-          <dt>deadline</dt><dd>${t.deadline ? `${new Date(t.deadline).toLocaleTimeString()} <span class="muted" data-ago="${t.deadline}">(${ago(t.deadline)})</span>` : "—"}</dd>
-          <dt>flow</dt><dd>${t.flow ?? "—"}</dd>
-          <dt>after</dt><dd>${t.after.map(taskLink).join(" ") || "—"}</dd>
-          <dt>before</dt><dd>${dependents.map((d) => taskLink(d.id)).join(" ") || "—"}</dd>
+          <dt>created at</dt><dd>${clock(created(t))}</dd>
+          <dt>deadline</dt><dd>${t.deadline ? `${clock(t.deadline)} <span class="muted" data-ago="${t.deadline}">(${ago(t.deadline)})</span>` : "—"}</dd>
+          ${t.after.length ? `<dt>after</dt><dd>${t.after.map(taskLink).join(" ")}</dd>` : ""}
+          ${dependents.length ? `<dt>before</dt><dd>${dependents.map((d) => taskLink(d.id)).join(" ")}</dd>` : ""}
         </dl>
         <h3>Prompt</h3>
         <pre class="prompt-box">${esc(t.prompt)}</pre>
@@ -374,149 +381,236 @@ function taskScreen(id) {
   view.querySelectorAll(".tab").forEach((b) => (b.onclick = () => setParams({ log: b.dataset.tab })));
 }
 
-// A layered layout: a task's column is one more than the deepest task it waits for.
-function layout(list) {
-  const depth = {};
-  const d = (t) => (depth[t.id] ??= t.after.length ? 1 + Math.max(...t.after.map((a) => d(byId[a]))) : 0);
-  list.forEach(d);
-  const cols = [];
-  list.forEach((t) => (cols[depth[t.id]] ??= []).push(t));
-  const W = 190, H = 64, GX = 80, GY = 22;
-  const tallest = Math.max(...cols.map((c) => c.length));
-  const pos = {};
-  cols.forEach((c, i) => {
-    const off = ((tallest - c.length) * (H + GY)) / 2;
-    c.forEach((t, j) => (pos[t.id] = { x: 20 + i * (W + GX), y: 20 + off + j * (H + GY) }));
-  });
-  return { pos, W, H, width: 40 + cols.length * (W + GX) - GX, height: 40 + tallest * (H + GY) - GY };
-}
+// ---------- submit a task ----------
 
-function graphScreen() {
+const DEADLINES = [["30", "30 minutes"], ["60", "1 hour"], ["120", "2 hours"], ["240", "4 hours"]];
+const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+function submitScreen() {
   const p = params();
-  const flows = [...new Set(tasks.map((t) => t.flow).filter(Boolean))];
-  const flow = p.flow || flows[0];
-  const list = tasks.filter((t) => t.flow === flow);
-  const sel = byId[p.sel];
-  const { pos, W, H, width, height } = layout(list);
-  const th = theme();
-
-  const edges = list
-    .flatMap((t) =>
-      t.after.map((a) => {
-        const s = pos[a], e = pos[t.id];
-        const x1 = s.x + W, y1 = s.y + H / 2, x2 = e.x - (th.handles ? 4 : 0), y2 = e.y + H / 2;
-        const hot = sel && (sel.id === a || sel.id === t.id);
-        const live = th.animate && t.state === "leased";
-        return `<path class="edge ${hot ? "hot" : ""} ${live ? "live" : ""}" d="${edgePath(x1, y1, x2, y2)}" ${th.handles ? "" : 'marker-end="url(#arrow)"'}/>`;
-      })
-    )
-    .join("");
-
-  const nodes = list
-    .map((t) => {
-      const { x, y } = pos[t.id];
-      return `<g class="node s-${t.state} ${outcome(t)} ${sel?.id === t.id ? "sel" : ""}" data-id="${t.id}" transform="translate(${x},${y})">
-        <rect class="body" width="${W}" height="${H}" rx="${th.rx}"/>
-        ${th.head ? `<rect class="head" x="1" y="1" width="${W - 2}" height="26"/><line x1="0" y1="27" x2="${W}" y2="27" class="rule"/>` : ""}
-        <rect class="stripe" width="5" height="${H}" rx="${Math.min(2, th.rx)}"/>
-        <text x="16" y="${th.head ? 19 : 24}" class="nid">${t.id}</text>
-        <text x="16" y="${th.head ? 48 : 44}" class="nstate">${t.state}${t.result?.error ? " · error" : ""}${t.state === "leased" ? ` · ${t.worker}` : ""}</text>
-        ${t.state === "leased" ? `<circle class="pulse" cx="${W - 16}" cy="${th.head ? 14 : 18}" r="5"/>` : ""}
-        ${th.handles ? `${t.after.length ? `<circle class="handle" cx="0" cy="${H / 2}" r="4"/>` : ""}${tasks.some((x) => x.after.includes(t.id)) ? `<circle class="handle" cx="${W}" cy="${H / 2}" r="4"/>` : ""}` : ""}
-      </g>`;
-    })
-    .join("");
-
-  const panel = sel
-    ? `<aside class="card side">
-        <div class="qhead"><h2 class="mono">${sel.id}</h2><a href="#/graph?flow=${flow}" class="muted">✕</a></div>
-        ${badge(sel)}
-        <pre class="prompt-box">${esc(sel.prompt)}</pre>
-        <dl><dt>repository</dt><dd class="mono">${esc(sel.repository)}</dd>
-          <dt>worker</dt><dd class="mono">${esc(sel.worker ?? "—")}</dd>
-          <dt>branch</dt><dd class="mono">${esc(sel.result?.branch ?? "—")}</dd></dl>
-        ${sel.result?.error ? `<pre class="err-box">${esc(sel.result.error)}</pre>` : sel.result ? `<pre class="prompt-box">${esc(sel.result.output)}</pre>` : ""}
-        <h3>Last log lines</h3>
-        <div class="log small">${logs(sel).worker.slice(-4).map(([at, lvl, m]) => `<div class="ln"><span class="ts">${at}</span><span class="lvl l-${lvl}">${lvl}</span>${esc(m)}</div>`).join("") || '<p class="muted">Not run yet.</p>'}</div>
-        <a class="btn" href="#/tasks/${sel.id}">Open the task</a>
-      </aside>`
-    : `<aside class="card side muted">Select a task to see its result and its logs.</aside>`;
+  const from = byId[p.from];
+  const v = {
+    queue: from?.queue ?? "default",
+    repository: from?.repository ?? "",
+    baseBranch: from?.baseBranch ?? "main",
+    prompt: from?.prompt ?? "",
+    deadline: "60",
+  };
 
   view.innerHTML = `
-    <header class="page"><h1>Task graph</h1>
-      <select id="flow">${flows.map((f) => `<option ${f === flow ? "selected" : ""}>${f}</option>`).join("")}</select>
-    </header>
-    <div class="legend">${STATES.map((s) => `<span><i class="s-${s}"></i>${s}</span>`).join("")}<span><i class="err-dot"></i>error</span></div>
-    <div class="graph-wrap">
-      <section class="card graph scroll">
-        <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
-          <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>
-          ${edges}${nodes}
-        </svg>
+    <header class="page"><h1>Submit a task</h1></header>
+    ${from ? `<p class="muted">The inputs of ${taskLink(from.id)}, ready to run again.</p>` : ""}
+    <div class="grid2 submit">
+      <form class="card form" novalidate>
+        <label>Queue
+          <select name="queue">${[...queues].sort((a, b) => a.name.localeCompare(b.name)).map((q) => `<option ${q.name === v.queue ? "selected" : ""}>${esc(q.name)}</option>`).join("")}</select>
+        </label>
+        <label>Repository
+          <input name="repository" placeholder="owner/name" value="${esc(v.repository)}" autocomplete="off" spellcheck="false">
+          <span class="hint">The GitHub repository the agent clones and pushes to.</span>
+          <span class="error" data-for="repository"></span>
+        </label>
+        <label>Base branch
+          <input name="baseBranch" value="${esc(v.baseBranch)}" spellcheck="false">
+          <span class="error" data-for="baseBranch"></span>
+        </label>
+        <label>Prompt
+          <textarea name="prompt" rows="7" placeholder="What the agent should do, and how to tell it is done.">${esc(v.prompt)}</textarea>
+          <span class="error" data-for="prompt"></span>
+        </label>
+        <label>Deadline
+          <select name="deadline">${DEADLINES.map(([m, l]) => `<option value="${m}" ${m === v.deadline ? "selected" : ""}>${l}</option>`).join("")}</select>
+          <span class="hint">A task past its deadline finishes with the error <span class="mono">deadline</span>.</span>
+        </label>
+        <div class="formbar"><a class="btn ghost" href="#/tasks">Cancel</a><button class="btn" type="submit">Submit task</button></div>
+      </form>
+      <section class="card">
+        <h2>Request</h2>
+        <p class="muted small">The console sends this to the task queue, with the user's token.</p>
+        <pre class="prompt-box" id="req"></pre>
       </section>
-      ${panel}
     </div>`;
 
-  view.querySelector("#flow").onchange = (e) => setParams({ flow: e.target.value });
-  view.querySelectorAll(".node").forEach((n) => (n.onclick = () => setParams({ flow, sel: n.dataset.id })));
+  const form = view.querySelector("form");
+  const body = () => {
+    const f = Object.fromEntries(new FormData(form));
+    return {
+      queue: f.queue,
+      repository: f.repository.trim(),
+      base_branch: f.baseBranch.trim(),
+      prompt: f.prompt.trim(),
+      deadline: new Date(Date.now() + Number(f.deadline) * 60000).toISOString().slice(0, 19) + "Z",
+    };
+  };
+  const show = () => (view.querySelector("#req").textContent = `POST /tasks\n\n${JSON.stringify(body(), null, 2)}`);
+  form.addEventListener("input", show);
+  show();
+
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const b = body();
+    const errs = {
+      repository: !b.repository ? "A repository is needed." : !REPO.test(b.repository) ? "Write the repository as owner/name." : "",
+      baseBranch: b.base_branch ? "" : "A base branch is needed.",
+      prompt: b.prompt ? "" : "A prompt is needed.",
+    };
+    form.querySelectorAll(".error").forEach((el) => {
+      el.textContent = errs[el.dataset.for] || "";
+      form.elements[el.dataset.for].setAttribute("aria-invalid", errs[el.dataset.for] ? "true" : "false");
+    });
+    const first = Object.keys(errs).find((k) => errs[k]);
+    if (first) return form.elements[first].focus();
+
+    // The mock adds the task here; the real console posts it, and reads back its id.
+    const t = {
+      id: Math.floor(Math.random() * 0xffffffff).toString(16).padStart(8, "0"),
+      queue: b.queue, flow: null, after: [], repository: b.repository, baseBranch: b.base_branch, prompt: b.prompt,
+      state: "queued", published: new Date().toISOString(), deadline: b.deadline, attempts: 0, result: null,
+    };
+    tasks.unshift(t);
+    byId[t.id] = t;
+    toast(`Task ${t.id} submitted to ${t.queue}.`);
+    location.hash = `#/tasks/${t.id}`;
+  };
 }
+
+function toast(msg) {
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.setAttribute("role", "status");
+  el.textContent = msg;
+  document.body.append(el);
+  setTimeout(() => el.remove(), 3500);
+}
+
+// ---------- workers ----------
+
+const LATE = 25; // seconds without a heartbeat before a worker shows as late
 
 function workersScreen() {
-  const rows = workers
-    .map((w) => {
-      const late = (Date.now() - Date.parse(w.lastBeat)) / 1000 > 25;
-      return `<tr>
-        <td class="mono">${w.id}</td>
-        <td>${w.queue}</td>
-        <td>${w.source}</td>
-        <td>${w.task ? taskLink(w.task) : '<span class="muted">idle, polling</span>'}</td>
-        <td class="${late ? "st-warn" : ""}" data-ago="${w.lastBeat}">${ago(w.lastBeat)}</td>
-        <td class="muted">${ago(w.started)}</td>
-      </tr>`;
-    })
-    .join("");
+  const p = params();
+  const running = (w) => tasks.filter((t) => t.state === "leased" && t.worker === w.id);
+  const since = (w) => (Date.now() - Date.parse(w.lastBeat)) / 1000;
+  const status = (w) => (since(w) > LATE ? "late" : running(w).length ? "busy" : "idle");
+  const mib = (m) => (m >= 1024 ? `${(m / 1024).toFixed(1)} GiB` : `${m} MiB`);
+  const cols = [
+    { k: "id", label: "worker", get: (w) => w.id, cell: (w) => `<span class="mono">${esc(w.id)}</span>` },
+    { k: "queue", label: "queue", get: (w) => w.queue, cell: (w) => queueLink(w.queue) },
+    { k: "status", label: "status", get: (w) => ["late", "busy", "idle"].indexOf(status(w)), cell: (w) => `<span class="wstat w-${status(w)}">${status(w)}</span>` },
+    { k: "beat", label: "last heartbeat", get: (w) => -since(w), cell: (w) => `<span data-ago="${w.lastBeat}">${ago(w.lastBeat)}</span>`, cls: (w) => (status(w) === "late" ? "st-warn" : "") },
+    { k: "cpu", label: "cpu", num: true, get: (w) => w.cpu, cell: (w) => meter(w.cpu / 100, `${w.cpu}%`) },
+    { k: "mem", label: "memory", num: true, get: (w) => w.mem / w.memLimit, cell: (w) => meter(w.mem / w.memLimit, `${mib(w.mem)} / ${mib(w.memLimit)}`) },
+    { k: "running", label: "running tasks", num: true, get: (w) => running(w).length,
+      cell: (w) => { const r = running(w); return r.length ? `${r.length} <span class="small">${r.map((t) => taskLink(t.id)).join(" ")}</span>` : '<span class="muted">0</span>'; } },
+  ];
+  const { head, body } = sortable(workers, cols, p, { sort: "id", dir: "asc" });
+  const count = (s) => workers.filter((w) => status(w) === s).length;
+
   view.innerHTML = `
     <header class="page"><h1>Workers</h1></header>
+    <section class="stats">
+      <div class="card stat"><span class="lbl">Workers</span><span class="val">${workers.length}</span></div>
+      <div class="card stat"><span class="lbl">Busy</span><span class="val">${count("busy")}</span></div>
+      <div class="card stat"><span class="lbl">Idle</span><span class="val">${count("idle")}</span></div>
+      <div class="card stat"><span class="lbl">Late heartbeat</span><span class="val ${count("late") ? "st-warn" : ""}">${count("late")}</span></div>
+    </section>
     <section class="card scroll">
-      <table class="tasks">
-        <thead><tr><th>worker</th><th>queue</th><th>source</th><th>task</th><th>last poll or heartbeat</th><th>up since</th></tr></thead>
-        <tbody>${rows}</tbody>
+      <table class="tasks wtable">
+        <thead><tr>${head}</tr></thead>
+        <tbody>${body.map((cells) => `<tr>${cells}</tr>`).join("")}</tbody>
       </table>
     </section>
-    <p class="muted small">A worker late by more than 25 s shows in amber: it has missed a heartbeat.</p>`;
+    <p class="muted small">A worker without a heartbeat for more than ${LATE} s shows as late. CPU and memory meters turn amber at 70% and red at 90%.</p>`;
+  bindSort(p);
 }
 
-function themesScreen() {
+// ---------- preferences ----------
+
+function preferencesScreen() {
+  const cur = themeId();
   const cards = Object.entries(THEMES)
     .map(
       ([id, t]) => `
-      <section class="card tcard ${id === themeId() ? "sel" : ""}">
-        <div class="qhead"><h2>${t.label}</h2>${id === themeId() ? '<span class="muted small">in use</span>' : `<button class="btn ghost" data-use="${id}">Use</button>`}</div>
-        <p class="muted small">${t.note}</p>
-        <div class="frame"><iframe loading="lazy" title="${t.label}" src="index.html?theme=${id}&embed=1#/graph?flow=deps-bump&sel=c09d2f17"></iframe></div>
-        <p class="muted small">Edges: ${t.edge}${t.animate ? ", animated when live" : ""}. Nodes: ${t.rx}px corners${t.head ? ", header band" : ""}${t.handles ? ", handles" : ""}.</p>
-      </section>`
+      <label class="tchoice ${id === cur ? "sel" : ""}">
+        <input type="radio" name="theme" value="${id}" ${id === cur ? "checked" : ""}>
+        <div class="tpreview" data-theme="${id}" aria-hidden="true">
+          <div class="tp-rail"><i></i><i></i><i></i></div>
+          <div class="tp-main">
+            <div class="tp-card">
+              <b style="width:60%"></b><b style="width:85%"></b><b style="width:35%"></b><b style="width:70%"></b>
+            </div>
+            <div class="tp-row"><span class="tp-btn"></span>${["queued", "leased", "finished", "error"].map((s) => `<span class="tp-dot" style="background:var(--${s})"></span>`).join("")}</div>
+          </div>
+        </div>
+        <span class="tname">${t.label}${id === DEFAULT_THEME ? ' <span class="muted small">default</span>' : ""}</span>
+        <span class="muted small">${t.note}</span>
+      </label>`
     )
     .join("");
+
   view.innerHTML = `
-    <header class="page"><h1>Themes</h1></header>
-    <p class="muted">Each theme draws on one family of styles seen among node-based tools. A link opens a theme with <span class="mono">?theme=&lt;name&gt;</span>.</p>
-    <section class="tgrid">${cards}</section>`;
-  view.querySelectorAll("[data-use]").forEach((b) => (b.onclick = () => { picker.value = b.dataset.use; setTheme(b.dataset.use); }));
+    <header class="page"><h1>Preferences</h1></header>
+    <section class="card profile-card">
+      <span class="avatar lg">${initials(me.name)}</span>
+      <div><div class="pname">${esc(me.name)}</div><div class="muted">${esc(me.email)} · ${esc(me.role)}</div></div>
+    </section>
+    <section class="card">
+      <h2>Theme</h2>
+      <p class="muted small">Your theme applies to you alone, on every device you sign in from.</p>
+      <div class="tchoices" role="radiogroup" aria-label="Theme">${cards}</div>
+    </section>`;
+
+  view.querySelectorAll('input[name="theme"]').forEach((r) =>
+    r.addEventListener("change", () => {
+      setTheme(r.value);
+      view.querySelectorAll(".tchoice").forEach((c) => c.classList.toggle("sel", c.contains(r)));
+      toast(`Theme set to ${THEMES[r.value].label}.`);
+    })
+  );
+}
+
+// ---------- profile menu ----------
+
+const initials = (name) => name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+
+function profileMenu() {
+  const box = document.getElementById("profile");
+  box.innerHTML = `
+    <button class="profile" aria-haspopup="menu" aria-expanded="false">
+      <span class="avatar">${initials(me.name)}</span>
+      <span class="who"><span class="pname">${esc(me.name)}</span><span class="muted small">${esc(me.role)}</span></span>
+      <span class="chev" aria-hidden="true">▴</span>
+    </button>
+    <div class="menu" role="menu" hidden>
+      <div class="menu-head"><span class="pname">${esc(me.name)}</span><span class="muted small">${esc(me.email)}</span></div>
+      <a role="menuitem" href="#/preferences">Preferences</a>
+      <button role="menuitem" class="linkish" data-signout>Sign out</button>
+    </div>`;
+  const btn = box.querySelector(".profile"), menu = box.querySelector(".menu");
+  const set = (open) => { menu.hidden = !open; btn.setAttribute("aria-expanded", String(open)); };
+  btn.onclick = (e) => { e.stopPropagation(); set(menu.hidden); if (!menu.hidden) menu.querySelector("a").focus(); };
+  menu.onclick = (e) => e.stopPropagation();
+  menu.querySelector("a").onclick = () => set(false);
+  menu.querySelector("[data-signout]").onclick = () => { set(false); toast("Mock: signs out."); };
+  document.addEventListener("click", () => set(false));
+  document.addEventListener("keydown", (e) => e.key === "Escape" && !menu.hidden && (set(false), btn.focus()));
 }
 
 // ---------- router ----------
 
 function route() {
   const path = location.hash.slice(1).split("?")[0] || "/";
-  const [, top, id] = path.split("/");
-  document.querySelectorAll(".nav a").forEach((a) => a.classList.toggle("on", a.dataset.top === (top || "queues") || ((top === "tasks" || top === "queues") && a.dataset.top === "queues")));
+  const [, top = "", id] = path.split("/");
+  const section = top || "queues";
+  document.querySelectorAll(".nav a").forEach((a) => a.classList.toggle("on", a.dataset.top === section));
+  document.querySelector(".profile")?.classList.toggle("on", section === "preferences");
   if (top === "tasks" && id) taskScreen(id);
-  else if (top === "queues" && id) queueScreen(decodeURIComponent(id));
-  else if (top === "graph") graphScreen();
+  else if (top === "tasks") tasksScreen();
+  else if (top === "submit") submitScreen();
   else if (top === "workers") workersScreen();
-  else if (top === "themes") themesScreen();
+  else if (top === "preferences") preferencesScreen();
   else queuesScreen();
+  view.focus({ preventScroll: true });
 }
 
 // Live bits: relative times and the lease bar tick without a re-render.
@@ -525,7 +619,6 @@ setInterval(() => {
   tasks.forEach((t) => {
     if (t.state === "leased" && Date.parse(t.leaseEnd) - Date.now() < 40000) {
       t.leaseEnd = new Date(Date.now() + 60000).toISOString();
-      document.querySelectorAll(`[data-ago]`).forEach((el) => el.closest("tr")?.innerHTML.includes(t.id) && el.textContent.startsWith("lease") && (el.dataset.ago = t.leaseEnd));
       const dd = document.querySelector(`dd[data-ago]`);
       if (dd && location.hash.includes(t.id) && dd.previousElementSibling?.textContent === "lease ends") dd.dataset.ago = t.leaseEnd;
     }
@@ -534,8 +627,7 @@ setInterval(() => {
     const iso = el.dataset.ago;
     if (!iso) return;
     const txt = ago(iso);
-    if (el.closest("td") === el && el.textContent.startsWith("lease")) el.textContent = `lease ${txt}`;
-    else el.textContent = el.classList.contains("muted") ? `(${txt})` : txt;
+    el.textContent = el.classList.contains("muted") ? `(${txt})` : txt;
   });
   const bar = document.getElementById("leasebar");
   if (bar) {
@@ -545,8 +637,7 @@ setInterval(() => {
   }
 }, 1000);
 
-if (new URLSearchParams(location.search).has("embed")) document.body.classList.add("embed");
-
+profileMenu();
 window.addEventListener("hashchange", route);
 let resizeTimer;
 window.addEventListener("resize", () => {

@@ -1,7 +1,7 @@
 # Console
 
-The console is the interface of m3-factory for people. It shows the queues, the tasks, the
-graph of a flow's tasks, and each task's result and logs.
+The console is the interface of m3-factory for people. It submits tasks, and shows the queues,
+the workers, the tasks, and each task's result and logs.
 
 The console is a mock for now. Its data is fixed, in `static/data.js`, and no server sends it any.
 
@@ -16,41 +16,53 @@ The console then serves at `http://localhost:8080`. The Dockerfile serves the sa
 
 ## Screens
 
+The menu on the left holds four screens: Submit task, Queues, Workers and Tasks. The profile at
+its foot opens Preferences.
+
 | screen | route | shows |
 |---|---|---|
-| Queues | `#/` | a bar chart of the queued tasks per queue, in lexicographical order; then one row per queue with its queued and running tasks, and its completed tasks and errors of the last hour, sortable by any column |
-| Queue | `#/queues/<name>` | the queue's four figures, and its tasks, filtered by state and text |
+| Submit task | `#/submit` | a form for a task's queue, repository, base branch, prompt and deadline, beside the request it sends |
+| Queues | `#/queues` | a bar chart of the queued tasks per queue, in lexicographical order; then one row per queue with its queued and running tasks, and its completed tasks and errors of the last hour |
+| Workers | `#/workers` | each worker's queue, status, last heartbeat, CPU, memory and running tasks |
+| Tasks | `#/tasks` | every task with its creation time, queue, worker and status, filtered by queue, status and text, 25 to a page |
 | Task | `#/tasks/<id>` | the inputs, the lease or the result, the timeline of states, and three logs: the worker's, the sandbox's and `cred-proxy`'s requests |
-| Task graph | `#/graph?flow=<flow>` | a flow's tasks as a graph; a task picked in the graph shows its result and its last log lines |
-| Workers | `#/workers` | each worker's source, its task in hand, and its last poll or heartbeat |
-| Themes | `#/themes` | each theme, on a live preview of the graph |
+| Preferences | `#/preferences` | the user, and the choice of theme |
 
 - The console is static: HTML, CSS and JavaScript modules, with no build step.
 - A screen's state lives in its route. A link to a screen opens the same view.
+- Every table sorts by any column, both ways. A queue's row opens the Tasks screen, filtered to it.
 - A completed task finished with success. An error finished with an error, the deadline included.
   Both count the results of the last hour.
-- The base theme follows the system's light or dark mode.
+- A worker without a heartbeat for 25 seconds shows as late. A meter turns amber at 70% and red
+  at 90%.
+- "Run again" on a task opens Submit task with that task's inputs.
 
 ## Themes
 
-The console has seven themes. The picker under the menu chooses one, and the browser keeps the
-choice; `?theme=<name>` in the address opens one.
+The console has seven themes, and `clean` is the default. Each user picks one in Preferences, and
+the choice is personal.
 
-| theme | look | graph |
-|---|---|---|
-| `studio` | the base theme, light or dark with the system | curved edges, 8px corners |
-| `telemetry` | deep navy, a cyan accent, monospace labels, a dot grid | square edges with round bends, handles, flowing live edges |
-| `ember` | charcoal with a coral glow, warm and rounded | curved edges, 14px corners |
-| `neon` | glass panels on near-black, violet handles, a teal button | curved edges, handles, flowing live edges |
-| `schematic` | paper and ink, square corners, thick rules, hard shadows | square edges, mint header bands |
-| `amber` | cream paper, honey accents, soft rounded cards | curved edges, 18px corners |
-| `clean` | white, electric blue, large type, faint dots | straight edges, handles |
+| theme | look |
+|---|---|
+| `clean` | white, electric blue, large type |
+| `studio` | neutral, light or dark with the system |
+| `telemetry` | deep navy, a cyan accent, monospace labels |
+| `ember` | charcoal with a coral glow, warm and rounded |
+| `neon` | glass panels on near-black, violet and teal |
+| `schematic` | paper and ink, square corners, thick rules, hard shadows |
+| `amber` | cream paper, honey accents, soft rounded cards |
 
 - Each theme draws on one family of styles among node-based tools, from React Flow's showcase.
   A theme copies no product's name, logo or assets.
-- A theme's colours, fonts and corners are tokens in `static/themes.css`. Its edge routing and
-  node shape are in `THEMES`, in `static/app.js`.
+- A theme is a set of tokens in `static/themes.css`. A theme applies to any element with
+  `data-theme`, so Preferences shows each theme in place.
 - A theme names its fonts with system fallbacks, and loads no font from the network.
+- `?theme=<name>` in the address opens a theme for one visit, without saving it.
+
+## Drafts
+
+The branch `wip/ui-mock` keeps the earlier drafts: a graph of a flow's tasks, with a theme's edge
+routing and node shapes, and a gallery of the themes on that graph.
 
 ## Open
 
@@ -65,10 +77,19 @@ real data.
   without claiming it.
 - **Workers.** The task queue knows a worker only through its leases. The Workers screen needs the
   worker's id on each claim and heartbeat, or a registry.
-- **Flows.** A task has no flow and no `after`. The graph needs both, and the state `waiting` for
-  a task whose `after` has not finished. neorc's flows may hold them instead of the task queue.
+- **Worker resources.** A heartbeat carries no CPU or memory. The Workers screen needs them on the
+  heartbeat, or from the platform's metrics, such as the Kubernetes metrics API.
+- **Running tasks.** A worker runs one task at a time, so its running tasks are 0 or 1. The column
+  allows more, for a worker that runs tasks side by side later.
+- **Users.** The task queue has tokens and roles, and no users. The profile, Submit task as a
+  person, and preferences saved per user need users, through a sign-in, and a store for their
+  preferences. The mock keeps a user's preferences in the browser, under the user's id.
+- **Flows.** A task has no flow and no `after`. The graph in `wip/ui-mock` needs both, and the
+  state `waiting` for a task whose `after` has not finished. neorc's flows may hold them instead.
 - **Logs.** The worker, the sandbox and `cred-proxy` each log elsewhere. The console needs one
   place that holds them per task, such as a log store queried by task id.
+- **The queue of a task.** `POST /tasks` takes no queue. Submit task sends one, for a task queue
+  that holds more than one queue.
 - **Queues.** The task queue has one queue. The mock shows eight, to test the layout; a seeded
   generator in `static/data.js` makes the tasks of six of them.
 - **Finish times.** A task records no finish time. The counts of the last hour need one on each
