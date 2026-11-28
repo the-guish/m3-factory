@@ -6,8 +6,8 @@ uses Python 3.12 and `uv`.
 | component | folder | language | role |
 |---|---|---|---|
 | task queue | `components/task-queue/` | Python, FastAPI | holds the tasks and their results |
-| worker | `components/worker/` | Python | runs up to `M3_FACTORY_WORKER_MAX_CONCURRENCY` tasks in parallel with NeMo Fabric and OpenShell |
-| sandbox | `components/sandbox/` | a Dockerfile alone | the image of the workload inside an OpenShell sandbox |
+| worker | `components/worker/` | Python | runs up to `M3_FACTORY_WORKER_MAX_CONCURRENCY` tasks in parallel with NeMo Fabric, in an OpenShell sandbox that it keeps |
+| sandbox | `components/sandbox/` | a Dockerfile alone | the image of a worker's OpenShell sandbox, with the three harnesses |
 | tools | `components/tools/` | Python, FastAPI and MCP | serves operations to the agent, as MCP tools and as an HTTP API |
 | reverse proxy | `components/cred-proxy/`, `components/cred-authz/` | Envoy with Lua; Python for `cred-authz` | adds the credentials to the agent's requests |
 
@@ -21,7 +21,7 @@ The local Docker Compose project is in `deploy/compose/`. The AWS deployment is 
 admin ──publish──► task queue ◄──claim / heartbeat / result── worker ──► openshell-gateway
   ▲                    │                                         │              │
   └───claim results────┘                                         │ Fabric       ▼
-                                                                 └──────► sandbox-<task>
+                                                                 └──────► sandbox-<worker>
                                                                            │ the harness
                                                     tools ◄──cred-proxy ◄──┘
                                                       └────►cred-proxy ──► Anthropic, OpenAI, GitHub
@@ -96,8 +96,8 @@ table alone.
 
 ## Worker
 
-The worker takes tasks from the task queue and runs each one with NeMo Fabric and OpenShell. Its
-loop has four steps.
+The worker takes tasks from the task queue and runs each one with NeMo Fabric, in an OpenShell
+sandbox that the worker keeps. Its loop has four steps.
 
 1. The worker takes a lease from its `TaskSource`. The base source long-polls `POST /tasks/claim`,
    30 seconds at a time.
@@ -121,43 +121,44 @@ The `Runner` runs a task. `M3_RUNNER` names the runner.
 
 | runner | does |
 |---|---|
-| `fabric-openshell` | runs a code task with NeMo Fabric, in an OpenShell sandbox; the default |
+| `fabric-openshell` | runs an agent's task with NeMo Fabric, in the worker's OpenShell sandbox; the default |
 | `receipt` | prints `task received` with the task's id, and reports the result `received` |
 
 - The `Runner` is a library function, apart from the loop. A neorc handler calls it too
   ([ports-and-adapters.md](ports-and-adapters.md), "The neorc worker").
 - The `receipt` runner stands in for a run where no OpenShell gateway is. The Compose project
   names it.
+- The worker closes its runner as it stops. The `fabric-openshell` runner then ends its sandbox.
 
-The `fabric-openshell` runner takes five steps.
+The `fabric-openshell` runner takes seven steps for a task.
 
-1. The worker reads the task's inputs as a code task. A wrong field ends the task with an error
-   that names the field.
-2. The worker builds Fabric's config from the task's harness and model, and from its own settings
-   of that harness.
-3. The worker asks Fabric's descriptor of the adapter whether the harness takes the config. A
-   refused task gets no sandbox.
-4. The worker runs the task with Fabric's environment calls: `prepare_environment`, then
-   `start_runtime_in`, then one invocation. The environment is an OpenShell sandbox from the
-   harness's image.
-5. The worker stops the runtime and releases the sandbox, whatever the run's end. A cancelled run
-   and a run past its deadline release their sandbox too.
+1. The worker reads the task's inputs. A wrong field ends the task with an error that names the
+   field.
+2. The worker asks Fabric's descriptor of the adapter whether the harness takes the task. A
+   refused task takes no workspace.
+3. The worker reserves a free workspace, and checks the task's repositories out there.
+4. The worker runs `prepare_env_exec`, then `run_tests_exec`, in the workspace's folder. A failure
+   of either ends the task, and the agent does not start.
+5. The worker starts the harness in the workspace's folder, and hands it the task. Fabric's
+   calls are `attach_environment`, then `start_runtime_in`, then one invocation.
+6. The worker pushes the branches of a code task, and opens its draft pull requests.
+7. The worker frees the workspace, whatever the run's end.
 
-- The task's result holds the agent's response and the usage that the harness reports.
-- A run ends at the task's deadline. Fabric gets the time left as the invocation's limit.
-- The task token of `cred-authz` is yet to come. The worker will ask for the token before the
-  run, hand it to the sandbox as an OpenShell provider, and revoke it after the run.
+- A run ends at the task's deadline. The two executables and the agent each get the time left.
+- A cancelled run stops its agent, and frees its workspace. A run past its deadline does the same.
 
-### A code task
+### The tasks
 
-A code task names its harness and its model as NeMo Fabric does.
+A task of an agent is a code task or a review task. Both name their harness and their model as
+NeMo Fabric does.
 
 ```json
 {
   "kind": "code",
-  "repository": "owner/name",
-  "base_branch": "main",
+  "repositories": [{ "name": "owner/name", "base_branch": "main" }],
   "prompt": "...",
+  "prepare_env_exec": "name/scripts/prepare-env.sh",
+  "run_tests_exec": "name/scripts/run-tests.sh",
   "harness": {
     "adapter_id": "nvidia.fabric.codex",
     "settings": { "reasoning_effort": "high" }
@@ -166,6 +167,24 @@ A code task names its harness and its model as NeMo Fabric does.
 }
 ```
 
+```json
+{
+  "kind": "review",
+  "pull_request": "https://github.com/owner/name/pull/12",
+  "run_tests_exec": "name/scripts/run-tests.sh",
+  "harness": { "adapter_id": "nvidia.fabric.claude" },
+  "model": { "provider": "anthropic", "model": "..." }
+}
+```
+
+- `repositories` names the repositories that the agent works on, each from its base branch. A
+  task names one repository or several.
+- `prepare_env_exec` and `run_tests_exec` hold the path of an executable, from the workspace's
+  folder. Both are optional, and both run there before the agent.
+- `prepare_env_exec` sets the workspace up. What it makes stays in the workspace, so its author
+  writes it to refresh a virtual environment that is already there.
+- `run_tests_exec` runs the tests. A task whose tests fail before its agent starts ends with the
+  tests' output as its error.
 - `harness.adapter_id` holds the id of the harness's Fabric adapter. The harnesses are Claude Code
   (`nvidia.fabric.claude`), Codex (`nvidia.fabric.codex`) and OpenCode (`nvidia.fabric.opencode`).
 - `harness.settings.reasoning_effort` holds one of the harness's own effort values. A task without
@@ -175,6 +194,84 @@ A code task names its harness and its model as NeMo Fabric does.
 - Fabric's OpenCode adapter takes no effort. A task that sets one on OpenCode is refused.
 - A task chooses the effort alone among the harness's settings. The worker holds the others.
 
+A code task ends in draft pull requests.
+
+- The agent works on the branch `m3/task-<id>` of each repository, and commits there. The worker
+  pushes each branch that holds commits, and opens its draft pull request.
+- A draft takes the subject of the branch's last commit as its title. Its description is the
+  agent's response.
+- The result holds `response`, `usage`, `pull_requests` and `uncommitted`. `pull_requests` lists
+  each draft's repository, branch and link, and `uncommitted` names the repositories where the
+  agent left changes without a commit.
+- A task that runs twice pushes over its branch. It keeps the pull request of its first run.
+
+A review task ends with the review.
+
+- `pull_request` holds the link of a pull request on github.com. The worker checks the request's
+  head out in the workspace.
+- The agent reads the request's title and its base branch. The task's result holds the agent's
+  response and the usage.
+
+### The sandbox of a worker
+
+A worker has one sandbox, and keeps it while the worker lives. Fabric's `prepare_environment`
+makes the sandbox at the first task, from the image of `components/sandbox/`.
+
+- The sandbox holds the clones and the workspaces. A sandbox that the gateway recycled is made
+  again at the next task, with fresh clones.
+- The tasks of a worker share its sandbox. A task can read the workspace of a task that runs at
+  the same time.
+- Fabric binds an environment to one folder. So each run attaches to the sandbox anew, with the
+  folder of its own workspace.
+- OpenShell's SDK runs the worker's own commands in the sandbox: git, the two executables and the
+  calls to GitHub's API. Fabric's SDK runs none.
+- The sandbox ends no command early. So a workspace is held until its last executable has ended.
+
+The worker has this one shape for now. A setting will later choose a sandbox per workspace, for
+tasks that must not see each other.
+
+### The sandbox's token
+
+The sandbox reaches the models and GitHub through `cred-proxy`, with one token.
+
+- The worker asks `cred-authz` for a token per sandbox. The token names every repository of the
+  worker's list, and its `task` holds the sandbox's name.
+- The worker hands the token to the gateway, as a provider of the profile `m3-cred-proxy`. The
+  sandbox then holds a placeholder, and OpenShell swaps it on the way to `cred-proxy` alone.
+- OpenShell swaps a placeholder in one place of a request. So the profile gives the token two
+  variables: `TASK_TOKEN` for a bearer, and `TASK_TOKEN_KEY` for `x-api-key`.
+- The worker moves the token's deadline forward four times in the token's life. A dead worker's
+  token ends by itself.
+- A token that `cred-authz` forgot makes the worker's sandbox again at the next task. `cred-authz`
+  forgets its tokens as it restarts.
+- The worker revokes the token and deletes the provider as the sandbox ends.
+
+`deploy/openshell/m3-cred-proxy.yaml` holds the profile. An operator imports it into the gateway
+once.
+
+### The workspaces
+
+```
+/sandbox/
+  repos/<owner>/<name>/             one clone of each repository
+  workspaces/workspace-1/<name>/    a worktree of each clone
+  workspaces/workspace-2/<name>/
+```
+
+- The settings name the repositories. The sandbox keeps one clone of each, and a task that names
+  another repository is refused.
+- A workspace holds a worktree of every repository, in a folder of the repository's own name. Two
+  repositories of one name stop the worker at start.
+- The worker has `M3_FACTORY_WORKER_MAX_CONCURRENCY` workspaces at most. The lowest free number
+  goes first, so a second workspace is made only when two tasks run at once.
+- A checkout fetches the repository, and brings its worktree to the base branch as GitHub has
+  it. The checkout drops what the last task changed in the tracked files, and its untracked files.
+- The files that git ignores stay. So a virtual environment is made once per workspace.
+- A freed workspace keeps what its task left there. The next task finds the ignored files of the
+  last one, and what its `prepare_env_exec` installed.
+- Each clone keeps the header that carries the token's placeholder. So the agent's own git
+  reaches the repository as the worker's does.
+
 ### Settings
 
 The worker reads its settings from variables:
@@ -183,46 +280,81 @@ The worker reads its settings from variables:
 |---|---|
 | `M3_FACTORY_WORKER_QUEUE_URL` | the task queue's address |
 | `M3_FACTORY_WORKER_TOKEN_FILE` | the file with the worker's token |
-| `M3_FACTORY_WORKER_MAX_CONCURRENCY` | the most tasks in parallel, 1 by default |
+| `M3_FACTORY_WORKER_MAX_CONCURRENCY` | the most tasks in parallel, and the most workspaces; 1 by default |
 | `M3_RUNNER` | the runner, `fabric-openshell` by default |
 | `M3_FABRIC_OPENSHELL_SETTINGS_FILE` | the file with the settings of the `fabric-openshell` runner |
 
-The settings file of the `fabric-openshell` runner is TOML. A harness outside the file is one
-that this worker does not run.
+The settings file of the `fabric-openshell` runner is TOML. A relative path in it starts at the
+file's folder.
 
 ```toml
 policy_file = "sandbox-policy.yaml"
+repositories = ["owner/name", "owner/other"]
 
 [connection]
 gateway = "https://openshell-gateway.m3.internal:8080"
 
-[harnesses."nvidia.fabric.claude"]
+[sandbox]
 image = "sha256:..."
+task_discovery_paths = ["/opt/opencode/node_modules/nemo-fabric-adapters-opencode"]
+
+[credentials]
+url = "https://cred-authz.m3.internal:8443"
+token_file = "worker-token"
+ca_file = "ca.crt"
+
+[github]
+url = "https://cred-proxy.m3.internal:8443/git/github.com"
+api_url = "https://cred-proxy.m3.internal:8443/github-api"
+
+[git]
+user_name = "m3-factory"
+user_email = "m3-factory@example.com"
+
+[harnesses."nvidia.fabric.claude"]
 settings = { permission_mode = "bypassPermissions" }
 
 [harnesses."nvidia.fabric.claude".models.anthropic]
-api_key_env = "ANTHROPIC_API_KEY"
-openshell_providers = ["anthropic"]
+api_key_env = "TASK_TOKEN_KEY"
+base_url = "https://cred-proxy.m3.internal:8443/anthropic"
+
+[harnesses."nvidia.fabric.codex".models.openai]
+api_key_env = "TASK_TOKEN"
+base_url = "https://cred-proxy.m3.internal:8443/openai/v1"
 ```
 
+- `repositories` holds the repositories that the sandbox keeps a clone of. A task names its
+  repositories among them.
 - `connection` holds the gateway's connection, as Fabric's OpenShell provider reads it.
-- `policy_file` names the sandbox's OpenShell policy. A relative path starts at the settings file.
-- `image` holds a digest or a local image id. OpenShell takes no moving tag.
-- `settings` holds the worker's own settings of the harness. A task's effort goes over them.
-- `models` holds the access to each model provider. `api_key_env` names the variable the harness
-  reads, and `openshell_providers` the gateway's providers that fill it with a placeholder.
-- `task_discovery_paths` names where the image keeps an adapter's descriptor. An adapter that
-  no Python package installs needs it.
+  `openshell` holds the same gateway for OpenShell's SDK, where the two differ.
+- `policy_file` names the sandbox's OpenShell policy. Without it the gateway's own policy holds.
+- `sandbox.image` holds a digest or a local image id. OpenShell takes no moving tag.
+- `sandbox.task_discovery_paths` names where the image keeps an adapter's descriptor. An adapter
+  that no Python package installs needs it, as OpenCode's does.
+- `credentials` holds the address of `cred-authz`, and the file with the worker's token for it.
+  `sandbox.providers` names more providers of the gateway for the sandbox.
+- `github` holds the routes of `cred-proxy` to github.com and to GitHub's API. `auth_header`
+  names the header that carries the token, `Authorization: Bearer` by default.
+- `git` holds who the agent's commits are from. The worker writes it into each clone.
+- `harnesses` holds each harness that this worker runs, by the id of its Fabric adapter. A task
+  that names another harness is refused.
+- A harness's `settings` holds the worker's own settings of it. A task's effort goes over them.
+- A harness's `models` holds the route and the variable for each model provider. A task that
+  names another provider is refused.
 
 ## Sandbox
 
-The sandbox image is the workload of an OpenShell sandbox. The worker names the image; the image
-has no service of its own.
+The sandbox image is the workload of a worker's OpenShell sandbox. The worker names the image; the
+image has no service of its own.
 
-- An image holds Fabric's runtime, one harness with its Fabric adapter, git and the trust bundle
-  of the private CA. Each harness has an image of its own.
-- Claude Code reads `ANTHROPIC_BASE_URL`, which points at `cred-proxy`.
-- git rewrites `https://github.com/` to the route of `cred-proxy`, with `url.<base>.insteadOf`.
+- The image holds Fabric's runtime server, the three harnesses with their Fabric adapters, git and
+  curl. Its command is `fabric-agent-ctl serve`, which starts a harness for each run.
+- The image names no address of `cred-proxy`. The worker's settings hold each route, and Fabric
+  hands a harness its model's route as it starts.
+- A harness sends the token's placeholder as its own key. Claude Code sends it in `x-api-key`,
+  and Codex and OpenCode send a bearer.
+- The trust bundle of the private CA comes with a deployment. An image for a deployment starts
+  from this one, and adds the bundle.
 
 ## Tools
 
@@ -374,11 +506,13 @@ deploy/
                 configuration, a script for a local CA
   aws/          the EKS manifests, and images/: the AWS images of the task queue, the worker
                 and cred-authz
+  openshell/    the provider profile of a sandbox's token, for the gateway of any deployment
 docs/
   architecture/
   deployment/aws/
-tests/          the tests of the worker with the task queue, e2e/: a task through the images,
-                and proxy/: a task's credentials through cred-proxy and cred-authz
+tests/          the tests of the worker with the task queue and with cred-authz, e2e/: a task
+                through the images, and proxy/: a task's credentials through cred-proxy and
+                cred-authz
 pyproject.toml  the uv workspace of the Python packages, with uv.lock
 ```
 
@@ -403,10 +537,19 @@ with its `docker` compute driver, and starts each sandbox as a container.
 - **Results' lifetime.** The task queue keeps a delivered result. A cleanup comes later.
 - **Effort on OpenCode.** OpenCode sets its reasoning through a model's variant. Fabric's
   OpenCode adapter exposes no variant yet.
-- **A sandbox left behind.** A worker that dies in a run leaves the run's sandbox on the gateway.
-  A sweep of the gateway's sandboxes comes later.
-- **The sandbox images.** `components/sandbox/` holds no Dockerfile yet. The first task on
-  OpenShell needs the image of its harness.
+- **A first task on a gateway.** No task has run on an OpenShell gateway yet. A first run
+  settles what the tests stand in for: several runs attached to one sandbox, each in its own
+  folder; OpenShell's SDK for the worker's commands; and the profile `m3-cred-proxy`.
+- **The images.** No machine has built the images of the worker and the sandbox since they
+  hold Fabric. A first build settles them.
+- **A sandbox per workspace.** The tasks of a worker share one sandbox. A setting for a sandbox
+  per workspace comes later, for tasks that must not see each other.
+- **A sandbox left behind.** A worker that dies leaves its sandbox and its provider on the
+  gateway. A sweep of the gateway comes later.
+- **A sandbox's token in the access log.** The access log of `cred-proxy` names a sandbox, since
+  the token is the sandbox's. A request's task is yet to be named there.
+- **The gateway in Compose.** The Compose project has no OpenShell gateway, so its worker has
+  the `receipt` runner. The gateway joins with `cred-proxy` and `cred-authz`.
 - **The task tokens of two replicas.** `cred-authz` keeps the task tokens in memory, so a restart
   forgets the tokens of the tasks in hand. Two replicas need a store they share.
 - **git's own credential.** git sends its Basic after a `401` that asks for one, and `cred-proxy`
