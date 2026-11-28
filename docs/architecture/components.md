@@ -158,6 +158,9 @@ The `fabric-openshell` runner takes seven steps for a task.
   that much earlier, and a code task with less time than that does not start.
 - A cancelled run stops its agent while the agent works, and frees its workspace. Fabric answers
   a cancellation only once an invocation has ended, so the worker stops the runtime itself.
+- A run answers once its workspace is free. A second cancellation waits for that too.
+- A timeout that the deadline did not set is a failure of the run. The task's error then names
+  the timeout.
 
 ### The tasks
 
@@ -245,6 +248,8 @@ makes the sandbox at the first task, from the image of `components/sandbox/`.
   calls to GitHub's API. Fabric's SDK runs none.
 - The sandbox ends no command early. So a cancelled task keeps its workspace, and the clones it
   was fetching, until its command has ended.
+- A task is cancelled more than once: by its deadline, and then by the worker's loop. The task
+  waits for its command through each cancellation.
 
 The worker has this one shape for now. A setting will later choose a sandbox per workspace, for
 tasks that must not see each other.
@@ -263,6 +268,8 @@ The sandbox reaches the models and GitHub through `cred-proxy`, with one token.
   answered it. A dead worker's token ends by itself.
 - A token that `cred-authz` forgot makes the worker's sandbox again at the next task. `cred-authz`
   forgets its tokens as it restarts.
+- A token that ended with no extension makes the sandbox again too. The token ends that way when
+  `cred-authz` answers no extension for the whole of the token's life.
 - The worker revokes the token and deletes the provider as the sandbox ends.
 
 `deploy/openshell/m3-cred-proxy.yaml` holds the profile. An operator imports it into the gateway
@@ -288,8 +295,13 @@ once.
 - The files that git ignores stay. So a virtual environment is made once per workspace.
 - A freed workspace keeps what its task left there. The next task finds the ignored files of the
   last one, and what its `prepare_env_exec` installed.
+- A first clone is a command of its own, with a limit of its own: `CLONE_SECONDS`, an hour. The
+  worker's other git commands have `COMMAND_SECONDS`, fifteen minutes, each.
+- A clone goes on to its end after its task's deadline. The next task then finds the clone made.
 - A reservation repairs what a task broke. A worktree that was deleted is made again, a lock that
   a killed git left is removed, and a clone takes its place only once it is whole.
+- A worktree's folder belongs to its clone. A folder that holds another repository is replaced by
+  the worktree.
 - Each clone keeps the header that carries the token's placeholder. So the agent's own git
   reaches the repository as the worker's does.
 
@@ -350,6 +362,13 @@ base_url = "https://cred-proxy.m3.internal:8443/openai/v1"
   `openshell` holds the same gateway for OpenShell's SDK, where the two differ.
 - An `https` gateway gets TLS from OpenShell's SDK too. The system's roots check its certificate,
   unless `openshell.ca_file` names a CA.
+- `connection.gateway` holds an `http` or `https` address with a host. A wrong port there stops
+  the start.
+- `openshell.cert_file` and `openshell.key_file` come together. One without the other stops the
+  start.
+- A file that the settings name is there as the worker starts. A missing `credentials.token_file`,
+  `credentials.ca_file`, `openshell.ca_file`, `openshell.cert_file` or `openshell.key_file` stops
+  the start.
 - `policy_file` names the sandbox's OpenShell policy. The worker reads it once as it starts, and
   a missing file stops the start.
 - `sandbox.image` holds a digest or a local image id. OpenShell takes no moving tag.
