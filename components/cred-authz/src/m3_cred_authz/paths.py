@@ -52,9 +52,14 @@ def parse(path: str) -> Target | None:
 
 
 def repository_name(repository: str) -> bool:
-    """Whether a string is "owner/name", as a task token and a path name a repository."""
+    """Whether a string is "owner/name", as a task token and a path name a repository.
+
+    GitHub lets no name end in `.git`. The git route drops that suffix from its path, so a
+    grant with the suffix would match no path.
+    """
     owner, _, name = repository.partition("/")
-    return all(_NAME.fullmatch(part) and part not in (".", "..") for part in (owner, name))
+    named = all(_NAME.fullmatch(part) and part not in (".", "..") for part in (owner, name))
+    return named and not name.lower().endswith(".git")
 
 
 def _repository(route: str, owner: str, name: str) -> Target | None:

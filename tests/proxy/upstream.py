@@ -44,8 +44,9 @@ class Handler(BaseHTTPRequestHandler):
             self.json(404, {"message": "Not Found"})
         elif host == "api.github.com" and path == "/app/installations/42/access_tokens":
             expires = datetime.now(UTC) + timedelta(hours=1)
-            repositories = json.loads(body)["repositories"]
-            assert repositories == ["widgets"], repositories
+            asked = json.loads(body)
+            assert asked["repositories"] == ["widgets"], asked
+            assert asked["permissions"]["contents"] == "write", asked
             self.json(
                 201 if self.signed_in_as_app() else 401,
                 {"token": APP_TOKEN, "expires_at": expires.strftime("%Y-%m-%dT%H:%M:%SZ")},

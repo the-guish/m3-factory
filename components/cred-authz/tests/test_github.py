@@ -10,11 +10,11 @@ from pathlib import Path
 import httpx2
 import pytest
 from authz_testing import Clock, FakeGitHub
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 
 from m3_cred_authz.file_secrets import FileSecretSource
-from m3_cred_authz.github import GitHubApp, GitHubRefused, GitHubUnavailable
+from m3_cred_authz.github import GitHubApp, GitHubRefused, GitHubUnavailable, KeyUnusable
 
 
 def decode(part: str) -> bytes:
@@ -40,7 +40,11 @@ def test_a_token_is_minted_for_the_repository_alone(
     lookup, mint = fake_github.requests
     assert str(lookup.url) == "https://github.test/repos/acme/widgets/installation"
     assert str(mint.url) == "https://github.test/app/installations/42/access_tokens"
-    assert json.loads(mint.content) == {"repositories": ["widgets"]}
+    # The token reaches one repository, with the permissions of a task and no other of the App's.
+    assert json.loads(mint.content) == {
+        "repositories": ["widgets"],
+        "permissions": {"contents": "write", "pull_requests": "write", "metadata": "read"},
+    }
 
     # The App signs in with a JWT that GitHub checks against the App's public key.
     scheme, jwt = mint.headers["authorization"].split()
@@ -101,4 +105,26 @@ def test_a_missing_key_is_a_missing_secret(tmp_path: Path, fake_github: FakeGitH
     app = GitHubApp(FileSecretSource(tmp_path), "1234", client=fake_github.client())
     with pytest.raises(KeyError):
         app.token("acme/widgets")
+    assert fake_github.requests == []
+
+
+def elliptic_key() -> str:
+    key = ec.generate_private_key(ec.SECP256R1())
+    pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    return pem.decode()
+
+
+@pytest.mark.parametrize("secret", ["not a key", elliptic_key()])
+def test_a_secret_that_is_no_rsa_key_is_unusable(
+    tmp_path: Path, fake_github: FakeGitHub, secret: str
+) -> None:
+    (tmp_path / "github-app-private-key").write_text(secret)
+    app = GitHubApp(FileSecretSource(tmp_path), "1234", client=fake_github.client())
+    with pytest.raises(KeyUnusable) as unusable:
+        app.token("acme/widgets")
+    assert secret not in str(unusable.value)
     assert fake_github.requests == []

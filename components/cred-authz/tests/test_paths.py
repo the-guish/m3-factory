@@ -44,6 +44,8 @@ def test_a_path_of_a_route_names_its_target(path: str, target: Target) -> None:
         "/git/gitlab.com/acme/widgets.git/info/refs",
         "/git/github.com/acme/.git/info/refs",
         "/git/github.com/acme/..git/info/refs",
+        "/git/github.com/acme/widgets.git.git/info/refs",
+        "/github-api/repos/acme/widgets.git/pulls",
         "/github-api/user",
         "/github-api/graphql",
         "/github-api/repos/acme",
@@ -76,7 +78,20 @@ def test_a_repository_is_owner_and_name(name: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["", "acme", "acme/", "/widgets", "acme/widgets/x", "acme/..", "./widgets", "a b/c"]
+    "name",
+    [
+        "",
+        "acme",
+        "acme/",
+        "/widgets",
+        "acme/widgets/x",
+        "acme/..",
+        "./widgets",
+        "a b/c",
+        # GitHub lets no name end in `.git`, and the git route drops the suffix from its path.
+        "acme/widgets.git",
+        "acme/widgets.GIT",
+    ],
 )
 def test_another_string_names_no_repository(name: str) -> None:
     assert not repository_name(name)

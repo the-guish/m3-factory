@@ -89,6 +89,7 @@ def test_the_token_api_is_the_workers_alone(
         {"task": "t", "repository": "acme", "deadline": FAR},
         {"task": "t", "repository": "acme/../other", "deadline": FAR},
         {"task": "t", "repository": "https://github.com/acme/widgets", "deadline": FAR},
+        {"task": "t", "repository": "acme/widgets.git", "deadline": FAR},
         {"task": "a task\r\nx-api-key: mine", "repository": "acme/widgets", "deadline": FAR},
         {"task": "t", "repository": "acme/widgets", "deadline": "2999-01-01T00:00:00"},
         {"task": "t", "repository": "acme/widgets", "deadline": "2001-01-01T00:00:00Z"},
@@ -97,6 +98,32 @@ def test_the_token_api_is_the_workers_alone(
 )
 def test_a_malformed_request_mints_no_token(client: TestClient, body: dict[str, str]) -> None:
     assert client.post("/tokens", headers=WORKER, json=body).status_code == 422
+
+
+def test_a_token_lives_six_hours_at_most(client: TestClient, authz_clock: Clock) -> None:
+    body = {"task": "t", "repository": "acme/widgets", "deadline": FAR}
+    minted = client.post("/tokens", headers=WORKER, json=body).json()
+    assert minted["expires"] == "2026-01-01T06:00:00Z"
+
+    authz_clock.advance(hours=5, minutes=59)
+    assert check(client, "/tools/mcp", minted["token"]).status_code == 200
+    authz_clock.advance(minutes=1)
+    assert check(client, "/tools/mcp", minted["token"]).status_code == 403
+
+
+def test_a_nearer_deadline_ends_the_token(client: TestClient, authz_clock: Clock) -> None:
+    assert mint(client, authz_clock, minutes=30)["expires"] == "2026-01-01T00:30:00Z"
+
+
+def test_the_token_api_answers_503_without_its_tokens_file(
+    client: TestClient, roles_file: str
+) -> None:
+    Path(roles_file).unlink()
+    body = {"task": "t", "repository": "acme/widgets", "deadline": FAR}
+    assert client.post("/tokens", headers=WORKER, json=body).status_code == 503
+    assert client.delete("/tokens/some-id", headers=WORKER).status_code == 503
+    # A request without a token is refused before the file is read.
+    assert client.post("/tokens", json=body).status_code == 401
 
 
 def test_a_revoked_token_is_refused(client: TestClient, authz_clock: Clock) -> None:
@@ -239,6 +266,18 @@ def test_a_missing_secret_answers_503(
     assert check(client, "/anthropic/v1/messages", token).status_code == 503
     assert check(client, "/github-api/repos/acme/widgets", token).status_code == 503
     assert check(client, "/tools/mcp", token).status_code == 200
+
+
+def test_an_unusable_key_answers_503(
+    client: TestClient, secrets: FileSecretSource, tmp_path: Path, authz_clock: Clock
+) -> None:
+    (tmp_path / "secrets" / "github-app-private-key").write_text("not a key")
+    token = mint(client, authz_clock)["token"]
+    response = check(client, "/github-api/repos/acme/widgets", token)
+    assert response.status_code == 503
+    assert "key is unusable" in response.text
+    # The routes that need no key of the App still work.
+    assert check(client, "/anthropic/v1/messages", token).status_code == 200
 
 
 def test_no_answer_holds_the_task_token(client: TestClient, authz_clock: Clock) -> None:

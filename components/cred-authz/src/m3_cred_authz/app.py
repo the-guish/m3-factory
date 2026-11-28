@@ -7,7 +7,7 @@ import logging
 import os
 import sys
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 
@@ -18,10 +18,13 @@ from pydantic import AwareDatetime, BaseModel, Field, field_validator
 from m3_core import AdapterNotFoundError, SecretSource
 from m3_core.adapters import load
 from m3_cred_authz import paths, roles
-from m3_cred_authz.github import GitHubApp, GitHubRefused, GitHubUnavailable
+from m3_cred_authz.github import GitHubApp, GitHubRefused, GitHubUnavailable, KeyUnusable
 from m3_cred_authz.tokens import Grant, TaskTokens
 
 ANTHROPIC_API_KEY = "anthropic-api-key"
+
+MAX_LIFETIME = timedelta(hours=6)
+"""The longest life of a task token, whatever deadline the worker asks for."""
 
 log = logging.getLogger("m3_cred_authz")
 
@@ -35,7 +38,7 @@ class TokenRequest(BaseModel):
     @classmethod
     def names_a_repository(cls, value: str) -> str:
         if not paths.repository_name(value):
-            raise ValueError('a repository is "owner/name"')
+            raise ValueError('a repository is "owner/name", without ".git"')
         return value
 
 
@@ -50,13 +53,20 @@ def create_app(
     github: GitHubApp,
     roles_file: str,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    max_lifetime: timedelta = MAX_LIFETIME,
 ) -> FastAPI:
     tokens = TaskTokens(clock)
     app = FastAPI(title="m3 cred-authz")
 
     def worker(authorization: Annotated[str | None, Header()] = None) -> None:
         scheme, _, token = (authorization or "").partition(" ")
-        role = roles.role_of(token, roles_file) if scheme.lower() == "bearer" and token else None
+        role = None
+        if scheme.lower() == "bearer" and token:
+            try:
+                role = roles.role_of(token, roles_file)
+            except OSError as error:
+                log.error("the tokens file is unreadable: %s", error)
+                raise HTTPException(503, "the tokens file is unreadable") from error
         if role is None:
             raise HTTPException(401, "no known token", {"WWW-Authenticate": "Bearer"})
         if role != "worker":
@@ -68,10 +78,15 @@ def create_app(
 
     @app.post("/tokens", status_code=201, dependencies=[Depends(worker)])
     def mint(request: TokenRequest) -> TokenResponse:
-        """Mints a task token, bound to a task and its repository until the task's deadline."""
-        if request.deadline <= clock():
+        """Mints a task token, bound to a task and its repository until the task's deadline.
+
+        A token lives no longer than the server's maximum: `expires` holds its true end.
+        """
+        now = clock()
+        if request.deadline <= now:
             raise HTTPException(422, "the deadline has passed")
-        grant, token = tokens.mint(request.task, request.repository, request.deadline)
+        expires = min(request.deadline, now + max_lifetime)
+        grant, token = tokens.mint(request.task, request.repository, expires)
         log.info(
             "minted %s: task %s, %s, until %s",
             grant.id,
@@ -144,6 +159,8 @@ def create_app(
             return refuse(503, "GitHub gave no token", grant, error)
         except KeyError as error:
             return refuse(503, "a secret is missing", grant, error)
+        except KeyUnusable as error:
+            return refuse(503, "the GitHub App's key is unusable", grant, error)
         return Response(status_code=200, headers=headers | {"x-m3-task": grant.task})
 
     return app
@@ -152,6 +169,12 @@ def create_app(
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     env = os.environ
+    try:
+        max_lifetime = timedelta(hours=float(env.get("M3_AUTHZ_TOKEN_MAX_HOURS") or 6))
+    except ValueError:
+        max_lifetime = timedelta(0)
+    if max_lifetime <= timedelta(0):
+        sys.exit("M3_AUTHZ_TOKEN_MAX_HOURS holds no number of hours above zero")
     try:
         # A missing file stops the server here, and not at the worker's first request.
         Path(env["M3_AUTHZ_TOKENS_FILE"]).read_text()
@@ -164,6 +187,7 @@ def main() -> None:
                 env.get("M3_GITHUB_API_URL") or "https://api.github.com",
             ),
             env["M3_AUTHZ_TOKENS_FILE"],
+            max_lifetime=max_lifetime,
         )
     except (AdapterNotFoundError, OSError) as error:
         sys.exit(str(error))

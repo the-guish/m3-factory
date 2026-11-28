@@ -203,7 +203,8 @@ revokes the token as the run ends.
 - Envoy normalizes a path before the check, and refuses an encoded slash with `400`.
   `cred-authz` refuses a dot segment, and an encoded slash, backslash, dot or percent sign.
 - A refusal is a `403`, with its reason as text. A path without a route gets `404`.
-- A failure is a `503`: `cred-authz` down, a missing secret, or GitHub giving no token.
+- A failure is a `503`: `cred-authz` down, a missing or unusable secret, or GitHub giving no
+  token.
 - `/healthz` answers `200` without a task token, for a probe.
 - The access log is one JSON line per request, on standard output: `time`, `task`, `route`,
   `method`, `path` and `status`. A refusal names its task too, when its token is valid.
@@ -222,17 +223,23 @@ worker alone reach `cred-authz`.
   with its role, from the file named by `M3_AUTHZ_TOKENS_FILE`.
 - The file has the format of the task queue's, so one file serves both. A token without a known
   hash gets `401`, and a token of another role gets `403`.
-- A `repository` is `owner/name` on github.com. A `deadline` is an RFC 3339 time with its offset.
-- `cred-authz` keeps the grants in memory, under the SHA-256 of their tokens. A token ends at its
-  deadline, or when the worker revokes it.
+- A `repository` is `owner/name` on github.com, without `.git`. A `deadline` is an RFC 3339 time
+  with its offset.
+- A token ends at its deadline, or when the worker revokes it. A token lives
+  `M3_AUTHZ_TOKEN_MAX_HOURS` at most, whatever its deadline, and `expires` holds its true end.
+- `cred-authz` keeps the grants in memory, under the SHA-256 of their tokens.
 - `cred-authz` mints the GitHub App token of a task at the first request that needs it. A token
   within five minutes of its end is replaced.
+- The GitHub App token of a task holds three permissions on its repository: `contents: write`,
+  `pull_requests: write` and `metadata: read`. The App holds these at least, and a wider App
+  widens no task.
 
 ### Settings
 
 | variable of `cred-authz` | default | holds |
 |---|---|---|
 | `M3_AUTHZ_TOKENS_FILE` | none | the file of the worker's token hashes |
+| `M3_AUTHZ_TOKEN_MAX_HOURS` | `6` | the longest life of a task token, in hours |
 | `M3_GITHUB_APP_ID` | none | the id, or the client id, of the GitHub App |
 | `M3_GITHUB_API_URL` | `https://api.github.com` | the address of GitHub's API |
 | `M3_SECRET_SOURCE` | `file` | the adapter of `SecretSource` |
@@ -296,3 +303,6 @@ with its `docker` compute driver, and starts each sandbox as a container.
 - **Results' lifetime.** The task queue keeps a delivered result. A cleanup comes later.
 - **The task tokens of two replicas.** `cred-authz` keeps the task tokens in memory, so a restart
   forgets the tokens of the tasks in hand. Two replicas need a store they share.
+- **A second fence around `cred-authz`.** A check answers with the credential itself, and the
+  network alone keeps others from asking. A client certificate on `cred-authz` would let
+  `cred-proxy` and the worker alone ask, whoever else holds a task token.

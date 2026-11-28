@@ -10,12 +10,20 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx2
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from m3_core import SecretSource
 
 PRIVATE_KEY = "github-app-private-key"
+
+PERMISSIONS = {"contents": "write", "pull_requests": "write", "metadata": "read"}
+"""What a task's token may do on its repository, whatever else the App holds.
+
+A push of a branch needs the contents, and the tools server needs the pull requests. The App
+holds these three at least: GitHub refuses a token that asks for more than the App has.
+"""
 
 _HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
 
@@ -29,6 +37,10 @@ class GitHubRefused(Exception):
 
 class GitHubUnavailable(Exception):
     """GitHub gave no answer, or failed."""
+
+
+class KeyUnusable(Exception):
+    """The secret of the App's private key holds no RSA key in PEM."""
 
 
 @dataclass(frozen=True)
@@ -65,7 +77,7 @@ class GitHubApp:
                 jwt,
                 "POST",
                 f"/app/installations/{found['id']}/access_tokens",
-                {"repositories": [repository.partition("/")[2]]},
+                {"repositories": [repository.partition("/")[2]], "permissions": PERMISSIONS},
             )
             expires = datetime.fromisoformat(minted["expires_at"])
             return InstallationToken(minted["token"], expires)
@@ -98,11 +110,14 @@ class GitHubApp:
         # The start is a minute back, for a clock ahead of GitHub's.
         claims = {"iat": now - 60, "exp": now + 540, "iss": self._app_id}
         signed = _b64(json.dumps({"alg": "RS256", "typ": "JWT"})) + "." + _b64(json.dumps(claims))
-        key = serialization.load_pem_private_key(
-            self._secrets.get(PRIVATE_KEY).encode(), password=None
-        )
+        pem = self._secrets.get(PRIVATE_KEY).encode()
+        try:
+            key = serialization.load_pem_private_key(pem, password=None)
+        except (ValueError, TypeError, UnsupportedAlgorithm) as error:
+            # The error's own text may quote the secret, so its type alone goes on.
+            raise KeyUnusable(f"no key in PEM: {type(error).__name__}") from None
         if not isinstance(key, rsa.RSAPrivateKey):
-            raise TypeError("the GitHub App's key is no RSA key")
+            raise KeyUnusable(f"no RSA key: {type(key).__name__}")
         signature = key.sign(signed.encode(), padding.PKCS1v15(), hashes.SHA256())
         return signed + "." + _b64(signature)
 
