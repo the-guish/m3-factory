@@ -6,15 +6,16 @@ from importlib.metadata import EntryPoint
 
 import pytest
 
-from m3_core import AdapterNotFoundError, Delivery, TaskSource, adapters
+from m3_core import AdapterNotFoundError, Delivery, SecretSource, TaskSource, adapters
 
 
 @pytest.fixture(autouse=True)
 def installed(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Two deliveries are installed, and no task source."""
+    """Two deliveries and a secret source are installed, and no task source."""
     entries = [
         EntryPoint("inprocess", "collections:OrderedDict", "m3.deliveries"),
         EntryPoint("redis", "collections:ChainMap", "m3.deliveries"),
+        EntryPoint("file", "collections:Counter", "m3.secret_sources"),
     ]
 
     def entry_points(*, group: str) -> list[EntryPoint]:
@@ -43,3 +44,9 @@ def test_an_unknown_name_lists_the_installed_adapters() -> None:
 def test_a_port_without_adapters_says_none() -> None:
     with pytest.raises(AdapterNotFoundError, match=r"M3_TASK_SOURCE=http.*Installed: none"):
         adapters.load(TaskSource, {})
+
+
+def test_each_port_has_a_group_and_a_variable_of_its_own() -> None:
+    assert adapters.load(SecretSource, {"M3_DELIVERY": "redis"}).__name__ == "Counter"
+    with pytest.raises(AdapterNotFoundError, match=r"M3_SECRET_SOURCE=vault.*Installed: file\."):
+        adapters.load(SecretSource, {"M3_SECRET_SOURCE": "vault"})

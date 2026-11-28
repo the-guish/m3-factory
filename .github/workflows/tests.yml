@@ -47,3 +47,12 @@ jobs:
         with:
           persist-credentials: false
       - run: tests/e2e/run.sh
+
+  proxy:
+    name: a task's credentials through the proxy
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: tests/proxy/run.sh

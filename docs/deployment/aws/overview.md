@@ -102,7 +102,7 @@ certificates of `cred-proxy` and `cred-authz`, and renews them.
 |---|---|---|
 | workload → supervisor | OpenShell's local channel; the supervisor terminates the workload's TLS | OpenShell's generated trust bundle |
 | supervisor → `cred-proxy` | HTTPS, with the certificate of `cred-proxy` | the private CA, in the supervisor's `additional_ca_bundle` |
-| `cred-proxy` → `cred-authz` | gRPC over TLS | the private CA, in Envoy's cluster for `cred-authz` |
+| `cred-proxy` → `cred-authz` | HTTPS | the private CA, in Envoy's cluster for `cred-authz` |
 | `cred-proxy` → upstream | public TLS | the system's roots |
 
 The supervisor reads the private CA from the gateway's configuration:
@@ -123,7 +123,7 @@ the fence between the pods.
 | security group | pods | outbound allowed |
 |---|---|---|
 | `sandbox-sg` | `sandbox-<task>` | `cred-proxy-sg` on 443, the gateway's supervisor port, DNS |
-| `cred-proxy-sg` | `cred-proxy` | `cred-authz-sg` on its gRPC port, the internet on 443 |
+| `cred-proxy-sg` | `cred-proxy` | `cred-authz-sg` on its port, the internet on 443 |
 | `cred-authz-sg` | `cred-authz` | Secrets Manager and GitHub's API on 443 |
 | `worker-sg` | `worker` | the task queue, the gateway and `cred-authz` |
 | `gateway-sg` | `openshell-gateway` | the Kubernetes API |

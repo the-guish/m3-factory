@@ -1,4 +1,4 @@
-"""The ports: what the task queue and the worker need from queues and runs.
+"""The ports: what the task queue, the worker and cred-authz need from queues, runs and secrets.
 
 A port is an abstract base class, and an adapter implements it
 (docs/architecture/ports-and-adapters.md). An adapter reads its own settings from variables.
@@ -68,3 +68,17 @@ class Delivery(ABC):
     @abstractmethod
     async def announce(self, task_id: str) -> None:
         """Tell workers that this task is queued."""
+
+
+# In cred-authz.
+
+
+class SecretSource(ABC):
+    """Where cred-authz reads its secrets: the Anthropic API key, the GitHub App's private key.
+
+    ``get`` blocks while it reads. cred-authz calls it from a thread, at each use of a secret.
+    """
+
+    @abstractmethod
+    def get(self, name: str) -> str:
+        """The secret of this name. Raises ``KeyError`` when the source holds none."""
