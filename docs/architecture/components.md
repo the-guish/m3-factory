@@ -211,8 +211,9 @@ A code task ends in draft pull requests.
 - The agent works on the branch `m3/task-<id>` of each repository, and commits there. The worker
   pushes each branch that holds commits, and opens its draft pull request.
 - A draft takes the subject of the branch's last commit as its title. Its description is the
-  agent's response.
-- The result holds `response`, `usage`, `pull_requests`, `uncommitted` and `failed`.
+  `summary` of the agent's answer.
+- The result holds `response`, `usage`, `pull_requests`, `uncommitted` and `failed`. `response`
+  holds the agent's answer, a JSON object.
   `pull_requests` lists each draft's repository, branch and link, and `uncommitted` names the
   repositories where the agent left changes without a commit.
 - A draft that fails leaves the other drafts open. `failed` then lists the repository, its
@@ -223,10 +224,26 @@ A review task ends with the review.
 
 - `pull_request` holds the link of a pull request on github.com. The worker checks the request's
   head out in the workspace.
-- The agent reads the request's title and its base branch. The task's result holds the agent's
-  response and the usage.
+- The agent reads the request's title and its base branch. The task's result holds `response`,
+  the agent's answer, and `usage`.
 - The worker runs neither executable of a review. Both are the pull request's own code, so the
   agent reads their paths, and runs them when the review needs them.
+
+### The answers
+
+An agent's answer is one JSON object, and nothing else. The worker asks each agent for it, and
+stores it as the result's `response`.
+
+- A code task's answer holds a `summary` with text: what the agent did. The object may hold more
+  fields.
+- A review's answer holds the review in its `review`. The worker asks for the field, and checks
+  the object alone.
+- The worker takes an answer inside one fenced block too, as a harness often writes JSON.
+- The worker refuses another answer, and asks the agent once more, in the same session. Its
+  question says what is wrong.
+- A second answer that is refused ends the task with an error, which shows the answer's start. A
+  code task then pushes no branch, and opens no draft.
+- The usage is the usage of the last answer.
 
 ### The sandbox of a worker
 

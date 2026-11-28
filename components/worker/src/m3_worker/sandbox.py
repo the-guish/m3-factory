@@ -16,7 +16,7 @@ import math
 import os
 import uuid
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, cast
 from urllib.parse import urlsplit
@@ -49,6 +49,10 @@ HOME = "/sandbox"
 _log = logging.getLogger(__name__)
 
 
+Again = Callable[[RunResult], str | None]
+"""What to hand the agent once more, for the result of its first answer, or ``None``."""
+
+
 class Completed(NamedTuple):
     """How a command ended in the sandbox."""
 
@@ -79,8 +83,14 @@ class Sandbox(ABC):
         """Run a command in the sandbox, for ``timeout`` seconds at most."""
 
     @abstractmethod
-    async def run_agent(self, config: FabricConfig, text: str) -> RunResult:
-        """Start the config's harness in the config's workspace, and hand it ``text``."""
+    async def run_agent(
+        self, config: FabricConfig, text: str, again: Again | None = None
+    ) -> RunResult:
+        """Start the config's harness in the config's workspace, and hand it ``text``.
+
+        ``again`` reads the result. The text that it returns goes to the same harness, once,
+        and the result of that second answer is the run's.
+        """
 
     @abstractmethod
     async def close(self) -> None:
@@ -237,8 +247,10 @@ class OpenShellSandbox(Sandbox):
         except (GatewayError, SandboxError) as error:
             raise TaskFailedError(f"the sandbox ran no `{command[0]}`: {error}") from None
 
-    async def run_agent(self, config: FabricConfig, text: str) -> RunResult:
-        """One runtime and one invocation, in the config's workspace.
+    async def run_agent(
+        self, config: FabricConfig, text: str, again: Again | None = None
+    ) -> RunResult:
+        """One runtime in the config's workspace, and one invocation, or two with ``again``.
 
         Fabric binds a prepared environment to one workspace folder. So each run attaches to
         the worker's sandbox anew, with the folder of its own workspace.
@@ -256,23 +268,32 @@ class OpenShellSandbox(Sandbox):
         runtime: Runtime | None = None
         try:
             runtime = await self._fabric.start_runtime_in(config, attached)
-            invocation = asyncio.ensure_future(runtime.invoke(input=text))
-            try:
-                return await asyncio.shield(invocation)
-            except asyncio.CancelledError:
-                # Fabric answers a cancellation only once the invocation has ended. A stop from
-                # here ends the invocation, so the agent does not work on to its deadline.
-                await self._stop(runtime)
-                await asyncio.wait({invocation})
-                if not invocation.cancelled():
-                    invocation.exception()
-                raise
+            result = await self._invoke(runtime, text)
+            more = None if again is None else again(result)
+            if more is not None:
+                # The same runtime: the harness answers again in the session of its first answer.
+                result = await self._invoke(runtime, more)
+            return result
         finally:
             # The runtime stops and the run detaches even when the run is cancelled meanwhile.
             detaching = asyncio.create_task(self._detach(runtime, attached))
             self._detaching.add(detaching)
             detaching.add_done_callback(self._detaching.discard)
             await asyncio.shield(detaching)
+
+    async def _invoke(self, runtime: Runtime, text: str) -> RunResult:
+        """One invocation of the runtime. A cancellation stops the runtime first."""
+        invocation = asyncio.ensure_future(runtime.invoke(input=text))
+        try:
+            return await asyncio.shield(invocation)
+        except asyncio.CancelledError:
+            # Fabric answers a cancellation only once the invocation has ended. A stop from
+            # here ends the invocation, so the agent does not work on to its deadline.
+            await self._stop(runtime)
+            await asyncio.wait({invocation})
+            if not invocation.cancelled():
+                invocation.exception()
+            raise
 
     async def _detach(self, runtime: Runtime | None, attached: EnvironmentHandle) -> None:
         """Stop the runtime, then leave the sandbox as it is. A failure of one step is logged."""

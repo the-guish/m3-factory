@@ -310,6 +310,36 @@ async def test_a_run_attaches_to_the_sandbox_with_its_workspaces_folder(
     assert gateway.steps == ["attached", "started", "invoked", "stopped", "detached"]
 
 
+async def test_an_agent_is_asked_once_more_in_the_runtime_of_its_first_answer(
+    tmp_path: Path,
+    setup: Settings,
+    sandbox: OpenShellSandbox,
+    gateway: Gateway,
+    fabric: Environments,
+) -> None:
+    await sandbox.start()
+    config = fabric_config(
+        from_inputs(code()),
+        setup,
+        name="m3-task-1",
+        workspace="/sandbox/workspaces/workspace-1",
+        timeout_seconds=60.0,
+        descriptors=tmp_path,
+    )
+    gateway.steps.clear()
+    read: list[str] = []
+
+    def again(ended: RunResult) -> str | None:
+        read.append(str(ended.status))
+        return "Answer again."
+
+    await sandbox.run_agent(config, "Make the flaky test steady.", again)
+    assert fabric.inputs == ["Make the flaky test steady.", "Answer again."]
+    # `again` reads the first result alone: the second answer is the run's.
+    assert read == ["succeeded"]
+    assert gateway.steps == ["attached", "started", "invoked", "invoked", "stopped", "detached"]
+
+
 async def test_the_workers_commands_run_in_the_sandbox(
     sandbox: OpenShellSandbox, gateway: Gateway, fabric: Environments
 ) -> None:
