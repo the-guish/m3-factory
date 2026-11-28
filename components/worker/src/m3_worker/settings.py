@@ -9,8 +9,16 @@ from __future__ import annotations
 import tomllib
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, JsonValue, StringConstraints, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    JsonValue,
+    PrivateAttr,
+    StringConstraints,
+    ValidationError,
+)
 
 from m3_worker.tasks import _REPOSITORY, folder_of, issues
 
@@ -118,6 +126,8 @@ class Settings(_Frozen):
     git: GitIdentity = GitIdentity()
     harnesses: dict[str, HarnessSetup]
     """The harnesses, by the id of their Fabric adapter."""
+    _policy: str | None = PrivateAttr(default=None)
+    """The text of ``policy_file``, as the worker read it at its start."""
 
     @classmethod
     def from_file(cls, path: Path) -> Settings:
@@ -132,6 +142,11 @@ class Settings(_Frozen):
             raise SystemExit(f"{path}: {issues(error)}") from None
         if not settings.connection.get("gateway"):
             raise SystemExit(f"{path}: connection.gateway holds no address of the gateway")
+        gateway = urlsplit(str(settings.connection["gateway"]))
+        if gateway.scheme not in ("http", "https") or not gateway.hostname:
+            raise SystemExit(
+                f"{path}: connection.gateway: expected an address such as https://host:8080"
+            )
         if not settings.harnesses:
             raise SystemExit(f"{path}: harnesses names no harness")
         if not settings.repositories:
@@ -142,15 +157,37 @@ class Settings(_Frozen):
             # A workspace holds each repository in a folder of the repository's own name.
             raise SystemExit(f"{path}: repositories holds two of the name {twice[0]}")
         # A relative path starts at the settings file.
+        folder = path.parent
         access = settings.credentials
-        placed = access.model_copy(
+        credentials = access.model_copy(
             update={
-                "token_file": path.parent / access.token_file,
-                "ca_file": None if access.ca_file is None else path.parent / access.ca_file,
+                "token_file": folder / access.token_file,
+                "ca_file": _placed(folder, access.ca_file),
             }
         )
-        policy = None if settings.policy_file is None else path.parent / settings.policy_file
-        return settings.model_copy(update={"credentials": placed, "policy_file": policy})
+        gateway_files = {
+            name: _placed(folder, getattr(settings.openshell, name))
+            for name in ("ca_file", "cert_file", "key_file")
+        }
+        placed = settings.model_copy(
+            update={
+                "credentials": credentials,
+                "openshell": settings.openshell.model_copy(update=gateway_files),
+                "policy_file": _placed(folder, settings.policy_file),
+            }
+        )
+        if placed.policy_file is not None:
+            # Read once, at the start: a missing policy stops the worker, and fails no task.
+            try:
+                placed._policy = placed.policy_file.read_text()
+            except OSError as error:
+                raise SystemExit(f"{path}: policy_file: {error.strerror}") from None
+        return placed
 
     def policy_yaml(self) -> str | None:
-        return None if self.policy_file is None else self.policy_file.read_text()
+        """The sandbox's policy, as the worker read it at its start."""
+        return self._policy
+
+
+def _placed(folder: Path, file: Path | None) -> Path | None:
+    return None if file is None else folder / file

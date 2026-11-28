@@ -87,6 +87,8 @@ class GitHub:
         """The pull requests that the API opened, with their repository."""
         self.existing: dict[tuple[str, int], dict[str, Any]] = {}
         """The pull requests that were there before, by repository and number."""
+        self.down: set[str] = set()
+        """The repositories whose pull requests the API answers 500 for."""
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
         self.api_url = f"http://127.0.0.1:{self._server.server_address[1]}"
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
@@ -179,6 +181,8 @@ class GitHub:
         if len(parts) < 4 or parts[0] != "repos" or parts[3] != "pulls":
             return 404, {"message": "Not Found"}
         name = f"{parts[1]}/{parts[2]}"
+        if name in self.down:
+            return 500, {"message": "Server Error"}
         if method == "GET" and len(parts) == 5:
             found = self.existing.get((name, int(parts[4])))
             return (200, found) if found else (404, {"message": "Not Found"})

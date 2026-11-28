@@ -145,7 +145,10 @@ The `fabric-openshell` runner takes seven steps for a task.
 7. The worker frees the workspace, whatever the run's end.
 
 - A run ends at the task's deadline. The two executables and the agent each get the time left.
-- A cancelled run stops its agent, and frees its workspace. A run past its deadline does the same.
+- A code task keeps 60 seconds before its deadline for its pushes and its drafts. Its agent ends
+  that much earlier, and a code task with less time than that does not start.
+- A cancelled run stops its agent while the agent works, and frees its workspace. Fabric answers
+  a cancellation only once an invocation has ended, so the worker stops the runtime itself.
 
 ### The tasks
 
@@ -200,9 +203,11 @@ A code task ends in draft pull requests.
   pushes each branch that holds commits, and opens its draft pull request.
 - A draft takes the subject of the branch's last commit as its title. Its description is the
   agent's response.
-- The result holds `response`, `usage`, `pull_requests` and `uncommitted`. `pull_requests` lists
-  each draft's repository, branch and link, and `uncommitted` names the repositories where the
-  agent left changes without a commit.
+- The result holds `response`, `usage`, `pull_requests`, `uncommitted` and `failed`.
+  `pull_requests` lists each draft's repository, branch and link, and `uncommitted` names the
+  repositories where the agent left changes without a commit.
+- A draft that fails leaves the other drafts open. `failed` then lists the repository, its
+  branch and the failure, and a task with no draft open ends with the failure as its error.
 - A task that runs twice pushes over its branch. It keeps the pull request of its first run.
 
 A review task ends with the review.
@@ -219,13 +224,16 @@ makes the sandbox at the first task, from the image of `components/sandbox/`.
 
 - The sandbox holds the clones and the workspaces. A sandbox that the gateway recycled is made
   again at the next task, with fresh clones.
+- The gateway's word alone ends a sandbox. A gateway that gives no answer fails the task that
+  asked, and the sandbox stays for the others.
 - The tasks of a worker share its sandbox. A task can read the workspace of a task that runs at
   the same time.
 - Fabric binds an environment to one folder. So each run attaches to the sandbox anew, with the
   folder of its own workspace.
 - OpenShell's SDK runs the worker's own commands in the sandbox: git, the two executables and the
   calls to GitHub's API. Fabric's SDK runs none.
-- The sandbox ends no command early. So a workspace is held until its last executable has ended.
+- The sandbox ends no command early. So a cancelled task keeps its workspace, and the clones it
+  was fetching, until its command has ended.
 
 The worker has this one shape for now. A setting will later choose a sandbox per workspace, for
 tasks that must not see each other.
@@ -269,6 +277,8 @@ once.
 - The files that git ignores stay. So a virtual environment is made once per workspace.
 - A freed workspace keeps what its task left there. The next task finds the ignored files of the
   last one, and what its `prepare_env_exec` installed.
+- A reservation repairs what a task broke. A worktree that was deleted is made again, a lock that
+  a killed git left is removed, and a clone takes its place only once it is whole.
 - Each clone keeps the header that carries the token's placeholder. So the agent's own git
   reaches the repository as the worker's does.
 
@@ -327,7 +337,10 @@ base_url = "https://cred-proxy.m3.internal:8443/openai/v1"
   repositories among them.
 - `connection` holds the gateway's connection, as Fabric's OpenShell provider reads it.
   `openshell` holds the same gateway for OpenShell's SDK, where the two differ.
-- `policy_file` names the sandbox's OpenShell policy. Without it the gateway's own policy holds.
+- An `https` gateway gets TLS from OpenShell's SDK too. The system's roots check its certificate,
+  unless `openshell.ca_file` names a CA.
+- `policy_file` names the sandbox's OpenShell policy. The worker reads it once as it starts, and
+  a missing file stops the start.
 - `sandbox.image` holds a digest or a local image id. OpenShell takes no moving tag.
 - `sandbox.task_discovery_paths` names where the image keeps an adapter's descriptor. An adapter
   that no Python package installs needs it, as OpenCode's does.
@@ -547,6 +560,10 @@ with its `docker` compute driver, and starts each sandbox as a container.
   hold Fabric. A first build settles them.
 - **A sandbox per workspace.** The tasks of a worker share one sandbox. A setting for a sandbox
   per workspace comes later, for tasks that must not see each other.
+- **A review's executables.** A review runs `prepare_env_exec` and `run_tests_exec` from the pull
+  request's own code, with the sandbox's token. That token writes to every repository of the
+  worker's list, so a pull request from a fork can push to any of them. A fence is yet to be
+  chosen: executables from the base branch, or a token that reads one repository.
 - **A sandbox left behind.** A worker that dies leaves its sandbox and its provider on the
   gateway. A sweep of the gateway comes later.
 - **A sandbox's token in the access log.** The access log of `cred-proxy` names a sandbox, since

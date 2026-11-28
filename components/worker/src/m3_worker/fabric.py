@@ -48,6 +48,9 @@ from m3_worker.workspaces import PullRequest, Workspace, Workspaces
 MAX_BODY = 60_000
 """The most of the agent's response that a pull request's description holds."""
 
+PUBLISH_SECONDS = 60.0
+"""The time that a code task keeps before its deadline, for its pushes and its drafts."""
+
 _log = logging.getLogger(__name__)
 
 
@@ -231,7 +234,8 @@ class FabricOpenShellRunner(Runner):
     ) -> Outcome:
         """Run the task in a free workspace, and end the run at ``deadline``."""
         seconds = _left(deadline)
-        if seconds <= 0:
+        # A code task that has no time for its drafts would lose its agent's work.
+        if seconds <= _kept(task):
             return Outcome(error=DEADLINE_ERROR)
         job = task_id or uuid.uuid4().hex[:12]
         try:
@@ -240,11 +244,10 @@ class FabricOpenShellRunner(Runner):
             return Outcome(error=str(refused))
         _log.info("task %s runs on %s", job, task.harness.adapter_id)
         try:
-            async with asyncio.timeout(seconds) as limit:
+            async with asyncio.timeout(seconds):
                 return await self._run(task, deadline, job)
         except TimeoutError:
-            if not limit.expired():
-                raise
+            # The deadline came, or the two executables left the agent no time before it.
             return Outcome(error=DEADLINE_ERROR)
         except TaskFailedError as failed:
             return Outcome(error=str(failed))
@@ -302,7 +305,11 @@ class FabricOpenShellRunner(Runner):
                 path = getattr(task, field)
                 if path is not None:
                     await self._workspaces.execute(workspace, field, path, _left(deadline))
-            config = self._config(task, f"m3-task-{job}", workspace.folder, _left(deadline))
+            # The agent ends before the deadline, by the time that its drafts take.
+            seconds = _left(deadline) - _kept(task)
+            if seconds <= 0:
+                raise TimeoutError
+            config = self._config(task, f"m3-task-{job}", workspace.folder, seconds)
             outcome = outcome_of(await self._sandbox.run_agent(config, text))
             if outcome.error is not None or not isinstance(task, CodeTask):
                 return outcome
@@ -313,26 +320,43 @@ class FabricOpenShellRunner(Runner):
     async def _open_drafts(
         self, task: CodeTask, workspace: Workspace, branch: str, outcome: Outcome
     ) -> Outcome:
-        """Open a draft pull request for each repository that the agent committed to."""
+        """Open a draft pull request for each repository that the agent committed to.
+
+        A repository whose draft fails leaves the others their drafts. The result names each
+        draft that opened and each failure, since an opened draft stays on GitHub.
+        """
         assert isinstance(outcome.result, dict)
         response = outcome.result.get("response")
         body = response[:MAX_BODY] if isinstance(response, str) else ""
         pull_requests: list[dict[str, str]] = []
         uncommitted: list[str] = []
+        failed: list[dict[str, str]] = []
         for repository in task.repositories:
-            change = await self._workspaces.change(workspace, repository)
-            if change.uncommitted:
-                uncommitted.append(repository.name)
-            if change.commits == 0:
+            try:
+                change = await self._workspaces.change(workspace, repository)
+                if change.uncommitted:
+                    uncommitted.append(repository.name)
+                if change.commits == 0:
+                    continue
+                link = await self._workspaces.open_draft(
+                    workspace, repository, branch, change.title, body
+                )
+            except TaskFailedError as failure:
+                failed.append(
+                    {"repository": repository.name, "branch": branch, "error": str(failure)}
+                )
                 continue
-            link = await self._workspaces.open_draft(
-                workspace, repository, branch, change.title, body
-            )
             pull_requests.append({"repository": repository.name, "branch": branch, "url": link})
+        if failed and not pull_requests:
+            # No draft opened: the task failed, and its error says where.
+            raise TaskFailedError(
+                "; ".join(f"{failure['repository']}: {failure['error']}" for failure in failed)
+            )
         result: dict[str, Any] = {
             **outcome.result,
             "pull_requests": pull_requests,
             "uncommitted": uncommitted,
+            "failed": failed,
         }
         return Outcome(result=result)
 
@@ -359,6 +383,11 @@ class FabricOpenShellRunner(Runner):
 
 def _left(deadline: datetime) -> float:
     return (deadline - datetime.now(UTC)).total_seconds()
+
+
+def _kept(task: CodeTask | ReviewTask) -> float:
+    """The time before its deadline that a task keeps from its agent."""
+    return PUBLISH_SECONDS if isinstance(task, CodeTask) else 0.0
 
 
 def _listed(names: Mapping[str, object]) -> str:

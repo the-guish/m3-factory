@@ -11,12 +11,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
+import grpc
 import httpx
 import pytest
 from fabric_testing import code, result, settings
 from nemo_fabric import Fabric, FabricConfig, RunResult
-from openshell import SandboxClient, SandboxError
+from openshell import GatewayError, SandboxClient, SandboxError, TlsConfig
 
+from m3_worker import sandbox as sandbox_module
 from m3_worker.credentials import SandboxToken
 from m3_worker.fabric import fabric_config, write_descriptors
 from m3_worker.sandbox import OpenShellSandbox
@@ -58,6 +60,23 @@ class Authz:
         return httpx.Response(204)
 
 
+class Refusal(grpc.RpcError):  # type: ignore[misc]
+    """A gRPC failure of the gateway, with its status code."""
+
+    def __init__(self, status: grpc.StatusCode) -> None:
+        super().__init__(status.name)
+        self._status = status
+
+    def code(self) -> grpc.StatusCode:
+        return self._status
+
+    def details(self) -> str:
+        return str(self._status.name)
+
+    def trailing_metadata(self) -> tuple[()]:
+        return ()
+
+
 class Gateway:
     """Stands in for OpenShell's client: keeps the commands and the providers."""
 
@@ -66,12 +85,16 @@ class Gateway:
         self.providers: dict[str, Any] = {}
         self.commands: list[dict[str, Any]] = []
         self.gone = False
+        self.refuses: grpc.StatusCode | None = None
+        """Set, the gateway answers this to a question about the sandbox."""
         self.fails = False
         self._stub = self
 
     def get(self, name: str, *, workspace: str) -> None:
+        if self.refuses is not None:
+            raise GatewayError(Refusal(self.refuses))
         if self.gone:
-            raise SandboxError(f"no sandbox {name}")
+            raise GatewayError(Refusal(grpc.StatusCode.NOT_FOUND))
 
     def exec(self, sandbox: str, command: list[str], **how: Any) -> Any:
         if self.fails:
@@ -101,6 +124,10 @@ class Environments:
         self.attached: list[tuple[FabricConfig, Any]] = []
         self.inputs: list[str] = []
         self.result = result(status="succeeded", output={"response": "Done."})
+        self.invoking = asyncio.Event()
+        self.stopped = asyncio.Event()
+        self.waits = False
+        """Whether an invocation goes on until the runtime is stopped."""
 
     async def prepare_environment(self, config: FabricConfig) -> Any:
         assert config.environment is not None
@@ -122,10 +149,26 @@ class Environments:
     async def invoke(self, *, input: str) -> RunResult:
         self.inputs.append(input)
         self._gateway.steps.append("invoked")
+        self.invoking.set()
+        if self.waits:
+            # As Fabric's own: a cancellation is answered only once the native call has ended,
+            # and a stop from another task ends the call.
+            native = asyncio.ensure_future(self.stopped.wait())
+            try:
+                await asyncio.shield(native)
+            except asyncio.CancelledError:
+                while not native.done():
+                    try:
+                        await asyncio.sleep(0.01)
+                    except asyncio.CancelledError:
+                        continue
+                raise
         return self.result
 
     async def stop(self) -> None:
-        self._gateway.steps.append("stopped")
+        if not self.stopped.is_set():
+            self._gateway.steps.append("stopped")
+        self.stopped.set()
 
     async def release_environment(self, environment: Any) -> None:
         if environment.kind == "owned":
@@ -343,3 +386,96 @@ async def test_the_token_is_extended_while_the_sandbox_lives(
     await sandbox.start()
     assert len(fabric.prepared) == 2
     await sandbox.close()
+
+
+async def test_a_gateway_that_gives_no_answer_keeps_the_sandbox(
+    sandbox: OpenShellSandbox, authz: Authz, gateway: Gateway, fabric: Environments
+) -> None:
+    await sandbox.start()
+    gateway.steps.clear()
+    # The gateway is away for a moment. Only its word that the sandbox is gone ends the sandbox.
+    gateway.refuses = grpc.StatusCode.UNAVAILABLE
+    with pytest.raises(TaskFailedError, match="the gateway did not say whether the sandbox"):
+        await sandbox.start()
+    assert gateway.steps == []
+    assert [method for method, *_ in authz.requests] == ["POST"]
+    gateway.refuses = None
+    await sandbox.start()
+    assert len(fabric.prepared) == 1
+
+
+async def test_a_cancelled_run_stops_its_agent_while_the_agent_works(
+    tmp_path: Path,
+    setup: Settings,
+    sandbox: OpenShellSandbox,
+    gateway: Gateway,
+    fabric: Environments,
+) -> None:
+    await sandbox.start()
+    config = fabric_config(
+        from_inputs(code()),
+        setup,
+        name="m3-task-1",
+        workspace="/sandbox/workspaces/workspace-1",
+        timeout_seconds=7200.0,
+        descriptors=tmp_path,
+    )
+    fabric.waits = True
+    gateway.steps.clear()
+    run = asyncio.create_task(sandbox.run_agent(config, "Make the flaky test steady."))
+    await fabric.invoking.wait()
+    run.cancel()
+    # The invocation ends by the stop, well before its two hours.
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(run, 5)
+    assert gateway.steps == ["attached", "started", "invoked", "stopped", "detached"]
+
+
+@pytest.mark.parametrize(
+    ("address", "files", "endpoint", "secure"),
+    [
+        ("https://openshell-gateway:8080", {}, "openshell-gateway:8080", True),
+        ("https://openshell-gateway", {}, "openshell-gateway:443", True),
+        ("http://127.0.0.1:18080", {}, "127.0.0.1:18080", False),
+        (
+            "https://openshell-gateway:8080",
+            {"ca_file": Path("/etc/m3/ca.crt")},
+            "openshell-gateway:8080",
+            True,
+        ),
+    ],
+)
+def test_an_https_gateway_gets_a_channel_with_tls(
+    tmp_path: Path,
+    setup: Settings,
+    authz: Authz,
+    monkeypatch: pytest.MonkeyPatch,
+    address: str,
+    files: dict[str, Path],
+    endpoint: str,
+    secure: bool,
+) -> None:
+    made: list[tuple[str, TlsConfig | None]] = []
+
+    def client(endpoint: str, *, tls: TlsConfig | None, bearer_token: Any) -> Gateway:
+        made.append((endpoint, tls))
+        return Gateway()
+
+    monkeypatch.setattr(sandbox_module, "SandboxClient", client)
+    placed = setup.model_copy(
+        update={
+            "connection": {"gateway": address},
+            "openshell": setup.openshell.model_copy(update=files),
+        }
+    )
+    sandbox = OpenShellSandbox(
+        placed, tmp_path, token=SandboxToken(placed, transport=authz.transport())
+    )
+    sandbox._gateway()
+    [(asked, tls)] = made
+    assert asked == endpoint
+    if not secure:
+        assert tls is None
+    else:
+        # TLS on the system's roots, unless the settings name a CA.
+        assert tls == TlsConfig(ca_path=files.get("ca_file"), cert_path=None, key_path=None)

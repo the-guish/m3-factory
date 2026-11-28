@@ -28,6 +28,7 @@ from fabric_testing import (
 from nemo_fabric import FabricConfig, RunResult
 
 from m3_core import Outcome, Task
+from m3_worker import fabric
 from m3_worker.fabric import FabricOpenShellRunner
 from m3_worker.tasks import from_inputs
 
@@ -117,6 +118,7 @@ async def test_a_code_task_ends_in_a_draft_pull_request(
                 }
             ],
             "uncommitted": [],
+            "failed": [],
         }
     )
     pushed = github.read("the-guish/m3-factory", "m3/task-6f1c0d4e", "README.md")
@@ -225,9 +227,67 @@ async def test_an_agent_that_commits_nothing_opens_no_pull_request(
         "usage": None,
         "pull_requests": [],
         "uncommitted": ["the-guish/m3-factory"],
+        "failed": [],
     }
     assert github.opened == []
     assert github.branches("the-guish/m3-factory") == ["main"]
+
+
+async def test_a_draft_that_fails_keeps_the_drafts_that_opened(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox, github: GitHub
+) -> None:
+    both = code()
+    both["repositories"].append({"name": "the-guish/fa1", "base_branch": "main"})
+    sandbox.agent = commits({"m3-factory/README.md": "one\n", "fa1/README.md": "two\n"})
+    github.down = {"the-guish/fa1"}
+    outcome = await runner.run(task(both), in_an_hour())
+    found: Any = outcome.result
+    # The first draft is open on GitHub, so the result names it beside the failure.
+    assert outcome.error is None
+    assert [opened["url"] for opened in found["pull_requests"]] == [
+        "https://github.com/the-guish/m3-factory/pull/1"
+    ]
+    [failure] = found["failed"]
+    assert failure["repository"] == "the-guish/fa1"
+    assert failure["branch"] == "m3/task-6f1c0d4e"
+    assert "could not POST" in failure["error"]
+
+
+async def test_a_task_whose_every_draft_fails_ends_with_the_failure(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox, github: GitHub
+) -> None:
+    sandbox.agent = commits({"m3-factory/README.md": "one\n"})
+    github.down = {"the-guish/m3-factory"}
+    outcome = await runner.run(task(), in_an_hour())
+    assert outcome.result is None
+    assert outcome.error is not None
+    assert outcome.error.startswith("the-guish/m3-factory: the worker could not POST")
+
+
+async def test_a_code_task_keeps_time_for_its_drafts(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox, github: GitHub
+) -> None:
+    await runner.run(task(), datetime.now(UTC) + timedelta(minutes=15))
+    [config] = sandbox.configs
+    # The agent ends before the deadline, by the time that the pushes and the drafts take.
+    assert config.runtime.timeout_seconds is not None
+    assert 830 < config.runtime.timeout_seconds <= 900 - fabric.PUBLISH_SECONDS
+
+    # A review has nothing to push, and its agent takes all the time.
+    github.pull_request("the-guish/m3-factory", 7, "Add the changelog", {"CHANGES.md": "0.2\n"})
+    sandbox.configs.clear()
+    await runner.run(task(review()), datetime.now(UTC) + timedelta(minutes=15))
+    [config] = sandbox.configs
+    assert config.runtime.timeout_seconds is not None
+    assert 890 < config.runtime.timeout_seconds <= 900
+
+
+async def test_a_code_task_with_no_time_for_its_drafts_does_not_start(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox
+) -> None:
+    outcome = await runner.run(task(), datetime.now(UTC) + timedelta(seconds=20))
+    assert outcome == Outcome(error="deadline")
+    assert sandbox.starts == 0
 
 
 # The executables.
@@ -403,8 +463,10 @@ async def test_a_task_past_its_deadline_takes_no_workspace(
 
 
 async def test_the_deadline_ends_a_task_and_frees_its_workspace(
-    runner: FabricOpenShellRunner, sandbox: LocalSandbox
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # No time is kept for the drafts here, so the short deadline falls in the tests.
+    monkeypatch.setattr(fabric, "PUBLISH_SECONDS", 0.0)
     slow = task(run_tests_exec="m3-factory/scripts/slow.sh")
     outcome = await runner.run(slow, datetime.now(UTC) + timedelta(seconds=3))
     assert outcome == Outcome(error="deadline")

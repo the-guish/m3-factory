@@ -18,9 +18,10 @@ import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, cast
 from urllib.parse import urlsplit
 
+import grpc
 from nemo_fabric import (
     DiscoveryConfig,
     EnvironmentConfig,
@@ -147,12 +148,25 @@ class OpenShellSandbox(Sandbox):
             _log.info("the sandbox %s is made", name)
 
     async def _is_there(self) -> bool:
+        """Whether the gateway still has the sandbox. Its word alone ends the sandbox.
+
+        A gateway that gives no answer leaves the sandbox as it is, and fails the task that
+        asked: the other tasks of the worker run on in it.
+        """
         try:
             await asyncio.to_thread(self._gateway().get, self._name, workspace=self._workspace)
-        except (GatewayError, SandboxError) as error:
-            _log.warning("the sandbox %s is gone, and is made again: %s", self._name, error)
-            return False
+        except GatewayError as error:
+            # The SDK's error is a gRPC error, which carries the gateway's status.
+            if cast(Any, error).code() == grpc.StatusCode.NOT_FOUND:
+                _log.warning("the sandbox %s is gone, and is made again", self._name)
+                return False
+            raise TaskFailedError(self._no_answer(error)) from None
+        except SandboxError as error:
+            raise TaskFailedError(self._no_answer(error)) from None
         return True
+
+    def _no_answer(self, error: Exception) -> str:
+        return f"the gateway did not say whether the sandbox {self._name} is there: {error}"
 
     def _config(self, name: str) -> FabricConfig:
         """The config that makes the sandbox. Its harness is any one that the worker runs."""
@@ -186,9 +200,12 @@ class OpenShellSandbox(Sandbox):
             port = gateway.port or (443 if gateway.scheme == "https" else 80)
             files = (access.ca_file, access.cert_file, access.key_file)
             variable = access.token_env
+            # An https gateway gets TLS, on the system's roots unless the settings name a CA.
+            # The SDK opens a plaintext channel without a TlsConfig.
+            secure = gateway.scheme == "https" or any(files)
             self._client = SandboxClient(
                 access.endpoint or f"{gateway.hostname}:{port}",
-                tls=TlsConfig(*files) if any(files) else None,
+                tls=TlsConfig(*files) if secure else None,
                 bearer_token=None if variable is None else (lambda: os.environ[variable]),
             )
         return self._client
@@ -239,7 +256,17 @@ class OpenShellSandbox(Sandbox):
         runtime: Runtime | None = None
         try:
             runtime = await self._fabric.start_runtime_in(config, attached)
-            return await runtime.invoke(input=text)
+            invocation = asyncio.ensure_future(runtime.invoke(input=text))
+            try:
+                return await asyncio.shield(invocation)
+            except asyncio.CancelledError:
+                # Fabric answers a cancellation only once the invocation has ended. A stop from
+                # here ends the invocation, so the agent does not work on to its deadline.
+                await self._stop(runtime)
+                await asyncio.wait({invocation})
+                if not invocation.cancelled():
+                    invocation.exception()
+                raise
         finally:
             # The runtime stops and the run detaches even when the run is cancelled meanwhile.
             detaching = asyncio.create_task(self._detach(runtime, attached))
@@ -250,14 +277,18 @@ class OpenShellSandbox(Sandbox):
     async def _detach(self, runtime: Runtime | None, attached: EnvironmentHandle) -> None:
         """Stop the runtime, then leave the sandbox as it is. A failure of one step is logged."""
         if runtime is not None:
-            try:
-                await runtime.stop()
-            except Exception as error:
-                _log.warning("the runtime did not stop: %s", error)
+            await self._stop(runtime)
         try:
             await self._fabric.release_environment(attached)
         except Exception as error:
             _log.warning("the run did not detach from the sandbox: %s", error)
+
+    async def _stop(self, runtime: Runtime) -> None:
+        """Stop the runtime. A runtime that is stopped already takes a second stop."""
+        try:
+            await runtime.stop()
+        except Exception as error:
+            _log.warning("the runtime did not stop: %s", error)
 
     async def close(self) -> None:
         await self._end()

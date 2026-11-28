@@ -260,3 +260,39 @@ def test_the_runner_has_a_workspace_for_each_task_that_the_loop_runs_at_once(
         {SETTINGS_VARIABLE: str(settings_file(tmp_path)), "M3_FACTORY_WORKER_MAX_CONCURRENCY": "3"}
     )
     assert sorted(runner._workspaces._free) == [1, 2, 3]
+
+
+def test_a_missing_policy_file_stops_the_start(tmp_path: Path) -> None:
+    file = settings_file(tmp_path)
+    (tmp_path / "sandbox-policy.yaml").unlink()
+    with pytest.raises(SystemExit) as stopped:
+        Settings.from_file(file)
+    assert str(stopped.value) == f"{file}: policy_file: No such file or directory"
+
+
+def test_the_policy_is_read_once_at_the_start(tmp_path: Path) -> None:
+    read = settings(tmp_path)
+    (tmp_path / "sandbox-policy.yaml").unlink()
+    # A task finds the policy as the worker read it, whatever became of the file.
+    assert read.policy_yaml() == POLICY
+
+
+def test_the_paths_of_the_gateways_tls_start_at_the_settings_file(tmp_path: Path) -> None:
+    file = settings_file(tmp_path)
+    file.write_text(
+        file.read_text()
+        + '\n[openshell]\nca_file = "gateway-ca.crt"\ncert_file = "tls/worker.crt"\n'
+        + 'key_file = "/etc/m3/worker.key"\n'
+    )
+    access = Settings.from_file(file).openshell
+    assert access.ca_file == tmp_path / "gateway-ca.crt"
+    assert access.cert_file == tmp_path / "tls/worker.crt"
+    assert access.key_file == Path("/etc/m3/worker.key")
+
+
+@pytest.mark.parametrize("address", ["openshell-gateway:8080", "https://", "ftp://gateway:21"])
+def test_a_gateway_without_a_host_stops_the_start(tmp_path: Path, address: str) -> None:
+    file = settings_file(tmp_path)
+    file.write_text(file.read_text().replace("https://openshell-gateway:8080", address))
+    with pytest.raises(SystemExit, match=r"connection\.gateway: expected an address such as"):
+        Settings.from_file(file)

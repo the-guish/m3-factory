@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fabric_testing import TOKEN, GitHub, LocalSandbox, git, settings
@@ -231,3 +232,87 @@ async def test_a_sandbox_made_again_gets_its_clones_and_worktrees_again(
     again = await workspaces.reserve()
     assert (Path(again.folder) / "m3-factory/README.md").read_text() == "m3-factory\n"
     assert sandbox.starts == 2
+
+
+# What a task breaks, and what a cancelled task leaves running.
+
+
+async def test_a_worktree_that_an_agent_deleted_is_made_again(
+    workspaces: Workspaces, sandbox: LocalSandbox
+) -> None:
+    import shutil
+
+    workspace = await workspaces.reserve()
+    shutil.rmtree(Path(workspace.folder) / "m3-factory")
+    await workspaces.free(workspace)
+    again = await workspaces.reserve()
+    assert (Path(again.folder) / "m3-factory/README.md").read_text() == "m3-factory\n"
+    await workspaces.check_out(again, FACTORY, "m3/task-2")
+
+
+async def test_a_worktree_that_lost_its_link_to_the_clone_is_made_again(
+    workspaces: Workspaces,
+) -> None:
+    workspace = await workspaces.reserve()
+    worktree = Path(workspace.folder) / "m3-factory"
+    (worktree / ".git").unlink()
+    (worktree / "left.txt").write_text("what the agent left\n")
+    await workspaces.free(workspace)
+    again = await workspaces.reserve()
+    await workspaces.check_out(again, FACTORY, "m3/task-2")
+    assert (worktree / "README.md").read_text() == "m3-factory\n"
+
+
+async def test_a_lock_that_a_killed_git_left_does_not_stop_the_next_checkout(
+    workspaces: Workspaces,
+) -> None:
+    workspace = await workspaces.reserve()
+    worktree = Path(workspace.folder) / "m3-factory"
+    lock = Path(git(worktree, "rev-parse", "--absolute-git-dir")) / "index.lock"
+    lock.write_text("")
+    await workspaces.check_out(workspace, FACTORY, "m3/task-1")
+    assert git(worktree, "branch", "--show-current") == "m3/task-1"
+    assert not lock.exists()
+
+
+async def test_a_clone_that_did_not_finish_is_not_taken_for_a_clone(
+    workspaces: Workspaces, sandbox: LocalSandbox
+) -> None:
+    # A clone that was cut short left its folder behind.
+    partial = Path(sandbox.home) / "repos/the-guish/m3-factory.partial"
+    (partial / ".git").mkdir(parents=True)
+    workspace = await workspaces.reserve()
+    assert (Path(workspace.folder) / "m3-factory/README.md").read_text() == "m3-factory\n"
+    assert not partial.exists()
+
+
+async def test_a_cancelled_task_keeps_its_workspace_until_its_command_has_ended(
+    workspaces: Workspaces, sandbox: LocalSandbox
+) -> None:
+    running = asyncio.Event()
+    ends = asyncio.Event()
+    real = sandbox.exec
+
+    async def slow(*arguments: Any, **how: Any) -> Any:
+        # The sandbox ends no command early: this one goes on, whatever becomes of its task.
+        running.set()
+        await ends.wait()
+        return await real(*arguments, **how)
+
+    sandbox.exec = slow  # type: ignore[method-assign]
+    first = asyncio.create_task(workspaces.reserve())
+    await running.wait()
+    first.cancel()
+    await asyncio.sleep(0.05)
+    # The command still runs, so the cancelled task still holds its workspace and the clones.
+    assert not first.done()
+    sandbox.exec = real  # type: ignore[method-assign]
+    second = asyncio.create_task(workspaces.reserve())
+    await asyncio.sleep(0.2)
+    assert not second.done()
+
+    ends.set()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    workspace = await asyncio.wait_for(second, 30)
+    assert (Path(workspace.folder) / "m3-factory/README.md").read_text() == "m3-factory\n"

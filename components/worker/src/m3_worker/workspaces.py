@@ -42,15 +42,24 @@ for repository in "$@"; do
     clone="$home/repos/$repository"
     worktree="$workspace/${repository#*/}"
     if [ ! -d "$clone/.git" ]; then
+        # A clone takes its place once it is whole, so one that was cut short is no clone.
         mkdir -p "$(dirname "$clone")"
+        rm -rf "$clone.partial"
         git -c "http.extraHeader=$header $token" clone --quiet --no-checkout \\
-            "$url/$repository.git" "$clone"
+            "$url/$repository.git" "$clone.partial"
+        mv "$clone.partial" "$clone"
     fi
     # The clone keeps the header, so the agent's own git reaches the repository too.
     git -C "$clone" config http.extraHeader "$header $token"
     [ -z "$user_name" ] || git -C "$clone" config user.name "$user_name"
     [ -z "$user_email" ] || git -C "$clone" config user.email "$user_email"
-    [ -e "$worktree/.git" ] || git -C "$clone" worktree add --quiet --detach "$worktree"
+    # A worktree that the last task deleted, or cut from its clone, is made again. git keeps a
+    # deleted worktree on its list until a prune.
+    if ! git -C "$worktree" rev-parse --git-dir >/dev/null 2>&1; then
+        rm -rf "$worktree"
+        git -C "$clone" worktree prune
+        git -C "$clone" worktree add --quiet --detach "$worktree"
+    fi
 done
 """
 )
@@ -68,6 +77,8 @@ git -C "$clone" fetch --quiet --prune origin
 _CHECKOUT = """
 set -eu
 worktree=$1 start=$2 branch=$3
+# No task holds this workspace, so a lock here is what a killed git left.
+rm -f "$(git -C "$worktree" rev-parse --absolute-git-dir)/index.lock"
 if [ -n "$branch" ]; then
     git -C "$worktree" checkout --quiet --force -B "$branch" "$start"
 else
@@ -146,7 +157,6 @@ class Workspaces:
         self._free = sorted(range(1, size + 1), reverse=True)
         self._freed = asyncio.Condition()
         self._setting_up = asyncio.Lock()
-        self._executing: dict[int, asyncio.Future[Completed]] = {}
         self._fetching = {repository: asyncio.Lock() for repository in settings.repositories}
 
     # The workspaces.
@@ -169,13 +179,6 @@ class Workspaces:
         return workspace
 
     async def free(self, workspace: Workspace) -> None:
-        """Hand the workspace to the next task, once its last executable has ended."""
-        executing = self._executing.pop(workspace.number, None)
-        if executing is not None and not executing.done():
-            # The sandbox ends no command early. The next task must not find one running.
-            await asyncio.wait({executing})
-        if executing is not None and not executing.cancelled():
-            executing.exception()
         async with self._freed:
             self._free.append(workspace.number)
             self._free.sort(reverse=True)
@@ -235,14 +238,7 @@ class Workspaces:
 
     async def execute(self, workspace: Workspace, field: str, path: str, seconds: float) -> None:
         """Run an executable of the task from the workspace's folder. A failure ends the task."""
-        executing = asyncio.ensure_future(
-            self._sandbox.exec(
-                [f"{workspace.folder}/{path}"], cwd=workspace.folder, timeout=seconds
-            )
-        )
-        self._executing[workspace.number] = executing
-        # A cancelled task leaves its executable to end in the sandbox, within its time.
-        done = await asyncio.shield(executing)
+        done = await self._run([f"{workspace.folder}/{path}"], seconds, cwd=workspace.folder)
         if done.exit_code != 0:
             raise TaskFailedError(
                 f"{field} ended with {done.exit_code}: {_tail(done.stdout + done.stderr)}"
@@ -280,10 +276,14 @@ class Workspaces:
         }
         try:
             opened = await self._api("POST", pulls, asked)
-        except TaskFailedError:
-            # A task that runs twice finds the request of its first run.
+        except TaskFailedError as refused:
+            # A task that runs twice finds the request of its first run. Without one, the
+            # failure is the first: why GitHub opened no request.
             owner = repository.name.split("/", 1)[0]
-            found = await self._api("GET", f"{pulls}?head={owner}:{branch}&state=open")
+            try:
+                found = await self._api("GET", f"{pulls}?head={owner}:{branch}&state=open")
+            except TaskFailedError:
+                raise refused from None
             if not isinstance(found, list) or not found:
                 raise
             opened = found[0]
@@ -341,14 +341,36 @@ class Workspaces:
         self, what: str, script: str, *values: str, stdin: bytes | None = None
     ) -> str:
         """Run one of the worker's scripts in the sandbox. A failure names what it was doing."""
-        done = await self._sandbox.exec(
-            ["sh", "-c", script, "m3", *values], timeout=COMMAND_SECONDS, stdin=stdin
-        )
+        done = await self._run(["sh", "-c", script, "m3", *values], COMMAND_SECONDS, stdin=stdin)
         if done.exit_code != 0:
             raise TaskFailedError(
                 f"the worker could not {what}: {_tail(done.stderr + done.stdout)}"
             )
         return done.stdout
+
+    async def _run(
+        self,
+        command: list[str],
+        seconds: float,
+        *,
+        cwd: str | None = None,
+        stdin: bytes | None = None,
+    ) -> Completed:
+        """Run a command in the sandbox, and wait for its end even when its task is cancelled.
+
+        The sandbox ends no command early. A cancelled task therefore keeps its workspace and
+        its locks until its command has ended, so the next task finds none still running.
+        """
+        running = asyncio.ensure_future(
+            self._sandbox.exec(command, timeout=seconds, cwd=cwd, stdin=stdin)
+        )
+        try:
+            return await asyncio.shield(running)
+        except asyncio.CancelledError:
+            await asyncio.wait({running})
+            if not running.cancelled():
+                running.exception()
+            raise
 
 
 def _tail(output: str) -> str:
