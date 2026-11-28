@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, JsonValue, ValidationError
 from starlette.responses import Response
 
+from m3_console.guard import host_refusal, write_refusal
 from m3_console.queue import QueueError, TaskQueue
 from m3_console.settings import Settings
 from m3_console.ui import STATIC, mount_ui
@@ -83,22 +84,27 @@ def create_app(
             app.state.queue = TaskQueue(client)
             yield
 
+    # No docs pages: FastAPI's load Swagger UI from a CDN, with inline script, on the origin of
+    # the admin token's API. The task queue turns them off too. The spec stays.
     app = FastAPI(
         title="m3-factory console",
         lifespan=lifespan,
-        docs_url="/api/docs",
+        docs_url=None,
         redoc_url=None,
         openapi_url="/api/openapi.json",
     )
+    allowed_hosts = frozenset(settings.allowed_hosts)
 
     @app.middleware("http")
-    async def security_headers(
+    async def guard_and_headers(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        response = await call_next(request)
-        if request.url.path.startswith("/api/docs"):
-            # FastAPI's docs page loads its script and styles from a CDN, inline.
-            return response
+        refusal = host_refusal(request, allowed_hosts)
+        response: Response = (
+            JSONResponse({"detail": refusal}, status_code=400)
+            if refusal
+            else await call_next(request)
+        )
         response.headers.update(SECURITY_HEADERS)
         return response
 
@@ -123,7 +129,9 @@ def create_app(
             }
         },
         responses={
+            403: {"description": "The write comes from another site."},
             413: {"description": "The task is larger than 1 MiB."},
+            415: {"description": "The body is not sent as application/json."},
             422: {"description": "The body is not a task, or the task queue refused it."},
             502: {"description": "The task queue failed, or refused the console's token."},
             503: {"description": "No task queue is configured."},
@@ -136,6 +144,9 @@ def create_app(
         The body is a ``NewTask`` of at most 1 MiB. The console checks it as the task queue
         does, with ``m3_core.Task``, so a refusal names the field before any call.
         """
+        refused = write_refusal(request)
+        if refused:
+            raise HTTPException(*refused)
         task = _task(await _json_object(request))
         queue: TaskQueue | None = request.app.state.queue
         if queue is None:

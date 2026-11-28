@@ -20,7 +20,7 @@ console signs in nowhere yet.
 | `POST /api/tasks` | takes a task, `{"inputs": {...}, "deadline": "..."}`, of at most 1 MiB, and publishes it with the task queue's `POST /tasks`; answers `201` with the task's id |
 | `GET /api/config` | whether a task queue is configured |
 | `GET /health` | `200` while the service answers |
-| `GET /api/docs`, `GET /api/openapi.json` | the API's documentation |
+| `GET /api/openapi.json` | the API's spec |
 
 - A task's inputs are any JSON object, since the kinds of task are not settled yet. The task queue
   stores them unread, and the code that runs the task reads them.
@@ -29,6 +29,25 @@ console signs in nowhere yet.
 - A task the task queue refuses comes back with the task queue's status and detail. A refused token
   gives `502`, since the person can do nothing about it, and the console logs it.
 - An unreachable or failing task queue gives `502`, and a slow one `504`, after 10 seconds.
+- A number reaches the task queue as it was sent. The UI sends the inputs as they were typed, and
+  formats them without reading their numbers: JavaScript would round an integer past 2^53, and
+  write `1.0` as `1`. A number out of range, such as `1e400`, is refused.
+
+### Other sites
+
+The console publishes with an admin token, and nobody signs in yet. So other sites must not
+publish through a person's browser.
+
+- A request names one of the console's host names, from `M3_FACTORY_CONSOLE_ALLOWED_HOSTS`, or gets
+  `400`. A page whose domain is rebound to the console's address names its own host. `/health`
+  answers any name, since a probe calls an address.
+- `POST /api/tasks` takes `application/json` alone, or answers `415`. A form cannot send JSON, and a
+  cross-site `fetch` of JSON needs a CORS preflight, which the console never grants.
+- A write that names another `Origin`, or that the browser marks as cross-site in
+  `Sec-Fetch-Site`, gets `403`.
+- The console serves no docs pages. FastAPI's load Swagger UI from a CDN, with inline script, on the
+  origin of the admin token's API; the task queue turns them off too. The spec stays, under the
+  policy.
 
 ### Serving the UI
 
@@ -52,11 +71,16 @@ The service serves the UI the way neorc's manager serves its own.
 | `M3_FACTORY_CONSOLE_QUEUE_URL` | the task queue's address, such as `http://task-queue:8080` |
 | `M3_FACTORY_CONSOLE_TOKEN_FILE` | a file holding the console's admin token, alone |
 | `M3_FACTORY_CONSOLE_UI_DIR` | another folder of the UI to serve, in place of the package's |
-| `M3_FACTORY_CONSOLE_HOST`, `M3_FACTORY_CONSOLE_PORT` | where the service listens: `0.0.0.0` and `8080` by default |
+| `M3_FACTORY_CONSOLE_ALLOWED_HOSTS` | the host names the console answers to, split by commas: `localhost`, `127.0.0.1` and `::1` by default, or `*` for any |
+| `M3_FACTORY_CONSOLE_HOST`, `M3_FACTORY_CONSOLE_PORT` | where the service listens: `127.0.0.1` and `8081` by default |
 
 - The queue's address and the token file go together. One without the other stops the service at
   start, naming the fix.
 - Without both, the console serves its UI, and `POST /api/tasks` answers `503`.
+- The console listens on this host alone by default, since nobody signs in yet. The image listens
+  on every interface of its container, and its network is the fence.
+- Its port is 8081, since the task queue takes 8080. A console behind another name, such as a
+  load balancer's, adds that name to `M3_FACTORY_CONSOLE_ALLOWED_HOSTS`.
 
 ## Run it
 
@@ -66,8 +90,10 @@ The local Compose project runs the console beside the task queue, with the admin
     deploy/compose/make-secrets.sh
     docker compose --project-directory deploy/compose up --build
 
-The console then serves at `http://127.0.0.1:8081`. Alone, from the workspace:
+The console then serves at `http://127.0.0.1:8081`. To run the console from the workspace instead,
+start the task queue alone, then the console:
 
+    docker compose --project-directory deploy/compose up --build --detach task-queue
     uv sync
     M3_FACTORY_CONSOLE_QUEUE_URL=http://127.0.0.1:8080 \
       M3_FACTORY_CONSOLE_TOKEN_FILE=deploy/compose/secrets/admin-token uv run m3-console
@@ -157,7 +183,8 @@ real data.
 - **The queue of a task.** `POST /tasks` takes no queue. The mock reads one from the inputs, as
   `"queue"`, for a task queue that holds more than one.
 - **Sign-in.** The console has no authentication: anyone who reaches it publishes tasks with its
-  admin token. It stays on a private network until people sign in.
+  admin token. It listens on this host alone, and other sites cannot publish through a browser;
+  on a network it stays private until people sign in.
 - **Queues.** The task queue has one queue. The mock shows eight, to test the layout; a seeded
   generator in `src/m3_console/static/data.js` makes the tasks of six of them.
 - **Finish times.** A task records no finish time. The counts of the last hour need one on each

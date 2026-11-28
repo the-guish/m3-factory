@@ -246,7 +246,7 @@ function tasksScreen() {
   const list = tasks
     .filter((t) => !p.queue || t.queue === p.queue)
     .filter((t) => !p.state || t.state === p.state)
-    .filter((t) => !p.q || `${t.id} ${t.repository ?? ""} ${t.prompt ?? ""} ${t.worker ?? ""} ${t.payload ? JSON.stringify(t.payload) : ""}`.toLowerCase().includes(p.q.toLowerCase()));
+    .filter((t) => !p.q || `${t.id} ${t.repository ?? ""} ${t.prompt ?? ""} ${t.worker ?? ""} ${t.inputsText ?? ""}`.toLowerCase().includes(p.q.toLowerCase()));
   const cols = [
     { k: "id", label: "task", get: (t) => t.id, cell: (t) => taskLink(t.id) },
     { k: "created", label: "created at", get: (t) => (created(t) ? Date.parse(created(t)) : null), cell: (t) => `<span class="nowrap">${clock(created(t))}</span> <span class="muted small">${ago(created(t))}</span>` },
@@ -330,15 +330,15 @@ function taskScreen(id) {
         <h2>Inputs</h2>
         <dl>
           <dt>queue</dt><dd>${t.queue ? queueLink(t.queue) : "—"}</dd>
-          ${t.payload ? "" : `<dt>repository</dt><dd class="mono">${esc(t.repository)}</dd>
+          ${t.inputsText ? "" : `<dt>repository</dt><dd class="mono">${esc(t.repository)}</dd>
           <dt>base branch</dt><dd class="mono">${esc(t.baseBranch)}</dd>`}
           <dt>created at</dt><dd>${clock(created(t))}</dd>
           <dt>deadline</dt><dd>${t.deadline ? `${clock(t.deadline)} <span class="muted" data-ago="${t.deadline}">(${ago(t.deadline)})</span>` : "—"}</dd>
           ${t.after.length ? `<dt>after</dt><dd>${t.after.map(taskLink).join(" ")}</dd>` : ""}
           ${dependents.length ? `<dt>before</dt><dd>${dependents.map((d) => taskLink(d.id)).join(" ")}</dd>` : ""}
         </dl>
-        ${t.payload
-          ? `<h3>Inputs</h3><pre class="prompt-box">${esc(JSON.stringify(t.payload.inputs, null, 2))}</pre>`
+        ${t.inputsText
+          ? `<h3>Inputs</h3><pre class="prompt-box">${esc(formatJson(t.inputsText))}</pre>`
           : `<h3>Prompt</h3><pre class="prompt-box">${esc(t.prompt)}</pre>`}
       </section>
 
@@ -411,14 +411,50 @@ function problem(detail) {
 // stores them unread, and the code that runs the task reads them.
 const EXAMPLE = { kind: "example", repository: "acme/web", prompt: "Add a health endpoint at /healthz, with a test." };
 const DEADLINES = [["30", "30 minutes"], ["60", "1 hour"], ["120", "2 hours"], ["240", "4 hours"], ["1440", "1 day"]];
+// Re-indents JSON text without reading its values, so a number keeps every digit as typed:
+// JSON.parse rounds integers past 2^53, and JSON.stringify writes 1.0 as 1. The text must be
+// valid JSON already.
+function formatJson(text, indent = "  ") {
+  let out = "";
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inString) {
+      out += c;
+      if (escaped) escaped = false;
+      else if (c === "\\") escaped = true;
+      else if (c === '"') inString = false;
+      continue;
+    }
+    if (c === '"') { inString = true; out += c; continue; }
+    if (c === " " || c === "\n" || c === "\r" || c === "\t") continue;
+    if (c === "{" || c === "[") {
+      const close = c === "{" ? "}" : "]";
+      let j = i + 1;
+      while (j < text.length && " \n\r\t".includes(text[j])) j++;
+      if (text[j] === close) { out += c + close; i = j; continue; }
+      depth++;
+      out += c + "\n" + indent.repeat(depth);
+      continue;
+    }
+    if (c === "}" || c === "]") { depth--; out += "\n" + indent.repeat(depth) + c; continue; }
+    if (c === ",") { out += ",\n" + indent.repeat(depth); continue; }
+    if (c === ":") { out += ": "; continue; }
+    out += c;
+  }
+  return out;
+}
+
 const deadlineIn = (minutes) => new Date(Date.now() + Number(minutes) * 60000).toISOString().replace(/\.\d{3}Z$/, "Z");
 
 function submitScreen() {
   const p = params();
   const from = byId[p.from];
-  const start = from
-    ? from.payload?.inputs ?? { repository: from.repository, base_branch: from.baseBranch, prompt: from.prompt }
-    : EXAMPLE;
+  const start = from?.inputsText
+    ? formatJson(from.inputsText)
+    : JSON.stringify(from ? { repository: from.repository, base_branch: from.baseBranch, prompt: from.prompt } : EXAMPLE, null, 2);
 
   view.innerHTML = `
     <header class="page"><h1>Submit a task</h1></header>
@@ -429,7 +465,7 @@ function submitScreen() {
         <label for="task-json">Inputs, as JSON</label>
         <div class="editor">
           <textarea id="task-json" name="task" rows="16" spellcheck="false" autocomplete="off"
-            aria-describedby="task-hint task-error">${esc(JSON.stringify(start, null, 2))}</textarea>
+            aria-describedby="task-hint task-error">${esc(start)}</textarea>
         </div>
         <span class="hint" id="task-hint">Any JSON object. The task queue stores it unread, and the code that runs the task reads it.</span>
         <span class="error" id="task-error" role="alert"></span>
@@ -464,10 +500,12 @@ function submitScreen() {
     if (v === null || typeof v !== "object" || Array.isArray(v)) return { error: "The inputs are a JSON object, between { and }." };
     return { value: v };
   };
-  const task = (inputs) => ({ inputs, deadline: deadlineIn(form.elements.deadline.value) });
+  // The body holds the inputs as they were typed: parsing them only checks them.
+  const deadline = () => deadlineIn(form.elements.deadline.value);
+  const bodyText = () => `{"inputs": ${ta.value.trim()}, "deadline": "${deadline()}"}`;
   const show = () => {
     const { value, error } = parse();
-    view.querySelector("#req").textContent = `POST /tasks\n\n${value ? JSON.stringify(task(value), null, 2) : "…"}`;
+    view.querySelector("#req").textContent = `POST /tasks\n\n${value ? formatJson(bodyText()) : "…"}`;
     if (!error) { err.textContent = ""; ta.setAttribute("aria-invalid", "false"); }
     return { value, error };
   };
@@ -477,7 +515,8 @@ function submitScreen() {
   view.querySelector("#format").onclick = () => {
     const { value, error } = parse();
     if (error) { err.textContent = error; ta.setAttribute("aria-invalid", "true"); return; }
-    ta.value = JSON.stringify(value, null, 2);
+    ta.value = formatJson(ta.value);
+    show();
   };
 
   api("config").then(
@@ -501,13 +540,14 @@ function submitScreen() {
     send.disabled = true;
     send.textContent = "Submitting…";
     try {
-      const body = task(value);
-      const { id } = await api("tasks", { method: "POST", body: JSON.stringify(body) });
+      const inputsText = ta.value.trim();
+      const due = deadline();
+      const { id } = await api("tasks", { method: "POST", body: `{"inputs": ${inputsText}, "deadline": "${due}"}` });
       // The task queue has no read endpoints yet, so the mock lists the new task itself.
       const t = {
-        id, queue: typeof value.queue === "string" ? value.queue : null, flow: null, after: [], payload: body,
+        id, queue: typeof value.queue === "string" ? value.queue : null, flow: null, after: [], inputsText,
         repository: value.repository, baseBranch: value.base_branch, prompt: value.prompt,
-        state: "queued", published: new Date().toISOString(), deadline: body.deadline, attempts: 0, result: null,
+        state: "queued", published: new Date().toISOString(), deadline: due, attempts: 0, result: null,
       };
       tasks.unshift(t);
       byId[t.id] = t;

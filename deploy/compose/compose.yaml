@@ -78,9 +78,9 @@ services:
     volumes:
       - ./secrets/admin-token:/run/m3/admin-token:ro
     ports:
-      - "127.0.0.1:${M3_CONSOLE_PORT:-8081}:8080"
+      - "127.0.0.1:${M3_CONSOLE_PORT:-8081}:8081"
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health')"]
       interval: 2s
       timeout: 2s
       retries: 30

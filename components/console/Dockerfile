@@ -16,8 +16,10 @@ RUN uv sync --locked --no-dev --no-editable --package m3-console
 FROM python:3.12-slim
 RUN useradd --system --uid 10001 --no-create-home m3
 COPY --from=build /app/.venv /app/.venv
-ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1
+# Every interface of the container: its network is the fence. Outside one, the console listens on
+# 127.0.0.1 alone.
+ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 M3_FACTORY_CONSOLE_HOST=0.0.0.0
 USER m3
-EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=3s CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health')"]
+EXPOSE 8081
+HEALTHCHECK --interval=30s --timeout=3s CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health')"]
 CMD ["m3-console"]

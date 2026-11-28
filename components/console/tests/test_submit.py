@@ -195,3 +195,35 @@ async def test_an_unreachable_task_queue_gives_502_and_a_slow_one_504(
     assert down.json()["detail"] == "The task queue is not reachable."
     assert late.status_code == 504
     assert late.json()["detail"] == "The task queue did not answer in time."
+
+
+async def test_numbers_reach_the_task_queue_as_they_were_sent(
+    console: httpx.AsyncClient, fake_queue: FakeQueue
+) -> None:
+    body = (
+        b'{"inputs": {"big": 9007199254740993, "float": 1.0, "neg": -0.5e-3},'
+        b' "deadline": "2100-01-01T00:00:00Z"}'
+    )
+
+    response = await console.post(
+        "/api/tasks", content=body, headers={"content-type": "application/json"}
+    )
+
+    assert response.status_code == 201
+    sent = fake_queue.received[0].content
+    assert b"9007199254740993" in sent
+    assert b'"float":1.0' in sent.replace(b" ", b"")
+    assert fake_queue.body()["inputs"]["neg"] == -0.0005
+
+
+async def test_a_number_out_of_range_is_refused_not_rounded(
+    console: httpx.AsyncClient, fake_queue: FakeQueue
+) -> None:
+    body = b'{"inputs": {"huge": 1e400}, "deadline": "2100-01-01T00:00:00Z"}'
+
+    response = await console.post(
+        "/api/tasks", content=body, headers={"content-type": "application/json"}
+    )
+
+    assert response.status_code == 422
+    assert fake_queue.received == []

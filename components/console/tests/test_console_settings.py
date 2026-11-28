@@ -73,3 +73,29 @@ def test_an_empty_token_file_stops_the_start(tmp_path: Path) -> None:
                 "M3_FACTORY_CONSOLE_TOKEN_FILE": str(token),
             }
         )
+
+
+def test_the_console_listens_on_this_host_alone_and_beside_the_task_queue() -> None:
+    s = Settings.from_env({})
+
+    assert (s.host, s.port) == ("127.0.0.1", 8081)
+    assert s.allowed_hosts == ("localhost", "127.0.0.1", "::1")
+
+
+def test_the_variables_set_where_it_listens_and_its_names() -> None:
+    s = Settings.from_env(
+        {
+            "M3_FACTORY_CONSOLE_HOST": "0.0.0.0",
+            "M3_FACTORY_CONSOLE_PORT": "9000",
+            "M3_FACTORY_CONSOLE_ALLOWED_HOSTS": " Console.Example , [::1],,",
+        }
+    )
+
+    assert (s.host, s.port) == ("0.0.0.0", 9000)
+    assert s.allowed_hosts == ("console.example", "::1")
+
+
+@pytest.mark.parametrize("port", ["0", "65536", "http", "-1"])
+def test_a_port_that_is_not_one_stops_the_start(port: str) -> None:
+    with pytest.raises(SettingsError, match="M3_FACTORY_CONSOLE_PORT"):
+        Settings.from_env({"M3_FACTORY_CONSOLE_PORT": port})

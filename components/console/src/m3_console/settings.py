@@ -10,6 +10,15 @@ from pathlib import Path
 QUEUE_URL_ENV = "M3_FACTORY_CONSOLE_QUEUE_URL"
 TOKEN_FILE_ENV = "M3_FACTORY_CONSOLE_TOKEN_FILE"
 UI_DIR_ENV = "M3_FACTORY_CONSOLE_UI_DIR"
+ALLOWED_HOSTS_ENV = "M3_FACTORY_CONSOLE_ALLOWED_HOSTS"
+HOST_ENV = "M3_FACTORY_CONSOLE_HOST"
+PORT_ENV = "M3_FACTORY_CONSOLE_PORT"
+
+DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1", "::1")
+DEFAULT_HOST = "127.0.0.1"
+"""This host alone: nobody signs in yet. The image listens on every interface instead."""
+DEFAULT_PORT = 8081
+"""The task queue takes 8080."""
 
 
 class SettingsError(RuntimeError):
@@ -29,6 +38,10 @@ class Settings:
     queue_token: str | None = field(default=None, repr=False)
     queue_timeout: float = 10.0
     ui_dir: Path | None = None
+    allowed_hosts: tuple[str, ...] = DEFAULT_ALLOWED_HOSTS
+    """The host names a request may name in its ``Host`` header; ``*`` for any."""
+    host: str = DEFAULT_HOST
+    port: int = DEFAULT_PORT
 
     @property
     def queue_configured(self) -> bool:
@@ -42,6 +55,10 @@ class Settings:
           ``http://task-queue:8080``.
         - ``M3_FACTORY_CONSOLE_TOKEN_FILE``: a file holding the console's admin token, alone.
         - ``M3_FACTORY_CONSOLE_UI_DIR``: another UI to serve, in place of the package's.
+        - ``M3_FACTORY_CONSOLE_ALLOWED_HOSTS``: the host names the console answers to, split
+          by commas; ``localhost``, ``127.0.0.1`` and ``::1`` by default.
+        - ``M3_FACTORY_CONSOLE_HOST`` and ``M3_FACTORY_CONSOLE_PORT``: where it listens;
+          ``127.0.0.1`` and ``8081`` by default.
 
         A task queue's address needs its token file, and the reverse.
         """
@@ -63,8 +80,18 @@ class Settings:
             if not token:
                 raise SettingsError(f"{TOKEN_FILE_ENV} names {token_file}, which is empty")
         ui_dir = env.get(UI_DIR_ENV) or None
+        hosts = tuple(
+            h.strip().lower().strip("[]") for h in env.get(ALLOWED_HOSTS_ENV, "").split(",")
+        )
+        hosts = tuple(h for h in hosts if h) or DEFAULT_ALLOWED_HOSTS
+        port_text = env.get(PORT_ENV) or str(DEFAULT_PORT)
+        if not port_text.isdigit() or not 0 < int(port_text) < 65536:
+            raise SettingsError(f"{PORT_ENV}={port_text}: expected a port, from 1 to 65535")
         return cls(
             queue_url=url.rstrip("/") if url else None,
             queue_token=token,
             ui_dir=Path(ui_dir) if ui_dir else None,
+            allowed_hosts=hosts,
+            host=env.get(HOST_ENV) or DEFAULT_HOST,
+            port=int(port_text),
         )

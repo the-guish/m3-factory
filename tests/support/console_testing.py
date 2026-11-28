@@ -49,8 +49,6 @@ async def client_for(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
     """A client of the console, with its lifespan started."""
     async with (
         app.router.lifespan_context(app),
-        httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://console.test"
-        ) as c,
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as c,
     ):
         yield c
