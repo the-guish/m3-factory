@@ -1,0 +1,19 @@
+# The policy of a worker's sandbox, for the image of components/sandbox/. The worker's settings
+# name this file in `policy_file`.
+#
+# The image keeps Fabric and the harnesses under /opt, and the clones and the workspaces under
+# /sandbox. OpenShell's own policy lets no program under /opt run, so Fabric's server would not
+# start under it.
+#
+# The file names no network endpoint. The provider profile of the sandbox's token,
+# m3-cred-proxy.yaml, adds cred-proxy, which is the sandbox's one way out.
+version: 1
+filesystem_policy:
+  include_workdir: true
+  read_only: [/usr, /bin, /sbin, /lib, /lib64, /etc, /opt, /proc, /dev/urandom]
+  read_write: [/sandbox, /tmp, /dev/null, /home/sandbox]
+landlock:
+  compatibility: best_effort
+process:
+  run_as_user: sandbox
+  run_as_group: sandbox

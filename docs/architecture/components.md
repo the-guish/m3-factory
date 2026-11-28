@@ -376,6 +376,10 @@ image has no service of its own.
 
 - The image holds Fabric's runtime server, the three harnesses with their Fabric adapters, git and
   curl. Its command is `fabric-agent-ctl serve`, which starts a harness for each run.
+- OpenShell starts a sandbox's commands on a `PATH` of its own, without the image's environment.
+  So `fabric-agent-ctl` is a script on that `PATH`, which sets what Fabric and the harnesses read.
+- The image keeps Fabric and the harnesses under `/opt`. OpenShell's own policy lets no program
+  there run, so the worker's settings name `deploy/openshell/sandbox-policy.yaml`.
 - The image names no address of `cred-proxy`. The worker's settings hold each route, and Fabric
   hands a harness its model's route as it starts.
 - A harness sends the token's placeholder as its own key. Claude Code sends it in `x-api-key`,
@@ -551,7 +555,8 @@ deploy/
                 configuration, a script for a local CA
   aws/          the EKS manifests, and images/: the AWS images of the task queue, the worker
                 and cred-authz
-  openshell/    the provider profile of a sandbox's token, for the gateway of any deployment
+  openshell/    the provider profile of a sandbox's token and the sandbox's policy, for the
+                gateway of any deployment
 docs/
   architecture/
   deployment/aws/
@@ -585,8 +590,6 @@ with its `docker` compute driver, and starts each sandbox as a container.
 - **A first task on a gateway.** No task has run on an OpenShell gateway yet. A first run
   settles what the tests stand in for: several runs attached to one sandbox, each in its own
   folder; OpenShell's SDK for the worker's commands; and the profile `m3-cred-proxy`.
-- **The images.** No machine has built the images of the worker and the sandbox since they
-  hold Fabric. A first build settles them.
 - **A sandbox per workspace.** The tasks of a worker share one sandbox. A setting for a sandbox
   per workspace comes later, for tasks that must not see each other.
 - **A review's agent and the pull request's code.** A review's agent may run the pull request's
