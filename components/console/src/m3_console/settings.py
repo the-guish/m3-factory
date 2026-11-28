@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from m3_console.guard import host_name
+
 QUEUE_URL_ENV = "M3_FACTORY_CONSOLE_QUEUE_URL"
 TOKEN_FILE_ENV = "M3_FACTORY_CONSOLE_TOKEN_FILE"
 UI_DIR_ENV = "M3_FACTORY_CONSOLE_UI_DIR"
@@ -56,7 +58,7 @@ class Settings:
         - ``M3_FACTORY_CONSOLE_TOKEN_FILE``: a file holding the console's admin token, alone.
         - ``M3_FACTORY_CONSOLE_UI_DIR``: another UI to serve, in place of the package's.
         - ``M3_FACTORY_CONSOLE_ALLOWED_HOSTS``: the host names the console answers to, split
-          by commas; ``localhost``, ``127.0.0.1`` and ``::1`` by default.
+          by commas, with any port dropped; ``localhost``, ``127.0.0.1`` and ``::1`` by default.
         - ``M3_FACTORY_CONSOLE_HOST`` and ``M3_FACTORY_CONSOLE_PORT``: where it listens;
           ``127.0.0.1`` and ``8081`` by default.
 
@@ -80,10 +82,11 @@ class Settings:
             if not token:
                 raise SettingsError(f"{TOKEN_FILE_ENV} names {token_file}, which is empty")
         ui_dir = env.get(UI_DIR_ENV) or None
+        # Without ports: a port never decides (guard.allowed_names).
         hosts = tuple(
-            h.strip().lower().strip("[]") for h in env.get(ALLOWED_HOSTS_ENV, "").split(",")
+            host_name(h) for h in env.get(ALLOWED_HOSTS_ENV, "").split(",") if host_name(h)
         )
-        hosts = tuple(h for h in hosts if h) or DEFAULT_ALLOWED_HOSTS
+        hosts = hosts or DEFAULT_ALLOWED_HOSTS
         port_text = env.get(PORT_ENV) or str(DEFAULT_PORT)
         if not port_text.isdigit() or not 0 < int(port_text) < 65536:
             raise SettingsError(f"{PORT_ENV}={port_text}: expected a port, from 1 to 65535")

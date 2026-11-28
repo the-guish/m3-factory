@@ -9,7 +9,7 @@ import pytest
 from console_testing import DEADLINE, QUEUE_URL, TASK_ID, TOKEN, FakeQueue, client_for, new_task
 
 from m3_console import Settings, create_app
-from m3_console.app import MAX_TASK_BYTES
+from m3_console.app import MAX_DEPTH, MAX_TASK_BYTES
 
 
 async def test_the_task_reaches_the_task_queue_with_the_admin_token(
@@ -227,3 +227,66 @@ async def test_a_number_out_of_range_is_refused_not_rounded(
 
     assert response.status_code == 422
     assert fake_queue.received == []
+
+
+def _post_raw(inputs: str) -> bytes:
+    return ('{"inputs": ' + inputs + ', "deadline": "2100-01-01T00:00:00Z"}').encode()
+
+
+async def test_a_decimal_keeps_its_value_not_its_spelling(
+    console: httpx.AsyncClient, fake_queue: FakeQueue
+) -> None:
+    """A decimal is a binary double on the way, in the console as in the task queue."""
+    body = _post_raw('{"e": 1e2, "trailing": 1.10, "long": 0.1000000000000000055511151231257827}')
+
+    await console.post("/api/tasks", content=body, headers={"content-type": "application/json"})
+
+    sent = fake_queue.received[0].content.replace(b" ", b"")
+    assert b'"e":100.0' in sent and b'"trailing":1.1' in sent and b'"long":0.1' in sent
+
+
+async def test_an_integer_past_python_s_limit_is_refused_not_a_crash(
+    console: httpx.AsyncClient, fake_queue: FakeQueue
+) -> None:
+    response = await console.post(
+        "/api/tasks",
+        content=_post_raw('{"n": ' + "9" * 4301 + "}"),
+        headers={"content-type": "application/json"},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "An integer has more than 4300 digits."
+    assert fake_queue.received == []
+
+
+@pytest.mark.parametrize("depth", [MAX_DEPTH, 300, 100_000])
+async def test_json_nested_too_deep_is_refused_not_a_crash(
+    console: httpx.AsyncClient, fake_queue: FakeQueue, depth: int
+) -> None:
+    # The task's object and its inputs take two levels.
+    nested = "[" * (depth - 1) + "]" * (depth - 1)
+
+    response = await console.post(
+        "/api/tasks",
+        content=_post_raw('{"x": ' + nested + "}"),
+        headers={"content-type": "application/json"},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == f"A task nests at most {MAX_DEPTH} levels deep."
+    assert fake_queue.received == []
+
+
+async def test_json_at_the_deepest_level_and_brackets_in_strings_pass(
+    console: httpx.AsyncClient, fake_queue: FakeQueue
+) -> None:
+    nested = "[" * (MAX_DEPTH - 2) + "]" * (MAX_DEPTH - 2)
+    brackets = '"' + "[{" * 500 + '\\"' + '"'
+
+    response = await console.post(
+        "/api/tasks",
+        content=_post_raw('{"x": ' + nested + ', "s": ' + brackets + "}"),
+        headers={"content-type": "application/json"},
+    )
+
+    assert response.status_code == 201, response.text

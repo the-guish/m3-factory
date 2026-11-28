@@ -9,7 +9,11 @@ sites from using that token through a person's browser:
 - **The origin of a write.** A write must be JSON, and come from the console's own pages. A
   cross-site ``fetch`` of JSON needs a CORS preflight, which the console never grants, and a
   form cannot send JSON; a write that names another origin, or that the browser marks as
-  cross-site, is refused all the same.
+  cross-site or same-site, is refused all the same.
+
+An origin is the console's own when it names the request's ``Host``, or an allowed host name. A
+proxy that rewrites ``Host``, as nginx does by default, sends its upstream's name, while the
+browser names the console's public one: both are on the list.
 """
 
 from __future__ import annotations
@@ -30,6 +34,16 @@ def host_name(host_header: str) -> str:
     return host.rsplit(":", 1)[0] if host.count(":") == 1 else host
 
 
+def allowed_names(hosts: tuple[str, ...] | list[str]) -> frozenset[str]:
+    """The host names of an allowlist, without ports.
+
+    ``console.example:8443`` is ``console.example``.
+
+    A port never decides: the name is what DNS rebinding changes.
+    """
+    return frozenset(name for name in (host_name(h) for h in hosts) if name)
+
+
 def host_refusal(request: Request, allowed: frozenset[str]) -> str | None:
     """Why the request's host is refused, or ``None``."""
     if request.url.path in EXEMPT_PATHS or "*" in allowed:
@@ -39,7 +53,7 @@ def host_refusal(request: Request, allowed: frozenset[str]) -> str | None:
     return "This host name is not one of the console's. Set M3_FACTORY_CONSOLE_ALLOWED_HOSTS."
 
 
-def write_refusal(request: Request) -> tuple[int, str] | None:
+def write_refusal(request: Request, allowed: frozenset[str]) -> tuple[int, str] | None:
     """Why a write is refused, with its status, or ``None``."""
     media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if media_type != "application/json":
@@ -47,9 +61,13 @@ def write_refusal(request: Request) -> tuple[int, str] | None:
     if request.headers.get("sec-fetch-site", "same-origin") not in {"same-origin", "none"}:
         return 403, "The console takes writes from its own pages alone."
     origin = request.headers.get("origin")
-    if (
-        origin is not None
-        and urlsplit(origin).netloc.lower() != request.headers.get("host", "").strip().lower()
-    ):
+    if origin is not None and not _own_origin(origin, request.headers.get("host", ""), allowed):
         return 403, "The console takes writes from its own pages alone."
     return None
+
+
+def _own_origin(origin: str, host_header: str, allowed: frozenset[str]) -> bool:
+    netloc = urlsplit(origin).netloc.lower()
+    if not netloc:  # "null", from a sandboxed frame or a file
+        return False
+    return netloc == host_header.strip().lower() or "*" in allowed or host_name(netloc) in allowed

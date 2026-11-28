@@ -126,3 +126,51 @@ async def test_the_spec_stays_under_the_policy(console: httpx.AsyncClient) -> No
 
     assert response.status_code == 200 and "/api/tasks" in response.json()["paths"]
     assert response.headers["content-security-policy"] == CONTENT_SECURITY_POLICY
+
+
+async def test_behind_a_proxy_that_rewrites_host_the_console_s_page_still_writes(
+    fake_queue: FakeQueue,
+) -> None:
+    """nginx sends its upstream's name as Host; the browser names the console's public one."""
+    app = create_app(
+        Settings(
+            queue_url="http://q", queue_token="t", allowed_hosts=("console", "console.example")
+        ),
+        ui=False,
+        transport=httpx.MockTransport(fake_queue.handle),
+    )
+    proxied = {"host": "console:8081", "content-type": "application/json"}
+    async for http in client_for(app):
+        own = await http.post(
+            "/api/tasks",
+            content=TASK,
+            headers={
+                **proxied,
+                "origin": "https://console.example",
+                "sec-fetch-site": "same-origin",
+            },
+        )
+        other = await http.post(
+            "/api/tasks", content=TASK, headers={**proxied, "origin": "https://evil.example"}
+        )
+
+    assert own.status_code != 403
+    assert other.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "allowed", ["console.example:8443", "CONSOLE.example", "[console.example]:443"]
+)
+async def test_an_allowed_host_with_a_port_is_its_name(allowed: str) -> None:
+    app = create_app(Settings.from_env({"M3_FACTORY_CONSOLE_ALLOWED_HOSTS": allowed}), ui=False)
+    async for http in client_for(app):
+        for host in ("console.example:8443", "console.example"):
+            assert (await http.get("/api/config", headers={"host": host})).status_code == 200
+
+
+async def test_settings_given_in_code_drop_the_port_too() -> None:
+    app = create_app(Settings(allowed_hosts=("console.example:8443",)), ui=False)
+    async for http in client_for(app):
+        response = await http.get("/api/config", headers={"host": "console.example:8443"})
+
+        assert response.status_code == 200

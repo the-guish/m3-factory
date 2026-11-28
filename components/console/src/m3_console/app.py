@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC
@@ -16,7 +17,7 @@ from fastapi.responses import JSONResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, JsonValue, ValidationError
 from starlette.responses import Response
 
-from m3_console.guard import host_refusal, write_refusal
+from m3_console.guard import allowed_names, host_refusal, write_refusal
 from m3_console.queue import QueueError, TaskQueue
 from m3_console.settings import Settings
 from m3_console.ui import STATIC, mount_ui
@@ -24,6 +25,10 @@ from m3_core import Task
 
 MAX_TASK_BYTES = 1024 * 1024
 """The largest task the console takes: 1 MiB of JSON."""
+
+MAX_DEPTH = 64
+"""The deepest a task's JSON may nest, counting the task's own object. Deeper JSON would run
+the parser and the validators out of stack: the console refuses it before it parses."""
 
 
 class NewTask(BaseModel):
@@ -93,7 +98,7 @@ def create_app(
         redoc_url=None,
         openapi_url="/api/openapi.json",
     )
-    allowed_hosts = frozenset(settings.allowed_hosts)
+    allowed_hosts = allowed_names(settings.allowed_hosts)
 
     @app.middleware("http")
     async def guard_and_headers(
@@ -144,7 +149,7 @@ def create_app(
         The body is a ``NewTask`` of at most 1 MiB. The console checks it as the task queue
         does, with ``m3_core.Task``, so a refusal names the field before any call.
         """
-        refused = write_refusal(request)
+        refused = write_refusal(request, allowed_hosts)
         if refused:
             raise HTTPException(*refused)
         task = _task(await _json_object(request))
@@ -176,13 +181,46 @@ async def _json_object(request: Request) -> dict[str, Any]:
         body += chunk
         if len(body) > MAX_TASK_BYTES:
             raise HTTPException(413, "A task is at most 1 MiB of JSON.")
+    if _depth(body) > MAX_DEPTH:
+        raise HTTPException(422, f"A task nests at most {MAX_DEPTH} levels deep.")
     try:
         task = json.loads(body)
     except (json.JSONDecodeError, UnicodeDecodeError):
         raise HTTPException(422, "The body is not valid JSON.") from None
+    except ValueError:
+        # Python refuses to read an integer longer than its limit, 4300 digits by default.
+        raise HTTPException(
+            422, f"An integer has more than {sys.get_int_max_str_digits()} digits."
+        ) from None
     if not isinstance(task, dict):
         raise HTTPException(422, "A task is a JSON object.")
     return task
+
+
+def _depth(body: bytes | bytearray) -> int:
+    """How deep the JSON in ``body`` nests, in one pass and without recursion.
+
+    Brackets inside strings do not count. Invalid JSON gets a number all the same, and the
+    parser refuses it next.
+    """
+    deepest = depth = 0
+    in_string = escaped = False
+    for byte in body:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif byte == 0x5C:  # backslash
+                escaped = True
+            elif byte == 0x22:  # quote
+                in_string = False
+        elif byte == 0x22:
+            in_string = True
+        elif byte in (0x5B, 0x7B):  # [ {
+            depth += 1
+            deepest = max(deepest, depth)
+        elif byte in (0x5D, 0x7D):  # ] }
+            depth -= 1
+    return deepest
 
 
 def _task(body: dict[str, Any]) -> Task:

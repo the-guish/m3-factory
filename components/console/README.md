@@ -29,9 +29,16 @@ console signs in nowhere yet.
 - A task the task queue refuses comes back with the task queue's status and detail. A refused token
   gives `502`, since the person can do nothing about it, and the console logs it.
 - An unreachable or failing task queue gives `502`, and a slow one `504`, after 10 seconds.
-- A number reaches the task queue as it was sent. The UI sends the inputs as they were typed, and
-  formats them without reading their numbers: JavaScript would round an integer past 2^53, and
-  write `1.0` as `1`. A number out of range, such as `1e400`, is refused.
+- A number keeps its value and its type, and not its spelling.
+  - An integer stays exact at any size, and `1.0` stays a decimal.
+  - A decimal travels as a binary double, in the console as in the task queue: `1e2` arrives as
+    `100.0`, `1.10` as `1.1`, and a decimal with more digits than a double holds is rounded to one.
+  - The UI sends the inputs as they were typed, and formats them without reading their numbers:
+    JavaScript would round an integer past 2^53, and write `1.0` as `1`.
+  - A number out of range, such as `1e400`, is refused.
+- A task is at most 1 MiB, nests at most 64 levels deep, counting its own object, and holds no
+  integer longer than 4300 digits, Python's limit. The console refuses a larger one with `413` or
+  `422`, before it parses the nesting.
 
 ### Other sites
 
@@ -43,8 +50,9 @@ publish through a person's browser.
   answers any name, since a probe calls an address.
 - `POST /api/tasks` takes `application/json` alone, or answers `415`. A form cannot send JSON, and a
   cross-site `fetch` of JSON needs a CORS preflight, which the console never grants.
-- A write that names another `Origin`, or that the browser marks as cross-site in
-  `Sec-Fetch-Site`, gets `403`.
+- A write that names another `Origin`, or that the browser marks as cross-site or same-site in
+  `Sec-Fetch-Site`, gets `403`. An `Origin` is the console's own when it names the request's
+  `Host`, or one of the allowed host names.
 - The console serves no docs pages. FastAPI's load Swagger UI from a CDN, with inline script, on the
   origin of the admin token's API; the task queue turns them off too. The spec stays, under the
   policy.
@@ -71,7 +79,7 @@ The service serves the UI the way neorc's manager serves its own.
 | `M3_FACTORY_CONSOLE_QUEUE_URL` | the task queue's address, such as `http://task-queue:8080` |
 | `M3_FACTORY_CONSOLE_TOKEN_FILE` | a file holding the console's admin token, alone |
 | `M3_FACTORY_CONSOLE_UI_DIR` | another folder of the UI to serve, in place of the package's |
-| `M3_FACTORY_CONSOLE_ALLOWED_HOSTS` | the host names the console answers to, split by commas: `localhost`, `127.0.0.1` and `::1` by default, or `*` for any |
+| `M3_FACTORY_CONSOLE_ALLOWED_HOSTS` | the host names the console answers to, split by commas: `localhost`, `127.0.0.1` and `::1` by default, or `*` for any. A port is dropped: `console.example:8443` allows `console.example` |
 | `M3_FACTORY_CONSOLE_HOST`, `M3_FACTORY_CONSOLE_PORT` | where the service listens: `127.0.0.1` and `8081` by default |
 
 - The queue's address and the token file go together. One without the other stops the service at
@@ -81,6 +89,9 @@ The service serves the UI the way neorc's manager serves its own.
   on every interface of its container, and its network is the fence.
 - Its port is 8081, since the task queue takes 8080. A console behind another name, such as a
   load balancer's, adds that name to `M3_FACTORY_CONSOLE_ALLOWED_HOSTS`.
+- A proxy that rewrites `Host`, as nginx does by default, sends its upstream's name, such as
+  `console`. The list then holds both names: `console.example,console`. A proxy that passes the
+  browser's `Host` (`proxy_set_header Host $host;`) needs the public name alone.
 
 ## Run it
 

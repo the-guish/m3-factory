@@ -50,3 +50,23 @@ async def test_a_console_with_a_worker_s_token_is_refused(app: FastAPI) -> None:
 
         assert response.status_code == 502
         assert response.json()["detail"] == "The task queue refused the console's token."
+
+
+async def test_a_number_reaches_the_worker_with_its_value_and_its_type(
+    console: httpx.AsyncClient, worker: httpx.AsyncClient
+) -> None:
+    big = 123456789012345678901234567890
+    body = (
+        '{"inputs": {"big": '
+        + str(big)
+        + ', "one": 1.0, "e": 1e2}, "deadline": "'
+        + DEADLINE
+        + '"}'
+    ).encode()
+
+    await console.post("/api/tasks", content=body, headers={"content-type": "application/json"})
+    inputs = (await worker.post("/tasks/claim")).json()["task"]["inputs"]
+
+    assert inputs["big"] == big and isinstance(inputs["big"], int)
+    assert inputs["one"] == 1.0 and isinstance(inputs["one"], float)
+    assert inputs["e"] == 100.0 and isinstance(inputs["e"], float)
