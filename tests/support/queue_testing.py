@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 from fastapi import FastAPI
 
+from m3_core import Delivery
 from m3_task_queue.app import create_app
 from m3_task_queue.inprocess import InProcessDelivery
 from m3_task_queue.tokens import Role, Tokens
@@ -31,11 +32,17 @@ class Clock:
         self.now += timedelta(seconds=seconds)
 
 
-def make_app(database: str, clock: Clock, *, sweep_seconds: float = 3600) -> FastAPI:
+def make_app(
+    database: str,
+    clock: Clock,
+    *,
+    sweep_seconds: float = 3600,
+    delivery: Delivery | None = None,
+) -> FastAPI:
     """The server on this database. A test sweeps by hand, unless it sets ``sweep_seconds``."""
     return create_app(
         database_url=database,
-        delivery=InProcessDelivery(),
+        delivery=delivery or InProcessDelivery(),
         tokens=Tokens.of({ADMIN_TOKEN: Role.ADMIN, WORKER_TOKEN: Role.WORKER}),
         clock=clock,
         sweep_seconds=sweep_seconds,

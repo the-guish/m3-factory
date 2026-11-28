@@ -9,7 +9,8 @@ abstract base class of `m3-core`, and an adapter implements it.
 
 ## The lock and the doorbell
 
-The task queue's API is the lock. The API holds each task's state, lease and result.
+The task queue's API is the lock. The API holds each task's state, lease and result. A lease has
+an id, and the API takes a heartbeat or a result from the lease's holder alone.
 
 A delivery is a doorbell. A delivery tells workers that a task may be free, and every worker then
 claims the task through the API. A duplicate or a lost message changes no task.

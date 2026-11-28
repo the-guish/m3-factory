@@ -4,6 +4,9 @@ A task is ``queued``, then ``leased``, then ``finished``, then ``delivered``. Ea
 statement, so replicas of the task queue share the database safely. The caller keeps the clock,
 and passes ``now``.
 
+A lease has an id of its own. A heartbeat and a result name the lease, so a worker whose lease
+lapsed moves nothing once another worker holds the task.
+
 ``M3_QUEUE_DATABASE_URL`` holds the database's URL. Without it the store reads libpq's
 variables, such as ``PGHOST`` and ``PGPASSFILE``.
 """
@@ -29,7 +32,7 @@ from m3_core import (
 
 # seq keeps the order of publication, and a task queued again keeps its place. inputs and
 # outcome are json, not jsonb: the task queue stores them unread, and hands them back as they
-# came.
+# came. held_until is the time until which a finished task's result is in an admin's hands.
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS m3_tasks (
     seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -38,8 +41,10 @@ CREATE TABLE IF NOT EXISTS m3_tasks (
     deadline timestamptz NOT NULL,
     state text NOT NULL DEFAULT 'queued'
         CHECK (state IN ('queued', 'leased', 'finished', 'delivered')),
+    lease_id text,
     lease_expires_at timestamptz,
-    outcome json
+    outcome json,
+    held_until timestamptz
 );
 CREATE INDEX IF NOT EXISTS m3_tasks_by_state ON m3_tasks (state, seq);
 """
@@ -47,7 +52,7 @@ CREATE INDEX IF NOT EXISTS m3_tasks_by_state ON m3_tasks (state, seq);
 _SCHEMA_LOCK = 0x6D335F7461736B73
 """The advisory lock of the schema's creation: replicas that start together take turns."""
 
-_TASK = "id, inputs, deadline"
+_LEASE = "id, inputs, deadline, lease_id, lease_expires_at"
 
 
 class Swept(NamedTuple):
@@ -59,9 +64,9 @@ class Swept(NamedTuple):
     """They passed their deadlines. They are finished, with the error ``deadline``."""
 
 
-def _lease(row: asyncpg.Record, expires_at: datetime) -> Lease:
+def _lease(row: asyncpg.Record) -> Lease:
     task = Task(id=row["id"], inputs=json.loads(row["inputs"]), deadline=row["deadline"])
-    return Lease(task=task, expires_at=expires_at)
+    return Lease(id=row["lease_id"], task=task, expires_at=row["lease_expires_at"])
 
 
 class TaskStore:
@@ -85,95 +90,141 @@ class TaskStore:
         if task.id is None:
             raise ValueError("a stored task carries its id")
         await self._pool.execute(
-            f"INSERT INTO m3_tasks ({_TASK}) VALUES ($1, $2, $3)",
+            "INSERT INTO m3_tasks (id, inputs, deadline) VALUES ($1, $2, $3)",
             task.id,
             json.dumps(task.inputs),
             task.deadline,
         )
 
-    async def lease_next(self, now: datetime, expires_at: datetime) -> Lease | None:
+    # Leases.
+
+    async def lease_next(self, lease_id: str, now: datetime, expires_at: datetime) -> Lease | None:
         """Lease the oldest queued task whose deadline is ahead. ``None`` when none is queued."""
         row = await self._pool.fetchrow(
             f"""
-            UPDATE m3_tasks SET state = 'leased', lease_expires_at = $1
+            UPDATE m3_tasks SET state = 'leased', lease_id = $1, lease_expires_at = $2
             WHERE seq = (
-                SELECT seq FROM m3_tasks WHERE state = 'queued' AND deadline > $2
+                SELECT seq FROM m3_tasks WHERE state = 'queued' AND deadline > $3
                 ORDER BY seq LIMIT 1 FOR UPDATE SKIP LOCKED
             )
-            RETURNING {_TASK}
+            RETURNING {_LEASE}
             """,
+            lease_id,
             expires_at,
             now,
         )
-        return _lease(row, expires_at) if row else None
+        return _lease(row) if row else None
 
-    async def lease(self, task_id: str, now: datetime, expires_at: datetime) -> Lease:
+    async def lease(
+        self, task_id: str, lease_id: str, now: datetime, expires_at: datetime
+    ) -> Lease:
         """Lease this task. ``TaskStateError`` unless it is queued with its deadline ahead."""
         row = await self._pool.fetchrow(
             f"""
-            UPDATE m3_tasks SET state = 'leased', lease_expires_at = $1
-            WHERE id = $2 AND state = 'queued' AND deadline > $3
-            RETURNING {_TASK}
+            UPDATE m3_tasks SET state = 'leased', lease_id = $1, lease_expires_at = $2
+            WHERE id = $3 AND state = 'queued' AND deadline > $4
+            RETURNING {_LEASE}
             """,
+            lease_id,
             expires_at,
             task_id,
             now,
         )
         if row is None:
             raise await self._refusal(task_id, now)
-        return _lease(row, expires_at)
+        return _lease(row)
 
-    async def extend(self, task_id: str, now: datetime, expires_at: datetime) -> Lease:
-        """Move the end of this task's lease. ``TaskStateError`` unless it is leased."""
+    async def extend(
+        self, task_id: str, lease_id: str, now: datetime, expires_at: datetime
+    ) -> Lease:
+        """Move the end of this lease. ``TaskStateError`` unless the task is under it."""
         row = await self._pool.fetchrow(
             f"""
             UPDATE m3_tasks SET lease_expires_at = $1
-            WHERE id = $2 AND state = 'leased' AND deadline > $3
-            RETURNING {_TASK}
+            WHERE id = $2 AND state = 'leased' AND lease_id = $3 AND deadline > $4
+            RETURNING {_LEASE}
             """,
             expires_at,
             task_id,
+            lease_id,
             now,
         )
         if row is None:
-            raise await self._refusal(task_id, now)
-        return _lease(row, expires_at)
+            raise await self._refusal(task_id, now, lease_id)
+        return _lease(row)
 
-    async def finish(self, task_id: str, outcome: Outcome) -> None:
-        """Keep the task's outcome. ``TaskStateError`` when the task already has one."""
+    async def release(self, task_id: str, lease_id: str) -> bool:
+        """Queue the task again, when it is still under this lease. Says whether it was."""
         row = await self._pool.fetchrow(
             """
-            UPDATE m3_tasks SET state = 'finished', lease_expires_at = NULL, outcome = $1
-            WHERE id = $2 AND state IN ('queued', 'leased')
+            UPDATE m3_tasks SET state = 'queued', lease_id = NULL, lease_expires_at = NULL
+            WHERE id = $1 AND state = 'leased' AND lease_id = $2
+            RETURNING id
+            """,
+            task_id,
+            lease_id,
+        )
+        return row is not None
+
+    # Results.
+
+    async def finish(self, task_id: str, lease_id: str, outcome: Outcome, now: datetime) -> None:
+        """Keep the outcome of the task's run. ``TaskStateError`` unless the task is under this
+        lease, with its deadline ahead."""
+        row = await self._pool.fetchrow(
+            """
+            UPDATE m3_tasks
+            SET state = 'finished', lease_id = NULL, lease_expires_at = NULL, outcome = $1
+            WHERE id = $2 AND state = 'leased' AND lease_id = $3 AND deadline > $4
             RETURNING id
             """,
             outcome.model_dump_json(),
             task_id,
+            lease_id,
+            now,
         )
         if row is None:
-            raise await self._refusal(task_id)
+            raise await self._refusal(task_id, now, lease_id)
 
-    async def deliver_next(self) -> Result | None:
-        """Hand over the result of the oldest finished task, once. ``None`` when none waits."""
+    async def deliver_next(self, now: datetime, held_until: datetime) -> Result | None:
+        """Hand over the result of the oldest finished task that no admin holds, and hold it
+        until ``held_until``. ``None`` when none waits."""
         row = await self._pool.fetchrow(
             """
-            UPDATE m3_tasks SET state = 'delivered'
+            UPDATE m3_tasks SET held_until = $1
             WHERE seq = (
-                SELECT seq FROM m3_tasks WHERE state = 'finished'
+                SELECT seq FROM m3_tasks
+                WHERE state = 'finished' AND (held_until IS NULL OR held_until <= $2)
                 ORDER BY seq LIMIT 1 FOR UPDATE SKIP LOCKED
             )
             RETURNING id, outcome
-            """
+            """,
+            held_until,
+            now,
         )
         if row is None:
             return None
         return Result(task_id=row["id"], outcome=Outcome.model_validate_json(row["outcome"]))
 
+    async def acknowledge(self, task_id: str) -> None:
+        """Mark the task's result as delivered. ``TaskStateError`` while the task has none."""
+        row = await self._pool.fetchrow(
+            """
+            UPDATE m3_tasks SET state = 'delivered', held_until = NULL
+            WHERE id = $1 AND state IN ('finished', 'delivered')
+            RETURNING id
+            """,
+            task_id,
+        )
+        if row is None:
+            raise await self._refusal(task_id)
+
     async def sweep(self, now: datetime) -> Swept:
         """Finish the tasks past their deadlines, and queue again those whose leases lapsed."""
         expired = await self._pool.fetch(
             """
-            UPDATE m3_tasks SET state = 'finished', lease_expires_at = NULL, outcome = $1
+            UPDATE m3_tasks
+            SET state = 'finished', lease_id = NULL, lease_expires_at = NULL, outcome = $1
             WHERE state IN ('queued', 'leased') AND deadline <= $2
             RETURNING id
             """,
@@ -182,7 +233,7 @@ class TaskStore:
         )
         requeued = await self._pool.fetch(
             """
-            UPDATE m3_tasks SET state = 'queued', lease_expires_at = NULL
+            UPDATE m3_tasks SET state = 'queued', lease_id = NULL, lease_expires_at = NULL
             WHERE state = 'leased' AND lease_expires_at <= $1
             RETURNING id
             """,
@@ -192,13 +243,18 @@ class TaskStore:
             requeued=[row["id"] for row in requeued], expired=[row["id"] for row in expired]
         )
 
-    async def _refusal(self, task_id: str, now: datetime | None = None) -> M3Error:
+    async def _refusal(
+        self, task_id: str, now: datetime | None = None, lease_id: str | None = None
+    ) -> M3Error:
         """Why a step found no task to move: the id is unknown, or the task's state refuses."""
         row = await self._pool.fetchrow(
-            "SELECT state, deadline FROM m3_tasks WHERE id = $1", task_id
+            "SELECT state, deadline, lease_id FROM m3_tasks WHERE id = $1", task_id
         )
         if row is None:
             return TaskNotFoundError(f"no task has the id {task_id}")
-        if now is not None and row["deadline"] <= now:
+        state = row["state"]
+        if state in ("queued", "leased") and now is not None and row["deadline"] <= now:
             return TaskStateError(f"task {task_id} is past its deadline")
-        return TaskStateError(f"task {task_id} is {row['state']}")
+        if state == "leased" and lease_id is not None and row["lease_id"] != lease_id:
+            return TaskStateError(f"task {task_id} is under another lease")
+        return TaskStateError(f"task {task_id} is {state}")

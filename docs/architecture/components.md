@@ -45,13 +45,14 @@ The task queue is a FastAPI server. It holds the least code that the worker's lo
 | `POST /tasks` | `admin` | publishes a task, and returns its id |
 | `POST /tasks/claim?wait=<seconds>` | `worker` | waits up to `wait` seconds for a task, and leases it; `204` when the wait ends empty |
 | `POST /tasks/{id}/claim` | `worker` | leases the task with this id; `409` when another worker holds it, or it has ended |
-| `POST /tasks/{id}/heartbeat` | `worker` | extends the task's lease |
-| `POST /tasks/{id}/result` | `worker` | reports the task's result or its error |
-| `POST /results/claim?wait=<seconds>` | `admin` | waits up to `wait` seconds for a finished task, and hands over its result once; `204` when the wait ends empty |
+| `POST /tasks/{id}/heartbeat?lease=<lease>` | `worker` | extends the lease; `409` when the task is no longer under it |
+| `POST /tasks/{id}/result?lease=<lease>` | `worker` | reports the result or the error of the task's run; `409` when the task is no longer under the lease |
+| `POST /results/claim?wait=<seconds>` | `admin` | waits up to `wait` seconds for a finished task, and hands over its result; `204` when the wait ends empty |
+| `POST /results/{id}/ack` | `admin` | acknowledges the task's result, which is handed over no more |
 
 - The server serves its OpenAPI spec at `/openapi.json`.
 - A task's id is a random UUID. The server makes the id when the task is published.
-- Both claims return the task's id, its inputs, its deadline and the lease's end.
+- Both claims return the lease's id and its end, with the task's id, its inputs and its deadline.
 - A `wait` lasts 60 seconds at most. A claim without `wait` answers at once.
 - `POST /tasks/{id}/claim` serves the task sources that learn of a task elsewhere, such as SQS.
 
@@ -60,20 +61,26 @@ The task queue is a FastAPI server. It holds the least code that the worker's lo
 A task holds inputs and a deadline. The inputs are a JSON object, and each kind of task defines
 its own.
 
-A result holds a JSON value or an error. The task queue stores the inputs and the result
-unread.
+A result holds a JSON value or an error, and one alone. The task queue stores the inputs and the
+result unread.
 
 | state | next |
 |---|---|
 | `queued` | `leased`, when a worker claims it |
 | `leased` | `finished`, when the worker reports a result; `queued`, when the lease lapses |
-| `finished` | `delivered`, when an admin claims the result |
+| `finished` | `delivered`, when an admin acknowledges the result |
 
 - A lease lasts 60 seconds. The worker sends a heartbeat every 20 seconds.
 - A lapsed lease returns the task to the queue, and the delivery announces it again. Delivery is
   at least once, so a task is safe to run twice.
-- The first result of a task wins. A later result gets `409`.
-- A task past its deadline finishes with the error `deadline`.
+- A lease has an id of its own. A heartbeat and a result name their lease, and get `409` once the
+  lease has lapsed or another worker holds the task.
+- A task takes one result, from the worker that holds its lease. A task that no worker holds
+  takes none.
+- A task past its deadline finishes with the error `deadline`. A result that comes after the
+  deadline gets `409`.
+- A claimed result stays in the admin's hands for 60 seconds. The task queue hands it over again
+  after that, unless the admin acknowledged it, so an admin may get a result twice.
 - The server looks for lapsed leases and passed deadlines every second.
 
 ### Roles
@@ -84,6 +91,7 @@ table alone.
 - A request carries a bearer token. The server reads the SHA-256 of each token, with its role,
   from a file named by `M3_QUEUE_TOKENS_FILE`.
 - Each line of the file holds a role and a hash in hex. A role may have many tokens.
+- A hash appears once in the file. A hash on two lines stops the server at start.
 - A token without a known hash gets `401`. A token on another role's endpoint gets `403`.
 
 ## Worker
@@ -94,14 +102,17 @@ loop has four steps.
 1. The worker takes a lease from its `TaskSource`. The base source long-polls `POST /tasks/claim`,
    30 seconds at a time.
 2. The worker runs the task, and sends a heartbeat every third of the lease.
-3. The worker reports the result to `POST /tasks/{id}/result`, on the same host.
+3. The worker reports the result to `POST /tasks/{id}/result`, on the same host, under its lease.
 4. The worker polls again, while it holds fewer than `M3_FACTORY_WORKER_MAX_CONCURRENCY` tasks.
 
 - The worker runs up to `M3_FACTORY_WORKER_MAX_CONCURRENCY` tasks in parallel. The variable
   defaults to 1.
 - A `401` or `403` stops the worker. A refused heartbeat also ends the tasks in hand.
+- A `409` or `404` on a heartbeat means a lost lease. The worker ends that task's run, reports
+  nothing for it, and frees its place.
 - Another error is logged. A failed poll is tried again after one second.
-- A stop finishes the tasks in hand, and cuts an idle poll short.
+- A stop finishes the tasks in hand, and cuts an idle poll short. The task queue queues again at
+  once a task that it leased as the poll's client left.
 - An error message is cut to 64 KiB before the worker reports it.
 
 ### A run

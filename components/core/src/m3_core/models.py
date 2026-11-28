@@ -7,9 +7,17 @@ defines its own inputs, and the code that runs the task reads them.
 from __future__ import annotations
 
 import json
-from typing import Annotated, Any
+from typing import Annotated, Any, Self
 
-from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, JsonValue
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    JsonValue,
+    StringConstraints,
+    model_validator,
+)
 
 LEASE_SECONDS = 60.0
 """How long a lease lasts, from a claim or a heartbeat."""
@@ -49,15 +57,23 @@ class Task(_Model):
 class Lease(_Model):
     """A task in a worker's hands, until ``expires_at`` unless a heartbeat extends it."""
 
+    id: str
+    """The lease's own id. A heartbeat and a result name it, so a lapsed lease moves nothing."""
     task: Task
     expires_at: AwareDatetime
 
 
 class Outcome(_Model):
-    """How a run ended: with a result, or with an error."""
+    """How a run ended: with a result, or with an error, and never with both."""
 
     result: Json = None
-    error: Annotated[str | None, AfterValidator(_storable)] = None
+    error: Annotated[str, StringConstraints(min_length=1), AfterValidator(_storable)] | None = None
+
+    @model_validator(mode="after")
+    def _one_alone(self) -> Self:
+        if (self.result is None) == (self.error is None):
+            raise ValueError("an outcome holds a result or an error, and one alone")
+        return self
 
     def to_json(self) -> dict[str, Any]:
         return self.model_dump(mode="json")

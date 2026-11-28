@@ -44,3 +44,11 @@ def test_a_wrong_file_stops_the_start(tmp_path: Path, content: str, problem: str
     with pytest.raises(ValueError, match=problem) as refused:
         Tokens.read(file)
     assert "the-token-in-the-clear" not in str(refused.value)
+
+
+@pytest.mark.parametrize("second", ["admin", "worker"])
+def test_a_hash_on_two_lines_stops_the_start(tmp_path: Path, second: str) -> None:
+    file = tmp_path / "tokens"
+    file.write_text(f"worker {sha256('t')}\n# again\n{second} {sha256('t').upper()}\n")
+    with pytest.raises(ValueError, match=r"line 3.*line 1 holds the same hash"):
+        Tokens.read(file)

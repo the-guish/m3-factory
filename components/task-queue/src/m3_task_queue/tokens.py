@@ -40,6 +40,7 @@ class Tokens:
     @classmethod
     def read(cls, path: str | os.PathLike[str]) -> Tokens:
         roles: dict[str, Role] = {}
+        lines: dict[str, int] = {}
         for number, line in enumerate(Path(path).read_text().splitlines(), start=1):
             if not line.strip() or line.lstrip().startswith("#"):
                 continue
@@ -48,7 +49,11 @@ class Tokens:
                 digest = digest.lower()
                 if len(digest) != 64 or set(digest) - set(string.hexdigits):
                     raise ValueError("the hash is not a SHA-256 in hex")
+                if digest in roles:
+                    # One token holds one role: a second line would change it in silence.
+                    raise ValueError(f"line {lines[digest]} holds the same hash")
                 roles[digest] = Role(role)
+                lines[digest] = number
             except ValueError as error:
                 # The line itself stays out of the error: it may hold a token in the clear.
                 raise ValueError(

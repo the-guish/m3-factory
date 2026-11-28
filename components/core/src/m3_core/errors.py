@@ -18,7 +18,7 @@ class TaskNotFoundError(M3Error):
 class TaskStateError(M3Error):
     """The task's state refuses the step. The task queue answers ``409``.
 
-    Another worker holds the task, or it has ended, or it already has a result.
+    Another worker holds the task, or the lease lapsed, or the task has ended.
     """
 
 

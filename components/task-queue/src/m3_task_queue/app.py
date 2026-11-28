@@ -79,6 +79,7 @@ StillConnected = Annotated[Connected, Depends(_connected)]
 Wait = Annotated[
     float, Query(ge=0, le=MAX_WAIT_SECONDS, description="The seconds to wait for an answer.")
 ]
+LeaseId = Annotated[str, Query(description="The lease's id, from the claim.")]
 
 
 class Published(BaseModel):
@@ -127,9 +128,9 @@ async def claim_task(task_id: str, queue: Queue) -> Lease:
 
 
 @router.post("/tasks/{task_id}/heartbeat", responses=_REFUSED, dependencies=[allow(Role.WORKER)])
-async def heartbeat(task_id: str, queue: Queue) -> Lease:
-    """Extend the task's lease."""
-    return await queue.heartbeat(task_id)
+async def heartbeat(task_id: str, lease: LeaseId, queue: Queue) -> Lease:
+    """Extend the lease. ``409`` when the task is no longer under it."""
+    return await queue.heartbeat(task_id, lease)
 
 
 @router.post(
@@ -138,18 +139,29 @@ async def heartbeat(task_id: str, queue: Queue) -> Lease:
     responses=_REFUSED,
     dependencies=[allow(Role.WORKER)],
 )
-async def report_result(task_id: str, outcome: Outcome, queue: Queue) -> None:
-    """Report the task's result or its error. The first report of a task wins."""
-    await queue.finish(task_id, outcome)
+async def report_result(task_id: str, lease: LeaseId, outcome: Outcome, queue: Queue) -> None:
+    """Report the result or the error of the task's run, under its lease."""
+    await queue.finish(task_id, lease, outcome)
 
 
 @router.post(
     "/results/claim", response_model=Result, responses=_EMPTY, dependencies=[allow(Role.ADMIN)]
 )
 async def claim_result(queue: Queue, connected: StillConnected, wait: Wait = 0) -> Any:
-    """Wait for a finished task, and hand over its result once."""
+    """Wait for a finished task, and hand over its result until it is acknowledged."""
     result = await queue.claim_result(wait, connected)
     return result if result is not None else Response(status_code=204)
+
+
+@router.post(
+    "/results/{task_id}/ack",
+    status_code=204,
+    responses=_REFUSED,
+    dependencies=[allow(Role.ADMIN)],
+)
+async def acknowledge_result(task_id: str, queue: Queue) -> None:
+    """Acknowledge the task's result: the task queue hands it over no more."""
+    await queue.acknowledge(task_id)
 
 
 def create_app(

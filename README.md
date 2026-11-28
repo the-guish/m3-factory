@@ -16,5 +16,12 @@ An admin publishes a task, and the worker prints `task received` with its id:
         -H 'Content-Type: application/json' \
         -d '{"inputs": {"kind": "example"}, "deadline": "2100-01-01T00:00:00Z"}'
 
+The admin then claims the result, and acknowledges it with the task's id:
+
+    curl -X POST 'http://127.0.0.1:8080/results/claim?wait=30' \
+        -H "Authorization: Bearer $(cat deploy/compose/secrets/admin-token)"
+    curl -X POST http://127.0.0.1:8080/results/<id>/ack \
+        -H "Authorization: Bearer $(cat deploy/compose/secrets/admin-token)"
+
 [docs/architecture/components.md](docs/architecture/components.md) describes the components and
 the task queue's endpoints.

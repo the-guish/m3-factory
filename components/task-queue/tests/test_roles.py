@@ -6,7 +6,7 @@ import pytest
 from fastapi import FastAPI
 from queue_testing import ADMIN_TOKEN, WORKER_TOKEN, client
 
-ADMIN_ENDPOINTS = ["/tasks", "/results/claim"]
+ADMIN_ENDPOINTS = ["/tasks", "/results/claim", "/results/an-id/ack"]
 WORKER_ENDPOINTS = [
     "/tasks/claim",
     "/tasks/an-id/claim",
@@ -43,6 +43,7 @@ async def test_the_spec_is_served_to_anyone(app: FastAPI) -> None:
         spec = (await anyone.get("/openapi.json")).json()
     assert sorted(spec["paths"]) == [
         "/results/claim",
+        "/results/{task_id}/ack",
         "/tasks",
         "/tasks/claim",
         "/tasks/{task_id}/claim",

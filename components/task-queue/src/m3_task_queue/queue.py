@@ -1,7 +1,7 @@
 """The task queue itself: the steps of a task, over its store and a ``Delivery``.
 
 The store keeps each task's state, and the delivery announces each queued task. The queue adds
-the clock, the task's id and the long polls.
+the clock, the ids of tasks and leases, and the long polls.
 """
 
 from __future__ import annotations
@@ -23,12 +23,19 @@ A long poll then ends within this time of its client's leaving. A long poll also
 bell of this process rang for, such as a task that another replica published.
 """
 
+RESULT_HOLD_SECONDS = 60.0
+"""How long a claimed result stays in an admin's hands, before it is handed over again."""
+
 Connected = Callable[[], Awaitable[bool]]
 """Whether a long poll's client still waits for the answer."""
 
 
 def utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+def _new_id() -> str:
+    return str(uuid.uuid4())
 
 
 class TaskQueue:
@@ -39,18 +46,20 @@ class TaskQueue:
         *,
         clock: Callable[[], datetime] = utc_now,
         lease_seconds: float = LEASE_SECONDS,
+        result_hold_seconds: float = RESULT_HOLD_SECONDS,
     ) -> None:
         self._store = store
         self._delivery = delivery
         self._clock = clock
         self._lease = timedelta(seconds=lease_seconds)
+        self._result_hold = timedelta(seconds=result_hold_seconds)
         # The long polls of POST /tasks/claim hear the in-process delivery alone.
         self._queued = delivery.bell if isinstance(delivery, InProcessDelivery) else Bell()
         self._finished = Bell()
 
     async def publish(self, task: Task) -> str:
         """Store the task and announce it. Returns the id made for it."""
-        task_id = str(uuid.uuid4())
+        task_id = _new_id()
         await self._store.add(task.model_copy(update={"id": task_id}))
         await self._delivery.announce(task_id)
         return task_id
@@ -60,25 +69,45 @@ class TaskQueue:
 
         async def lease_next() -> Lease | None:
             now = self._clock()
-            return await self._store.lease_next(now, now + self._lease)
+            return await self._store.lease_next(_new_id(), now, now + self._lease)
 
-        return await _long_poll(lease_next, self._queued, wait, connected)
+        lease = await _long_poll(lease_next, self._queued, wait, connected)
+        if lease is not None and lease.task.id is not None and not await connected():
+            # The client left while the store leased the task. The task returns to the queue
+            # at once, and does not wait out a lease that nobody holds.
+            if await self._store.release(lease.task.id, lease.id):
+                await self._delivery.announce(lease.task.id)
+            return None
+        return lease
 
     async def claim(self, task_id: str) -> Lease:
         now = self._clock()
-        return await self._store.lease(task_id, now, now + self._lease)
+        return await self._store.lease(task_id, _new_id(), now, now + self._lease)
 
-    async def heartbeat(self, task_id: str) -> Lease:
+    async def heartbeat(self, task_id: str, lease_id: str) -> Lease:
         now = self._clock()
-        return await self._store.extend(task_id, now, now + self._lease)
+        return await self._store.extend(task_id, lease_id, now, now + self._lease)
 
-    async def finish(self, task_id: str, outcome: Outcome) -> None:
-        await self._store.finish(task_id, outcome)
+    async def finish(self, task_id: str, lease_id: str, outcome: Outcome) -> None:
+        await self._store.finish(task_id, lease_id, outcome, self._clock())
         self._finished.ring()
 
     async def claim_result(self, wait: float, connected: Connected) -> Result | None:
-        """Wait up to ``wait`` seconds for a finished task, and hand over its result once."""
-        return await _long_poll(self._store.deliver_next, self._finished, wait, connected)
+        """Wait up to ``wait`` seconds for a finished task, and hand over its result.
+
+        The result stays in the admin's hands for a time. It is handed over again after that,
+        unless the admin acknowledged it.
+        """
+
+        async def deliver_next() -> Result | None:
+            now = self._clock()
+            return await self._store.deliver_next(now, now + self._result_hold)
+
+        return await _long_poll(deliver_next, self._finished, wait, connected)
+
+    async def acknowledge(self, task_id: str) -> None:
+        """Take the admin's word that the task's result arrived: it is handed over no more."""
+        await self._store.acknowledge(task_id)
 
     async def sweep(self) -> None:
         """Finish the tasks past their deadlines, and announce again those with a lapsed lease."""

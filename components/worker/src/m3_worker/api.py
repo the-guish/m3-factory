@@ -57,10 +57,12 @@ class M3TaskApi(TaskApi):
         return Lease.model_validate_json(response.content)
 
     async def heartbeat(self, lease: Lease) -> None:
-        await self._post(f"/tasks/{lease.task.id}/heartbeat")
+        await self._post(f"/tasks/{lease.task.id}/heartbeat", params={"lease": lease.id})
 
     async def report(self, lease: Lease, outcome: Outcome) -> None:
-        await self._post(f"/tasks/{lease.task.id}/result", json=outcome.to_json())
+        await self._post(
+            f"/tasks/{lease.task.id}/result", params={"lease": lease.id}, json=outcome.to_json()
+        )
 
     async def close(self) -> None:
         await self._http.aclose()

@@ -52,5 +52,16 @@ def test_what_json_cannot_carry_is_refused(value: JsonValue) -> None:
 
 
 def test_an_error_is_valid_unicode() -> None:
-    with pytest.raises(ValidationError, match="not valid Unicode"):
+    with pytest.raises(ValidationError, match=r"(?i)unicode"):
         Outcome(error="a\ud800b")
+
+
+def test_an_outcome_holds_a_result_or_an_error_and_one_alone() -> None:
+    assert Outcome(result=0).result == 0
+    assert Outcome(result=False).result is False
+    assert Outcome(error="RuntimeError: no sandbox").result is None
+    for both_or_neither in ({}, {"result": None}, {"result": 1, "error": "both"}):
+        with pytest.raises(ValidationError, match="a result or an error, and one alone"):
+            Outcome.model_validate(both_or_neither)
+    with pytest.raises(ValidationError, match="at least 1 character"):
+        Outcome(error="")

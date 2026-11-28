@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 from collections.abc import AsyncIterator, Iterator
+from datetime import datetime
 from pathlib import Path
 
 import httpx
@@ -22,7 +23,7 @@ import pytest
 from fastapi import FastAPI
 from queue_testing import ADMIN_TOKEN, WORKER_TOKEN, Clock, publish
 
-from m3_core import AccessError, Outcome, TaskNotFoundError, TaskStateError
+from m3_core import AccessError, Outcome, Runner, Task, TaskNotFoundError, TaskStateError
 from m3_task_queue.queue import TaskQueue
 from m3_worker.api import M3TaskApi
 from m3_worker.loop import Worker
@@ -41,6 +42,16 @@ async def api(app: FastAPI) -> AsyncIterator[M3TaskApi]:
     await api.close()
 
 
+async def results_of(admin: httpx.AsyncClient, count: int) -> list[dict[str, object]]:
+    """Claim this many results, acknowledging each."""
+    results = []
+    for _ in range(count):
+        result = (await admin.post("/results/claim", params={"wait": 5})).json()
+        assert (await admin.post(f"/results/{result['task_id']}/ack")).status_code == 204
+        results.append(result)
+    return results
+
+
 async def test_the_worker_takes_the_tasks_prints_them_and_reports(
     admin: httpx.AsyncClient, api: M3TaskApi, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -48,12 +59,13 @@ async def test_the_worker_takes_the_tasks_prints_them_and_reports(
     worker = Worker(HttpTaskSource(api), api, ReceiptRunner(), max_concurrency=2)
     running = asyncio.create_task(worker.run())
 
-    results = [(await admin.post("/results/claim", params={"wait": 5})).json() for _ in published]
+    results = await results_of(admin, 3)
     worker.stop()
     await asyncio.wait_for(running, 2)
 
-    assert sorted(result["task_id"] for result in results) == sorted(published)
+    assert sorted(str(result["task_id"]) for result in results) == sorted(published)
     assert [result["outcome"] for result in results] == [{"result": "received", "error": None}] * 3
+    assert (await admin.post("/results/claim")).status_code == 204
     assert sorted(capsys.readouterr().out.splitlines()) == sorted(
         f"task received {task_id}" for task_id in published
     )
@@ -90,6 +102,69 @@ async def test_the_task_api_raises_what_the_task_queue_refuses(
     gone = lease.model_copy(update={"task": lease.task.model_copy(update={"id": "gone"})})
     with pytest.raises(TaskNotFoundError, match="no task has the id gone"):
         await api.heartbeat(gone)
+
+
+async def test_a_worker_that_stalls_loses_its_task_to_another(
+    admin: httpx.AsyncClient, api: M3TaskApi, clock: Clock, queue: TaskQueue
+) -> None:
+    task_id = await publish(admin)
+    stalled = await api.claim_next(0)
+    assert stalled is not None
+    clock.advance(60)
+    await queue.sweep()
+    holder = await api.claim_next(0)
+    assert holder is not None
+    assert (holder.task.id, holder.id != stalled.id) == (task_id, True)
+
+    # The stalled worker hears that the lease is lost, from its heartbeat and from its report.
+    with pytest.raises(TaskStateError, match="is under another lease"):
+        await api.heartbeat(stalled)
+    with pytest.raises(TaskStateError, match="is under another lease"):
+        await api.report(stalled, Outcome(result="stale"))
+
+    await api.report(holder, Outcome(result="the holder's"))
+    assert (await results_of(admin, 1))[0]["outcome"] == {"result": "the holder's", "error": None}
+
+
+async def test_a_run_that_hangs_past_the_deadline_gives_its_place_back(
+    admin: httpx.AsyncClient, api: M3TaskApi, clock: Clock, queue: TaskQueue
+) -> None:
+    class Hangs(Runner):
+        def __init__(self) -> None:
+            self.started: list[str | None] = []
+
+        async def run(self, task: Task, deadline: datetime) -> Outcome:
+            self.started.append(task.id)
+            if len(self.started) == 1:
+                await asyncio.Event().wait()
+            return Outcome(result="ran")
+
+    hung = await publish(admin)
+    runner = Hangs()
+    worker = Worker(HttpTaskSource(api), api, runner, heartbeat_seconds=0.02, poll_seconds=0.2)
+    running = asyncio.create_task(worker.run())
+    while not runner.started:
+        await asyncio.sleep(0.01)
+
+    # The deadline passes while the run hangs. The task queue ends the task, and the worker
+    # hears it from its next heartbeat.
+    clock.advance(3600)
+    await queue.sweep()
+    assert (await results_of(admin, 1))[0] == {
+        "task_id": hung,
+        "outcome": {"result": None, "error": "deadline"},
+    }
+
+    # The worker's one place is free again: it takes and runs the next task.
+    published = await admin.post("/tasks", json={"inputs": {}, "deadline": "2100-01-01T00:00:00Z"})
+    next_task = published.json()["id"]
+    assert (await results_of(admin, 1))[0] == {
+        "task_id": next_task,
+        "outcome": {"result": "ran", "error": None},
+    }
+    worker.stop()
+    await asyncio.wait_for(running, 2)
+    assert runner.started == [hung, next_task]
 
 
 @pytest.mark.parametrize("token", [ADMIN_TOKEN, "a-token-nobody-holds"])
@@ -188,9 +263,12 @@ def test_a_task_through_both_processes(processes: Processes) -> None:
         ).json()["id"]
         for n in range(3)
     ]
-    results = [
-        processes.admin.post("/results/claim", params={"wait": 20}).json() for _ in published
-    ]
+    results = []
+    for _ in published:
+        result = processes.admin.post("/results/claim", params={"wait": 20}).json()
+        assert processes.admin.post(f"/results/{result['task_id']}/ack").status_code == 204
+        results.append(result)
+    assert processes.admin.post("/results/claim").status_code == 204
     assert sorted(result["task_id"] for result in results) == sorted(published)
     assert [result["outcome"] for result in results] == [{"result": "received", "error": None}] * 3
 

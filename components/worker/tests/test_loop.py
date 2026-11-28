@@ -15,6 +15,7 @@ from m3_core import (
     Runner,
     Task,
     TaskApi,
+    TaskNotFoundError,
     TaskSource,
     TaskStateError,
 )
@@ -25,9 +26,8 @@ DEADLINE = datetime(2030, 1, 1, tzinfo=UTC)
 
 
 def lease(task_id: str) -> Lease:
-    return Lease(
-        task=Task(id=task_id, inputs={"n": task_id}, deadline=DEADLINE), expires_at=DEADLINE
-    )
+    task = Task(id=task_id, inputs={"n": task_id}, deadline=DEADLINE)
+    return Lease(id=f"lease-of-{task_id}", task=task, expires_at=DEADLINE)
 
 
 class Source(TaskSource):
@@ -110,6 +110,7 @@ class Held(Runner):
             raise
         finally:
             self.running.discard(task.id)
+            self._changed.set()
         return Outcome(result=f"ran {task.id}")
 
     def release(self, task_id: str) -> None:
@@ -287,7 +288,7 @@ async def test_a_failed_heartbeat_does_not_cost_the_task(
     source: Source, api: Api, start: Start
 ) -> None:
     held = Held()
-    api.refuse["heartbeat"] = TaskStateError("task a is queued")
+    api.refuse["heartbeat"] = ConnectionError("no route to the task queue")
     running = start(held, heartbeat_seconds=0.01)
     source.leases.put_nowait(lease("a"))
     await held.runs("a")
@@ -297,6 +298,59 @@ async def test_a_failed_heartbeat_does_not_cost_the_task(
     held.release("a")
     assert await api.reports_of(1) == {"a": Outcome(result="ran a")}
     await running.stopped()
+
+
+@pytest.mark.parametrize(
+    "lost",
+    [TaskStateError("task a is past its deadline"), TaskNotFoundError("no task has the id a")],
+)
+async def test_a_lost_lease_ends_its_run_and_frees_its_place(
+    source: Source, api: Api, start: Start, lost: Exception
+) -> None:
+    # The run hangs past its deadline. The task queue has ended the task, and says so.
+    held = Held()
+    api.refuse["heartbeat"] = lost
+    running = start(held, heartbeat_seconds=0.01)
+    source.leases.put_nowait(lease("a"))
+
+    # The worker gives the task up, reports nothing for it, and polls again.
+    async with asyncio.timeout(2):
+        while source.polls < 2:
+            await asyncio.sleep(0.01)
+    assert held.cancelled == ["a"]
+    assert api.reports == {}
+
+    del api.refuse["heartbeat"]
+    source.leases.put_nowait(lease("b"))
+    await held.runs("b")
+    held.release("b")
+    assert await api.reports_of(1) == {"b": Outcome(result="ran b")}
+    await running.stopped()
+
+
+async def test_a_lost_lease_leaves_the_other_tasks_in_hand(
+    source: Source, api: Api, start: Start
+) -> None:
+    class LosesA(Api):
+        async def heartbeat(self, lease: Lease) -> None:
+            if lease.task.id == "a":
+                raise TaskStateError("task a is under another lease")
+            await super().heartbeat(lease)
+
+    api = LosesA()
+    held = Held()
+    worker = Worker(source, api, held, max_concurrency=2, heartbeat_seconds=0.01)
+    running = asyncio.create_task(worker.run())
+    source.leases.put_nowait(lease("a"))
+    source.leases.put_nowait(lease("b"))
+
+    await asyncio.wait_for(held.runs("b"), 2)
+    assert held.cancelled == ["a"]
+    assert set(api.beats) == {"b"}
+    held.release("b")
+    assert await api.reports_of(1) == {"b": Outcome(result="ran b")}
+    worker.stop()
+    await asyncio.wait_for(running, 2)
 
 
 async def test_a_refused_heartbeat_ends_the_tasks_in_hand_and_stops_the_worker(

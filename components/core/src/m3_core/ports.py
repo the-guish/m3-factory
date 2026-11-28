@@ -18,7 +18,8 @@ class TaskApi(ABC):
     """The task queue's API, as a worker uses it. The API is the lock on every task.
 
     ``heartbeat`` and ``report`` raise ``TaskNotFoundError`` or ``TaskStateError`` when the task
-    queue refuses the step. Every method raises ``AccessError`` when it refuses the token.
+    is no longer under the lease: the lease lapsed, or the task has ended. Every method raises
+    ``AccessError`` when the task queue refuses the token.
     """
 
     @abstractmethod
@@ -31,7 +32,7 @@ class TaskApi(ABC):
 
     @abstractmethod
     async def report(self, lease: Lease, outcome: Outcome) -> None:
-        """Report how the task's run ended. The first outcome of a task wins."""
+        """Report how the task's run ended, under its lease."""
 
 
 class TaskSource(ABC):

@@ -70,7 +70,7 @@ class Worker:
         """Take and run tasks until ``stop``, or until the task queue refuses the token.
 
         A refused token raises ``AccessError``, and ends the tasks in hand: without heartbeats
-        their leases lapse, and other workers take them.
+        their leases lapse, and other workers take them. A lost lease ends its own task alone.
         """
         _log.info("the worker started, with up to %d task(s) at a time", self._max_concurrency)
         stopped = asyncio.create_task(self._stopping.wait())
@@ -122,10 +122,16 @@ class Worker:
         try:
             await asyncio.wait({work, heartbeat}, return_when=FIRST_COMPLETED)
             if not work.done():
-                # A heartbeat ends only by a refused token. The lease will lapse, so the run
-                # must not go on holding the task.
-                heartbeat.result()
-                raise AssertionError("a heartbeat ended without a refused token")
+                # A heartbeat ends only when the task is no longer this worker's: the token
+                # was refused, or the lease is lost. The run must not go on holding the task.
+                try:
+                    heartbeat.result()
+                except (TaskNotFoundError, TaskStateError) as error:
+                    _log.warning(
+                        "the lease of task %s is lost, and its run ends: %s", task.id, error
+                    )
+                    return
+                raise AssertionError("a heartbeat ended without a refused token or a lost lease")
             outcome = work.result()
         finally:
             heartbeat.cancel()
@@ -154,12 +160,16 @@ class Worker:
         return outcome
 
     async def _heartbeat(self, lease: Lease) -> None:
-        """Keep the lease until cancelled. Ends only by raising a refused token."""
+        """Keep the lease until cancelled.
+
+        Ends only by raising: a refused token, or the task queue's word that the lease is lost.
+        The task has then ended, or another worker may hold it.
+        """
         while True:
             await asyncio.sleep(self._heartbeat_seconds)
             try:
                 await self._api.heartbeat(lease)
-            except AccessError:
+            except (AccessError, TaskNotFoundError, TaskStateError):
                 raise
             except Exception as error:
                 # Keep beating: one failed call should not cost the task.

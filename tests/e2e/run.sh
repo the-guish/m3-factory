@@ -68,7 +68,8 @@ publish() {
     body_of "$answer" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p'
 }
 
-# Claims one result, and checks that it belongs to a published task and says "received".
+# Claims one result, checks that it belongs to a published task and says "received", and
+# acknowledges it.
 claim_result() {
     answer=$(post "$admin" '/results/claim?wait=30')
     [ "$(status_of "$answer")" = 200 ] || fail "POST /results/claim answered $answer"
@@ -82,7 +83,9 @@ claim_result() {
     *'"outcome":{"result":"received","error":null}'*) ;;
     *) fail "the result $body is not the worker's" ;;
     esac
-    printf 'result of %s: received\n' "$task"
+    answer=$(post "$admin" "/results/$task/ack")
+    [ "$(status_of "$answer")" = 204 ] || fail "POST /results/$task/ack answered $answer"
+    printf 'result of %s: received, and acknowledged\n' "$task"
 }
 
 worker_received() {
@@ -132,8 +135,8 @@ for task in $published; do
     worker_received "$task"
 done
 answer=$(post "$admin" /results/claim)
-[ "$(status_of "$answer")" = 204 ] || fail "a fourth result came: $answer"
-printf 'no result is handed over twice\n'
+[ "$(status_of "$answer")" = 204 ] || fail "an acknowledged result came again: $answer"
+printf 'an acknowledged result is handed over no more\n'
 
 step 'a task outlives the task queue: PostgreSQL holds it'
 compose stop worker >/dev/null 2>&1
