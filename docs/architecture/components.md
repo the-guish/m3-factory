@@ -183,6 +183,69 @@ The reverse proxy adds the credentials to the agent's requests, as
 `cred-authz` also mints the task tokens. The worker asks for a token as a run starts, and
 revokes the token as the run ends.
 
+### A request
+
+1. Envoy's Lua filter drops the credentials that the agent wrote itself: `authorization`,
+   `proxy-authorization`, `x-api-key` and `cookie`.
+2. Envoy sends the request's method, path and `x-task-token` header to `cred-authz`, under
+   `/check`.
+3. `cred-authz` finds the grant of the task token, and checks the path against it.
+4. `cred-authz` answers `200` with the route's credential. Envoy adds that header, removes
+   `x-task-token`, and sends the request to the route's upstream.
+
+| route | paths accepted | header added |
+|---|---|---|
+| `/anthropic/` | every path | `x-api-key` |
+| `/git/github.com/` | `<owner>/<name>/` and `<owner>/<name>.git/` of the task's repository | `Authorization`, as Basic |
+| `/github-api/` | `repos/<owner>/<name>` of the task's repository, and the paths under it | `Authorization`, as Bearer |
+| `/tools/` | every path | none; the route keeps `x-task-token` |
+
+- Envoy normalizes a path before the check, and refuses an encoded slash with `400`.
+  `cred-authz` refuses a dot segment, and an encoded slash, backslash, dot or percent sign.
+- A refusal is a `403`, with its reason as text. A path without a route gets `404`.
+- A failure is a `503`: `cred-authz` down, a missing secret, or GitHub giving no token.
+- `/healthz` answers `200` without a task token, for a probe.
+- The access log is one JSON line per request, on standard output: `time`, `task`, `route`,
+  `method`, `path` and `status`. A refusal names its task too, when its token is valid.
+
+`cred-authz` answers a check with the credential itself. The network lets `cred-proxy` and the
+worker alone reach `cred-authz`.
+
+### The task tokens
+
+| method and path | does |
+|---|---|
+| `POST /tokens` | mints a token for a `task`, a `repository` and a `deadline`; returns its `id`, the `token` and its `expires` |
+| `DELETE /tokens/{id}` | revokes the token of this id; `204`, also for a token already gone |
+
+- The token API takes the worker's bearer token. `cred-authz` reads the SHA-256 of each token,
+  with its role, from the file named by `M3_AUTHZ_TOKENS_FILE`.
+- The file has the format of the task queue's, so one file serves both. A token without a known
+  hash gets `401`, and a token of another role gets `403`.
+- A `repository` is `owner/name` on github.com. A `deadline` is an RFC 3339 time with its offset.
+- `cred-authz` keeps the grants in memory, under the SHA-256 of their tokens. A token ends at its
+  deadline, or when the worker revokes it.
+- `cred-authz` mints the GitHub App token of a task at the first request that needs it. A token
+  within five minutes of its end is replaced.
+
+### Settings
+
+| variable of `cred-authz` | default | holds |
+|---|---|---|
+| `M3_AUTHZ_TOKENS_FILE` | none | the file of the worker's token hashes |
+| `M3_GITHUB_APP_ID` | none | the id, or the client id, of the GitHub App |
+| `M3_GITHUB_API_URL` | `https://api.github.com` | the address of GitHub's API |
+| `M3_SECRET_SOURCE` | `file` | the adapter of `SecretSource` |
+| `M3_SECRETS_DIR` | `/run/secrets` | the folder of the `file` adapter |
+| `M3_AUTHZ_PORT` | `8443` | the port |
+| `M3_AUTHZ_TLS_CERT`, `M3_AUTHZ_TLS_KEY` | `/etc/m3/tls/tls.crt`, `/etc/m3/tls/tls.key` | the certificate of `cred-authz` |
+
+- `cred-authz` reads two secrets: `anthropic-api-key` and `github-app-private-key`.
+- `cred-proxy` has no variable. Its `envoy.yaml` names its upstreams `cred-authz` and `tools`,
+  on port 8443, and their certificates carry those names.
+- `cred-proxy` listens on 8443. It reads `tls.crt`, `tls.key` and the private CA's `ca.crt` from
+  `/etc/m3/tls/`.
+
 ## Folders
 
 ```
@@ -207,7 +270,8 @@ deploy/
 docs/
   architecture/
   deployment/aws/
-tests/          the tests of the worker with the task queue, and e2e/: a task through the images
+tests/          the tests of the worker with the task queue, e2e/: a task through the images,
+                and proxy/: a task's credentials through cred-proxy and cred-authz
 pyproject.toml  the uv workspace of the Python packages, with uv.lock
 ```
 
@@ -230,3 +294,5 @@ with its `docker` compute driver, and starts each sandbox as a container.
   network, through the supervisor. The way the supervisor reaches the Compose network needs a
   first run.
 - **Results' lifetime.** The task queue keeps a delivered result. A cleanup comes later.
+- **The task tokens of two replicas.** `cred-authz` keeps the task tokens in memory, so a restart
+  forgets the tokens of the tasks in hand. Two replicas need a store they share.

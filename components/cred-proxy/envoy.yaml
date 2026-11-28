@@ -1,0 +1,260 @@
+# cred-proxy: the reverse proxy that adds the credentials to the agent's requests
+# (docs/architecture/components.md, "Reverse proxy").
+#
+# Each request passes three filters:
+#
+#   1. lua/request.lua notes the path for the access log, and drops the credentials that the
+#      agent wrote itself.
+#   2. ext_authz asks cred-authz, which checks the `x-task-token` header against the path, and
+#      returns the route's credential.
+#   3. The router sends the request to the route's upstream, without the task token.
+#
+# The files this configuration reads:
+#
+#   /etc/m3/tls/tls.crt, tls.key   the certificate of cred-proxy, from the private CA
+#   /etc/m3/tls/ca.crt             the private CA, which signs cred-authz and the tools server
+#   /etc/ssl/certs/ca-certificates.crt   the public roots, of the image
+static_resources:
+  listeners:
+    - name: https
+      address:
+        socket_address: { address: 0.0.0.0, port_value: 8443 }
+      filter_chains:
+        - transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+              common_tls_context:
+                alpn_protocols: [h2, http/1.1]
+                tls_certificates:
+                  - certificate_chain: { filename: /etc/m3/tls/tls.crt }
+                    private_key: { filename: /etc/m3/tls/tls.key }
+          filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: cred_proxy
+                codec_type: AUTO
+                # cred-authz reads the repository from the path, so the path it checks is the
+                # path the upstream gets: no dot segment, no double slash, no encoded slash.
+                normalize_path: true
+                merge_slashes: true
+                path_with_escaped_slashes_action: REJECT_REQUEST
+                # A model's answer may stay silent for minutes before its first byte.
+                stream_idle_timeout: 600s
+                access_log:
+                  - name: envoy.access_loggers.stdout
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+                      log_format:
+                        json_format:
+                          time: "%START_TIME%"
+                          task: "%DYNAMIC_METADATA(envoy.filters.http.ext_authz:x-m3-task)%"
+                          route: "%ROUTE_NAME%"
+                          method: "%REQ(:METHOD)%"
+                          path: "%DYNAMIC_METADATA(m3:path)%"
+                          status: "%RESPONSE_CODE%"
+                http_filters:
+                  - name: envoy.filters.http.lua
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua
+                      default_source_code:
+                        filename: /etc/envoy/lua/request.lua
+                  - name: envoy.filters.http.ext_authz
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
+                      transport_api_version: V3
+                      # A request passes with the yes of cred-authz alone.
+                      failure_mode_allow: false
+                      # cred-authz down, or failing, is no refusal: the client may try again.
+                      status_on_error: { code: ServiceUnavailable }
+                      allowed_headers:
+                        patterns:
+                          - exact: x-task-token
+                      http_service:
+                        server_uri:
+                          uri: https://cred-authz:8443
+                          cluster: cred_authz
+                          timeout: 15s
+                        # cred-authz gets the request's method, and its path after this prefix.
+                        path_prefix: /check
+                        authorization_response:
+                          # The credential of the route, which replaces the client's header.
+                          allowed_upstream_headers:
+                            patterns:
+                              - exact: authorization
+                              - exact: x-api-key
+                          # A refusal reaches the client with its reason, and no other header.
+                          allowed_client_headers:
+                            patterns:
+                              - exact: content-type
+                          # The task's id goes to the access log alone.
+                          dynamic_metadata_from_headers:
+                            patterns:
+                              - exact: x-m3-task
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+                      suppress_envoy_headers: true
+                route_config:
+                  name: cred_proxy
+                  virtual_hosts:
+                    - name: cred_proxy
+                      domains: ["*"]
+                      routes:
+                        # For a probe: the one path that needs no task token.
+                        - name: healthz
+                          match: { path: /healthz }
+                          direct_response: { status: 200 }
+                          typed_per_filter_config:
+                            envoy.filters.http.ext_authz:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                              disabled: true
+                        # A route's timeout is off: a clone, a push and a streamed answer take
+                        # the time they need, up to the idle timeout above.
+                        - name: anthropic
+                          match: { prefix: /anthropic/ }
+                          route:
+                            cluster: anthropic
+                            prefix_rewrite: /
+                            host_rewrite_literal: api.anthropic.com
+                            timeout: 0s
+                          request_headers_to_remove: [x-task-token]
+                        - name: git
+                          match: { prefix: /git/github.com/ }
+                          route:
+                            cluster: github
+                            prefix_rewrite: /
+                            host_rewrite_literal: github.com
+                            timeout: 0s
+                          request_headers_to_remove: [x-task-token]
+                        - name: github-api
+                          match: { prefix: /github-api/ }
+                          route:
+                            cluster: github_api
+                            prefix_rewrite: /
+                            host_rewrite_literal: api.github.com
+                            timeout: 0s
+                          request_headers_to_remove: [x-task-token]
+                        # The tools server keeps the task token: it calls GitHub with it,
+                        # through cred-proxy.
+                        - name: tools
+                          match: { prefix: /tools/ }
+                          route:
+                            cluster: tools
+                            prefix_rewrite: /
+                            timeout: 0s
+
+  clusters:
+    - name: cred_authz
+      type: STRICT_DNS
+      connect_timeout: 5s
+      load_assignment:
+        cluster_name: cred_authz
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: cred-authz, port_value: 8443 }
+      transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+          sni: cred-authz
+          common_tls_context:
+            validation_context:
+              trusted_ca: { filename: /etc/m3/tls/ca.crt }
+              match_typed_subject_alt_names:
+                - san_type: DNS
+                  matcher: { exact: cred-authz }
+
+    - name: tools
+      type: STRICT_DNS
+      connect_timeout: 5s
+      load_assignment:
+        cluster_name: tools
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: tools, port_value: 8443 }
+      transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+          sni: tools
+          common_tls_context:
+            validation_context:
+              trusted_ca: { filename: /etc/m3/tls/ca.crt }
+              match_typed_subject_alt_names:
+                - san_type: DNS
+                  matcher: { exact: tools }
+
+    - name: anthropic
+      type: LOGICAL_DNS
+      dns_lookup_family: V4_PREFERRED
+      connect_timeout: 5s
+      load_assignment:
+        cluster_name: anthropic
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: api.anthropic.com, port_value: 443 }
+      transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+          sni: api.anthropic.com
+          common_tls_context:
+            validation_context:
+              trusted_ca: { filename: /etc/ssl/certs/ca-certificates.crt }
+              match_typed_subject_alt_names:
+                - san_type: DNS
+                  matcher: { exact: api.anthropic.com }
+
+    - name: github
+      type: LOGICAL_DNS
+      dns_lookup_family: V4_PREFERRED
+      connect_timeout: 5s
+      load_assignment:
+        cluster_name: github
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: github.com, port_value: 443 }
+      transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+          sni: github.com
+          common_tls_context:
+            validation_context:
+              trusted_ca: { filename: /etc/ssl/certs/ca-certificates.crt }
+              match_typed_subject_alt_names:
+                - san_type: DNS
+                  matcher: { exact: github.com }
+
+    - name: github_api
+      type: LOGICAL_DNS
+      dns_lookup_family: V4_PREFERRED
+      connect_timeout: 5s
+      load_assignment:
+        cluster_name: github_api
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: api.github.com, port_value: 443 }
+      transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+          sni: api.github.com
+          common_tls_context:
+            validation_context:
+              trusted_ca: { filename: /etc/ssl/certs/ca-certificates.crt }
+              match_typed_subject_alt_names:
+                - san_type: DNS
+                  matcher: { exact: api.github.com }
