@@ -13,7 +13,7 @@ import json
 import logging
 from typing import Any, NamedTuple
 
-from m3_worker.sandbox import Completed, Sandbox
+from m3_worker.sandbox import Completed, Sandbox, ended
 from m3_worker.settings import Settings
 from m3_worker.tasks import Repository, TaskFailedError, folder_of
 
@@ -413,13 +413,7 @@ class Workspaces:
         try:
             return await asyncio.shield(running)
         except asyncio.CancelledError:
-            # A task is cancelled more than once: by its deadline, and then by the worker's
-            # loop. The wait goes on through each, until the command has ended.
-            while not running.done():
-                try:
-                    await asyncio.wait({running})
-                except asyncio.CancelledError:
-                    continue
+            await ended(running)
             if not running.cancelled():
                 running.exception()
             raise

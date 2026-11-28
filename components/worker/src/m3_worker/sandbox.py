@@ -87,6 +87,19 @@ class Sandbox(ABC):
         """End the sandbox, with all that it holds."""
 
 
+async def ended(running: asyncio.Future[Any]) -> None:
+    """Wait for the end of ``running``, through each cancellation of the task that waits.
+
+    A task is cancelled more than once: by its deadline, and then by the worker's loop. The
+    one that waits raises its cancellation after this wait.
+    """
+    while not running.done():
+        try:
+            await asyncio.wait({running})
+        except asyncio.CancelledError:
+            continue
+
+
 def environment_settings(settings: Settings) -> dict[str, Any]:
     """The sandbox as Fabric's OpenShell provider makes it, and finds it again."""
     sandbox: dict[str, Any] = {
@@ -125,7 +138,6 @@ class OpenShellSandbox(Sandbox):
         self._name = ""
         self._id = ""
         self._starting = asyncio.Lock()
-        self._detaching: set[asyncio.Task[None]] = set()
         access = settings.openshell
         self._workspace = access.workspace or str(settings.connection.get("workspace") or "default")
 
@@ -262,17 +274,19 @@ class OpenShellSandbox(Sandbox):
             except asyncio.CancelledError:
                 # Fabric answers a cancellation only once the invocation has ended. A stop from
                 # here ends the invocation, so the agent does not work on to its deadline.
-                await self._stop(runtime)
-                await asyncio.wait({invocation})
+                await ended(asyncio.ensure_future(self._stop(runtime)))
+                await ended(invocation)
                 if not invocation.cancelled():
                     invocation.exception()
                 raise
         finally:
             # The runtime stops and the run detaches even when the run is cancelled meanwhile.
             detaching = asyncio.create_task(self._detach(runtime, attached))
-            self._detaching.add(detaching)
-            detaching.add_done_callback(self._detaching.discard)
-            await asyncio.shield(detaching)
+            try:
+                await asyncio.shield(detaching)
+            except asyncio.CancelledError:
+                await ended(detaching)
+                raise
 
     async def _detach(self, runtime: Runtime | None, attached: EnvironmentHandle) -> None:
         """Stop the runtime, then leave the sandbox as it is. A failure of one step is logged."""

@@ -34,7 +34,7 @@ from nemo_fabric import (
 from nemo_fabric_adapter_catalog import get_adapter_descriptor
 
 from m3_core import DEADLINE_ERROR, Outcome, Runner, Task
-from m3_worker.sandbox import HOME, OpenShellSandbox, Sandbox, environment_settings
+from m3_worker.sandbox import HOME, OpenShellSandbox, Sandbox, ended, environment_settings
 from m3_worker.settings import SETTINGS_VARIABLE, Settings
 from m3_worker.tasks import (
     CodeTask,
@@ -412,11 +412,7 @@ class FabricOpenShellRunner(Runner):
             await asyncio.shield(left)
         except asyncio.CancelledError:
             # The run answers once its workspace is free, whatever cancels it meanwhile.
-            while not left.done():
-                try:
-                    await asyncio.wait({left})
-                except asyncio.CancelledError:
-                    continue
+            await ended(left)
             raise
 
 

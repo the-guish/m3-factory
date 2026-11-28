@@ -14,6 +14,7 @@ import signal
 import subprocess
 import threading
 from collections.abc import Awaitable, Callable, Sequence
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -205,6 +206,39 @@ class GitHub:
         }
         self.opened.append(opened)
         return 201, opened
+
+
+class Waits:
+    """Stands in for the clock and the waits of a sandbox's token.
+
+    A wait moves the clock by its length, and takes no time of the machine's. The clock stops
+    once ``hours`` have passed, and ``passed`` is then set. ``go_on`` starts it again. It
+    starts at 2026-01-01T00:00:00Z.
+    """
+
+    def __init__(self, hours: float) -> None:
+        self.now = datetime(2026, 1, 1, tzinfo=UTC)
+        self._stops = self.now + timedelta(hours=hours)
+        self._going = asyncio.Event()
+        self.passed = asyncio.Event()
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def go_on(self, hours: float) -> None:
+        """Let the clock run for this long again."""
+        self._stops = self.now + timedelta(hours=hours)
+        self.passed.clear()
+        self._going.set()
+        self._going = asyncio.Event()
+
+    async def sleep(self, seconds: float) -> None:
+        self.now += timedelta(seconds=seconds)
+        while self.now >= self._stops:
+            self.passed.set()
+            await self._going.wait()
+        # The other tasks of the test get their turn.
+        await asyncio.sleep(0)
 
 
 class LocalSandbox(Sandbox):

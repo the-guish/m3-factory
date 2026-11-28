@@ -12,7 +12,7 @@ from pathlib import Path
 import httpx
 import pytest
 from authz_testing import ANTHROPIC_API_KEY, OPENAI_API_KEY, FakeGitHub
-from fabric_testing import settings
+from fabric_testing import Waits, settings
 from fastapi import FastAPI
 
 from m3_cred_authz.app import create_app
@@ -93,16 +93,19 @@ async def test_a_revoked_token_opens_nothing(setup: Settings, authz: FastAPI) ->
 
 
 async def test_cred_authz_moves_the_deadline_that_the_worker_extends(
-    setup: Settings, authz: FastAPI
+    setup: Settings, secrets: FileSecretSource, roles_file: str, fake_github: FakeGitHub
 ) -> None:
-    # A token of a tenth of a second, which the worker extends four times in that time.
-    brief = setup.model_copy(
-        update={"credentials": setup.credentials.model_copy(update={"token_hours": 0.1 / 3600})}
+    # The worker and cred-authz read one clock, which the token's waits move.
+    lives = 3
+    waits = Waits(hours=lives * setup.credentials.token_hours)
+    github = GitHubApp(secrets, "1234", client=fake_github.client(), clock=waits)
+    authz = create_app(secrets, github, roles_file, clock=waits)
+    token = SandboxToken(
+        setup, transport=httpx.ASGITransport(app=authz), clock=waits, sleep=waits.sleep
     )
-    token = SandboxToken(brief, transport=httpx.ASGITransport(app=authz), least_seconds=0.001)
     secret = await token.mint(SANDBOX)
+    await asyncio.wait_for(waits.passed.wait(), 60)
     # Three lives of the token later, the extensions have kept it.
-    await asyncio.sleep(0.3)
     async with envoy(authz) as checks:
         kept = await checks.post("/check/anthropic/v1/messages", headers={"x-api-key": secret})
         assert kept.status_code == 200, kept.text

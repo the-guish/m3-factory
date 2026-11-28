@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import ssl
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -34,10 +35,14 @@ class SandboxToken:
         *,
         transport: httpx.AsyncBaseTransport | None = None,
         least_seconds: float = 1.0,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         access = settings.credentials
         self._least_seconds = least_seconds
         """The shortest wait before an extension, as a token nears its end."""
+        self._clock = clock
+        self._sleep = sleep
         self._settings = settings
         verify: ssl.SSLContext | bool = True
         if access.ca_file is not None:
@@ -52,7 +57,8 @@ class SandboxToken:
         self._id: str | None = None
         self._extending: asyncio.Task[None] | None = None
         self.lost = asyncio.Event()
-        """Set when ``cred-authz`` no longer knows the token. The sandbox is then made again."""
+        """Set when ``cred-authz`` no longer knows the token, or when the token ended with no
+        extension. The sandbox is then made again."""
 
     async def mint(self, name: str) -> str:
         """A token for the sandbox of this name, for every repository of the settings."""
@@ -89,7 +95,7 @@ class SandboxToken:
 
     def _deadline(self) -> str:
         hours = self._settings.credentials.token_hours
-        return (datetime.now(UTC) + timedelta(hours=hours)).isoformat()
+        return (self._clock() + timedelta(hours=hours)).isoformat()
 
     async def _extend(self, ends: datetime) -> None:
         """Move the token's end forward while the sandbox lives. A dead worker's token lapses.
@@ -99,8 +105,8 @@ class SandboxToken:
         one is tried again three times before the token ends.
         """
         while True:
-            left = (ends - datetime.now(UTC)).total_seconds()
-            await asyncio.sleep(max(left / 4, self._least_seconds))
+            left = (ends - self._clock()).total_seconds()
+            await self._sleep(max(left / 4, self._least_seconds))
             try:
                 response = await self._http.put(
                     f"/tokens/{self._id}", json={"deadline": self._deadline()}
@@ -126,7 +132,7 @@ class SandboxToken:
 
     def _ended(self, ends: datetime) -> bool:
         """Whether the token ended with no extension. The sandbox then holds a dead token."""
-        if datetime.now(UTC) < ends:
+        if self._clock() < ends:
             return False
         _log.warning("the sandbox's token ended before cred-authz extended it")
         self.lost.set()

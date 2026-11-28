@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -14,7 +15,7 @@ from typing import Any, cast
 import grpc
 import httpx
 import pytest
-from fabric_testing import code, result, settings
+from fabric_testing import Waits, code, result, settings
 from nemo_fabric import Fabric, FabricConfig, RunResult
 from openshell import GatewayError, SandboxClient, SandboxError, TlsConfig
 
@@ -365,27 +366,26 @@ async def test_closing_a_sandbox_that_was_never_made_asks_nothing(
 async def test_the_token_is_extended_while_the_sandbox_lives(
     tmp_path: Path, setup: Settings, authz: Authz, gateway: Gateway, fabric: Environments
 ) -> None:
-    # A token of a few milliseconds, so its extensions come at once.
-    brief = setup.model_copy(
-        update={"credentials": setup.credentials.model_copy(update={"token_hours": 0.00002})}
-    )
-    token = SandboxToken(brief, transport=authz.transport(), least_seconds=0.001)
+    # The token's waits move the clock, so two lives of the token pass at once.
+    waits = Waits(hours=2 * setup.credentials.token_hours)
+    token = SandboxToken(setup, transport=authz.transport(), clock=waits, sleep=waits.sleep)
     sandbox = OpenShellSandbox(
-        brief,
+        setup,
         tmp_path,
         fabric=cast(Fabric, fabric),
         client=cast(SandboxClient, gateway),
         token=token,
     )
     await sandbox.start()
-    await asyncio.sleep(0.2)
+    await asyncio.wait_for(waits.passed.wait(), 60)
     extensions = [(method, path) for method, path, *_ in authz.requests if method == "PUT"]
     assert len(extensions) >= 2
     assert set(extensions) == {("PUT", "/tokens/id-1")}
 
     # cred-authz restarts, and knows the token no more: the next task gets a new sandbox.
     authz.forgets = True
-    await asyncio.wait_for(token.lost.wait(), 5)
+    waits.go_on(hours=setup.credentials.token_hours)
+    await asyncio.wait_for(token.lost.wait(), 60)
     authz.forgets = False
     await sandbox.start()
     assert len(fabric.prepared) == 2
@@ -433,6 +433,46 @@ async def test_a_cancelled_run_stops_its_agent_while_the_agent_works(
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(run, 5)
     assert gateway.steps == ["attached", "started", "invoked", "stopped", "detached"]
+
+
+async def test_a_second_cancellation_still_waits_for_the_agents_end(
+    tmp_path: Path,
+    setup: Settings,
+    sandbox: OpenShellSandbox,
+    gateway: Gateway,
+    fabric: Environments,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await sandbox.start()
+    config = fabric_config(
+        from_inputs(code()),
+        setup,
+        name="m3-task-1",
+        workspace="/sandbox/workspaces/workspace-1",
+        timeout_seconds=7200.0,
+        descriptors=tmp_path,
+    )
+    fabric.waits = True
+
+    async def slow_stop() -> None:
+        """A stop that the agent takes a while to follow."""
+
+    monkeypatch.setattr(fabric, "stop", slow_stop)
+    gateway.steps.clear()
+    run = asyncio.create_task(sandbox.run_agent(config, "Make the flaky test steady."))
+    await fabric.invoking.wait()
+    # The deadline cancels the task, and then the worker's loop cancels it again.
+    run.cancel()
+    await asyncio.sleep(0.05)
+    run.cancel()
+    await asyncio.sleep(0.05)
+    # The agent still works in the workspace, so the run has not ended.
+    assert not run.done()
+    assert "detached" not in gateway.steps
+    fabric.stopped.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(run, 30)
+    assert gateway.steps == ["attached", "started", "invoked", "detached"]
 
 
 @pytest.mark.parametrize(
@@ -490,11 +530,12 @@ async def test_a_token_that_ended_without_an_extension_is_lost(
 ) -> None:
     # cred-authz answers no extension for longer than the token lives.
     authz.down = True
-    brief = setup.model_copy(
-        update={"credentials": setup.credentials.model_copy(update={"token_hours": 0.2 / 3600})}
-    )
-    token = SandboxToken(brief, transport=authz.transport(), least_seconds=0.01)
+    waits = Waits(hours=2 * setup.credentials.token_hours)
+    token = SandboxToken(setup, transport=authz.transport(), clock=waits, sleep=waits.sleep)
     await token.mint("m3-0123456789ab")
     # The token has ended, so the sandbox holds a dead one: the next task makes both again.
-    await asyncio.wait_for(token.lost.wait(), 5)
+    await asyncio.wait_for(token.lost.wait(), 60)
+    assert waits.now < datetime(2026, 1, 1, tzinfo=UTC) + timedelta(
+        hours=setup.credentials.token_hours, seconds=2
+    )
     await token.close()
