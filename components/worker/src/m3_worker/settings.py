@@ -50,14 +50,16 @@ class SandboxSetup(_Frozen):
 
 
 class GitHubAccess(_Frozen):
-    """How git and the worker's API calls reach GitHub from the sandbox."""
+    """How git and the worker's API calls reach GitHub from the sandbox, through ``cred-proxy``."""
 
-    url: str = "https://github.com"
-    api_url: str = "https://api.github.com"
+    url: str
+    """The route of ``cred-proxy`` to github.com, such as ``https://cred-proxy/git/github.com``."""
+    api_url: str
+    """The route of ``cred-proxy`` to GitHub's API, such as ``https://cred-proxy/github-api``."""
     auth_header: str = "Authorization: Bearer"
     """The header that carries the token: its name, and what comes before the token."""
-    token_env: str = "GITHUB_TOKEN"
-    """The sandbox's variable with the token's placeholder."""
+    token_env: str = "TASK_TOKEN"
+    """The sandbox's variable with the placeholder of the token for ``cred-proxy``."""
 
 
 class GitIdentity(_Frozen):
@@ -91,7 +93,7 @@ class Settings(_Frozen):
     repositories: tuple[Annotated[str, StringConstraints(pattern=_REPOSITORY)], ...]
     """The repositories that the sandbox keeps a clone of, as ``owner/name``."""
     sandbox: SandboxSetup
-    github: GitHubAccess = GitHubAccess()
+    github: GitHubAccess
     git: GitIdentity = GitIdentity()
     harnesses: dict[str, HarnessSetup]
     """The harnesses, by the id of their Fabric adapter."""

@@ -8,19 +8,14 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from fabric_testing import CLAUDE, CODEX, OPENCODE, POLICY, inputs, settings, settings_file
+from fabric_testing import CLAUDE, CODEX, OPENCODE, POLICY, code, settings, settings_file
 from nemo_fabric import Fabric, FabricConfig
 
-from m3_worker.fabric import (
-    SETTINGS_VARIABLE,
-    FabricOpenShellRunner,
-    Settings,
-    agent_input,
-    check,
-    fabric_config,
-    write_descriptors,
-)
-from m3_worker.tasks import CodeTask, TaskRefusedError
+from m3_worker.fabric import FabricOpenShellRunner, check, fabric_config, write_descriptors
+from m3_worker.settings import SETTINGS_VARIABLE, Settings
+from m3_worker.tasks import TaskRefusedError, from_inputs
+
+WORKSPACE = "/sandbox/workspaces/workspace-2"
 
 
 def config(folder: Path, adapter_id: str, provider: str, **chosen: str) -> FabricConfig:
@@ -28,9 +23,10 @@ def config(folder: Path, adapter_id: str, provider: str, **chosen: str) -> Fabri
     setup = settings(folder)
     write_descriptors(setup, folder)
     return fabric_config(
-        CodeTask.from_inputs(inputs(adapter_id, provider, **chosen)),
+        from_inputs(code(adapter_id, provider, **chosen)),
         setup,
         name="m3-task-6f1c0d4e",
+        workspace=WORKSPACE,
         timeout_seconds=900.0,
         descriptors=folder,
     )
@@ -61,18 +57,22 @@ def test_a_task_without_an_effort_keeps_the_workers_settings(tmp_path: Path) -> 
     assert plain.harness.settings == {"permission_mode": "bypassPermissions"}
 
 
-def test_the_models_access_comes_from_the_workers_settings(tmp_path: Path) -> None:
+def test_the_model_is_reached_through_the_route_that_the_settings_name(tmp_path: Path) -> None:
     model = config(tmp_path, OPENCODE, "openai").models["default"]
-    assert model.api_key_env == "OPENAI_API_KEY"
-    assert model.base_url == "https://api.openai.com/v1"
-    assert config(tmp_path, CLAUDE, "anthropic").models["default"].base_url is None
+    assert model.api_key_env == "TASK_TOKEN"
+    assert model.base_url == "https://cred-proxy:8443/openai/v1"
+    claude = config(tmp_path, CLAUDE, "anthropic").models["default"]
+    assert claude.base_url == "https://cred-proxy:8443/anthropic"
 
 
-def test_the_sandbox_is_an_openshell_sandbox_from_the_harness_image(tmp_path: Path) -> None:
+def test_the_agent_starts_in_its_workspace_in_the_workers_sandbox(tmp_path: Path) -> None:
     environment = config(tmp_path, CLAUDE, "anthropic").environment
     assert environment is not None
-    assert (environment.provider, environment.ownership) == ("openshell", "fabric_owned")
+    # The worker owns the sandbox, and a run attaches to it.
+    assert (environment.provider, environment.ownership) == ("openshell", "caller_owned")
     assert environment.control_location == "in_env_control"
+    assert environment.workspace == WORKSPACE
+    assert environment.artifacts == "/sandbox/artifacts"
     assert environment.connection == {
         "gateway": "https://openshell-gateway:8080",
         "workspace": "default",
@@ -80,21 +80,10 @@ def test_the_sandbox_is_an_openshell_sandbox_from_the_harness_image(tmp_path: Pa
     assert environment.settings == {
         "image": f"sha256:{'a' * 64}",
         "command": ["fabric-agent-ctl", "serve"],
-        "providers": ["anthropic"],
+        "providers": ["m3-cred-proxy"],
         "policy_yaml": POLICY,
+        "task_discovery_paths": ["/opt/opencode/node_modules/nemo-fabric-adapters-opencode"],
     }
-    assert (environment.workspace, environment.artifacts) == (
-        "/sandbox/workspace",
-        "/sandbox/artifacts",
-    )
-
-
-def test_an_image_names_where_it_keeps_its_adapter(tmp_path: Path) -> None:
-    environment = config(tmp_path, OPENCODE, "openai").environment
-    assert environment is not None
-    assert environment.settings["task_discovery_paths"] == [
-        "/opt/opencode/node_modules/nemo-fabric-adapters-opencode"
-    ]
 
 
 def test_a_harness_outside_the_settings_is_refused(tmp_path: Path) -> None:
@@ -112,14 +101,6 @@ def test_a_provider_outside_the_harness_is_refused(tmp_path: Path) -> None:
     assert str(refused.value) == (
         "model.provider=openai: nvidia.fabric.claude reaches no such provider here. "
         "It reaches: anthropic."
-    )
-
-
-def test_the_agent_reads_the_repository_and_its_branch_before_the_prompt() -> None:
-    assert agent_input(CodeTask.from_inputs(inputs())) == (
-        "Repository: https://github.com/the-guish/m3-factory\n"
-        "Base branch: main\n\n"
-        "Make the flaky test steady."
     )
 
 
@@ -146,6 +127,7 @@ def test_fabric_plans_the_run_of_each_harness(
     plan = Fabric().plan(made).to_mapping()
     assert plan["adapter"]["adapter_id"] == adapter_id
     assert plan["environment_plan"]["provider"] == "openshell"
+    assert plan["environment_plan"]["workspace"] == WORKSPACE
     # The adapter gets the task's effort, or the worker's own.
     assert made.harness is not None
     planned = plan["agent_config"].get("harness", {}).get("settings", {})
@@ -176,6 +158,17 @@ def test_an_effort_the_harness_lacks_is_refused(
 # The settings file.
 
 
+def test_the_settings_name_the_repositories_and_the_routes_to_github(tmp_path: Path) -> None:
+    read = settings(tmp_path)
+    assert read.repositories == ("the-guish/m3-factory", "the-guish/fa1")
+    assert read.github.url == "https://cred-proxy:8443/git/github.com"
+    assert read.github.api_url == "https://cred-proxy:8443/github-api"
+    assert (read.github.auth_header, read.github.token_env) == (
+        "Authorization: Bearer",
+        "TASK_TOKEN",
+    )
+
+
 def test_the_policy_is_read_next_to_the_settings_file(tmp_path: Path) -> None:
     read = settings(tmp_path)
     assert read.policy_file == tmp_path / "sandbox-policy.yaml"
@@ -188,9 +181,10 @@ def test_settings_without_a_policy_leave_the_gateways_default(tmp_path: Path) ->
     setup = Settings.from_file(file)
     write_descriptors(setup, tmp_path)
     made = fabric_config(
-        CodeTask.from_inputs(inputs()),
+        from_inputs(code()),
         setup,
         name="m3-task",
+        workspace=WORKSPACE,
         timeout_seconds=60.0,
         descriptors=tmp_path,
     )
@@ -199,32 +193,39 @@ def test_settings_without_a_policy_leave_the_gateways_default(tmp_path: Path) ->
 
 
 @pytest.mark.parametrize(
-    ("text", "said"),
+    ("old", "new", "said"),
     [
+        ('gateway = "https://openshell-gateway:8080"\n', "", "connection.gateway holds no address"),
         (
-            '[connection]\n[harnesses.x]\nimage = "i"\n[harnesses.x.models]\n',
-            "connection.gateway holds no address of the gateway",
-        ),
-        ('[connection]\ngateway = "https://gateway:8080"\n', "harnesses: Field required"),
-        (
-            '[connection]\ngateway = "https://gateway:8080"\n[harnesses]\n',
-            "harnesses names no harness",
+            'repositories = ["the-guish/m3-factory", "the-guish/fa1"]',
+            "repositories = []",
+            "repositories names no repository",
         ),
         (
-            '[connection]\ngateway = "https://gateway:8080"\n[harnesses.x]\nimage = "i"\n',
-            "harnesses.x.models: Field required",
+            'repositories = ["the-guish/m3-factory", "the-guish/fa1"]',
+            'repositories = ["the-guish/fa1", "another/fa1"]',
+            "repositories holds two of the name fa1",
         ),
         (
-            '[connection]\ngateway = "https://gateway:8080"\n[harnesses.x]\nimage = "i"\n'
-            "tag = 1\n[harnesses.x.models]\n",
-            "harnesses.x.tag: Extra inputs are not permitted",
+            'repositories = ["the-guish/m3-factory", "the-guish/fa1"]',
+            'repositories = ["m3-factory"]',
+            "repositories.0: String should match pattern",
         ),
-        ("connection = [", "not TOML"),
+        ('image = "sha256:', 'tag = "sha256:', "sandbox.image: Field required"),
+        (
+            'url = "https://cred-proxy:8443/git/github.com"\n',
+            "",
+            "github.url: Field required",
+        ),
+        ("[connection]", "[connection", "not TOML"),
     ],
 )
-def test_a_wrong_settings_file_stops_the_start(tmp_path: Path, text: str, said: str) -> None:
-    file = tmp_path / "fabric-openshell.toml"
-    file.write_text(text)
+def test_a_wrong_settings_file_stops_the_start(
+    tmp_path: Path, old: str, new: str, said: str
+) -> None:
+    file = settings_file(tmp_path)
+    assert old in file.read_text()
+    file.write_text(file.read_text().replace(old, new))
     with pytest.raises(SystemExit) as stopped:
         Settings.from_file(file)
     assert said in str(stopped.value)
@@ -246,3 +247,12 @@ def test_a_harness_outside_fabrics_catalog_stops_the_start(tmp_path: Path) -> No
     assert str(stopped.value) == (
         "harnesses.nvidia.fabric.goose: Fabric's catalog holds no adapter of this id"
     )
+
+
+def test_the_runner_has_a_workspace_for_each_task_that_the_loop_runs_at_once(
+    tmp_path: Path,
+) -> None:
+    runner = FabricOpenShellRunner.from_env(
+        {SETTINGS_VARIABLE: str(settings_file(tmp_path)), "M3_FACTORY_WORKER_MAX_CONCURRENCY": "3"}
+    )
+    assert sorted(runner._workspaces._free) == [1, 2, 3]

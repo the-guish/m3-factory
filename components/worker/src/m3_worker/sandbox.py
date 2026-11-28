@@ -21,7 +21,6 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
-import grpc
 from nemo_fabric import (
     DiscoveryConfig,
     EnvironmentConfig,
@@ -34,7 +33,7 @@ from nemo_fabric import (
     RunResult,
     Runtime,
 )
-from openshell import SandboxClient, SandboxError, TlsConfig
+from openshell import GatewayError, SandboxClient, SandboxError, TlsConfig
 
 from m3_worker.settings import Settings
 from m3_worker.tasks import TaskFailedError
@@ -140,7 +139,7 @@ class OpenShellSandbox(Sandbox):
     async def _is_there(self) -> bool:
         try:
             await asyncio.to_thread(self._gateway().get, self._name, workspace=self._workspace)
-        except (grpc.RpcError, SandboxError) as error:
+        except (GatewayError, SandboxError) as error:
             _log.warning("the sandbox %s is gone, and is made again: %s", self._name, error)
             return False
         return True
@@ -202,7 +201,7 @@ class OpenShellSandbox(Sandbox):
 
         try:
             return await asyncio.to_thread(run)
-        except (grpc.RpcError, SandboxError) as error:
+        except (GatewayError, SandboxError) as error:
             raise TaskFailedError(f"the sandbox ran no `{command[0]}`: {error}") from None
 
     async def run_agent(self, config: FabricConfig, text: str) -> RunResult:

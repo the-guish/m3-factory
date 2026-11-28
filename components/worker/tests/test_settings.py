@@ -10,8 +10,9 @@ from fabric_testing import settings_file
 from m3_core import Runner, adapters
 from m3_worker.__main__ import max_concurrency
 from m3_worker.api import M3TaskApi
-from m3_worker.fabric import SETTINGS_VARIABLE, FabricOpenShellRunner
+from m3_worker.fabric import FabricOpenShellRunner
 from m3_worker.runner import ReceiptRunner
+from m3_worker.settings import SETTINGS_VARIABLE
 
 
 def test_the_worker_runs_one_task_at_a_time_by_default() -> None:

@@ -329,9 +329,12 @@ class FabricOpenShellRunner(Runner):
                 workspace, repository, branch, change.title, body
             )
             pull_requests.append({"repository": repository.name, "branch": branch, "url": link})
-        return Outcome(
-            result={**outcome.result, "pull_requests": pull_requests, "uncommitted": uncommitted}
-        )
+        result: dict[str, Any] = {
+            **outcome.result,
+            "pull_requests": pull_requests,
+            "uncommitted": uncommitted,
+        }
+        return Outcome(result=result)
 
     async def _leave(self, task: CodeTask | ReviewTask, workspace: Workspace, branch: str) -> None:
         """Take the worktrees off the task's branch, and free the workspace for the next task."""

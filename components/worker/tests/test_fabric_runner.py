@@ -1,139 +1,176 @@
-"""The ``fabric-openshell`` runner, on a stand-in for NeMo Fabric and its OpenShell provider."""
+"""A task's whole run, on real git: a folder of this machine is the sandbox, another is GitHub.
+
+The agent alone is a stand-in: a function that does in the workspace what a harness would.
+"""
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import pytest
-from fabric_testing import CLAUDE, CODEX, OPENCODE, inputs, settings
-from nemo_fabric import Fabric, FabricConfig, FabricRuntimeError, RunResult
+from fabric_testing import (
+    CLAUDE,
+    CODEX,
+    OPENCODE,
+    Agent,
+    GitHub,
+    LocalSandbox,
+    code,
+    git,
+    result,
+    review,
+    settings,
+)
+from nemo_fabric import FabricConfig, RunResult
 
 from m3_core import Outcome, Task
 from m3_worker.fabric import FabricOpenShellRunner
-from m3_worker.tasks import CodeTask
+from m3_worker.tasks import from_inputs
+
+PREPARE = "m3-factory/scripts/prepare.sh"
+TESTS = "m3-factory/scripts/tests.sh"
+
+SCRIPTS = {
+    "README.md": "m3-factory\n",
+    ".gitignore": ".venv/\n",
+    # Each step leaves a line in the workspace, so a test reads their order.
+    "scripts/prepare.sh": (
+        "#!/bin/sh\necho prepared >> steps.log\n"
+        "[ -d m3-factory/.venv ] || { mkdir m3-factory/.venv; echo made >> venvs.log; }\n"
+    ),
+    "scripts/tests.sh": "#!/bin/sh\necho tested >> steps.log\n",
+    "scripts/red.sh": "#!/bin/sh\necho 2 failed >&2\nexit 1\n",
+    "scripts/slow.sh": "#!/bin/sh\nsleep 30\n",
+}
 
 
-def result(**fields: Any) -> RunResult:
-    """Fabric's result of one invocation."""
-    return RunResult.from_mapping(
-        {
-            "agent_name": "m3-task",
-            "harness": "claude",
-            "adapter_kind": "python",
-            "adapter_id": CLAUDE,
-            "runtime_id": "runtime-1",
-            "invocation_id": "invocation-1",
-            "request_id": "request-1",
-            **fields,
-        }
-    )
+def workspace_of(config: FabricConfig) -> Path:
+    assert config.environment is not None
+    return Path(str(config.environment.workspace))
 
 
-class Sandboxes:
-    """Stands in for Fabric: keeps the steps of a run, and fails or waits where a test says.
+def commits(changes: dict[str, str], response: str = "I steadied the test.") -> Agent:
+    """An agent that writes these files, by their path in the workspace, and commits them."""
 
-    It is the runtime of its own sandbox too, so ``invoke`` and ``stop`` are here.
-    """
+    async def agent(config: FabricConfig, text: str) -> RunResult:
+        workspace = workspace_of(config)
+        with (workspace / "steps.log").open("a") as steps:
+            steps.write("agent\n")
+        for path, content in changes.items():
+            (workspace / path).write_text(content)
+        for folder in sorted({path.split("/", 1)[0] for path in changes}):
+            git(workspace / folder, "add", "--all")
+            git(workspace / folder, "commit", "--quiet", "--message", "Steady the flaky test")
+        return result(status="succeeded", output={"response": response})
 
-    def __init__(self) -> None:
-        self.steps: list[str] = []
-        self.configs: list[FabricConfig] = []
-        self.inputs: list[str] = []
-        self.failures: dict[str, Exception] = {}
-        self.result = result(status="succeeded", output={"response": "The test is steady."})
-        self.invoking = asyncio.Event()
-        self.waits = False
-        """Whether ``invoke`` waits until the run is ended from outside."""
-
-    def _step(self, name: str) -> None:
-        self.steps.append(name)
-        if name in self.failures:
-            raise self.failures[name]
-
-    async def prepare_environment(self, config: FabricConfig) -> str:
-        self._step("prepare")
-        self.configs.append(config)
-        return "the-sandbox"
-
-    async def start_runtime_in(self, config: FabricConfig, environment: str) -> Sandboxes:
-        assert environment == "the-sandbox"
-        self._step("start")
-        return self
-
-    async def invoke(self, *, input: str) -> RunResult:
-        self._step("invoke")
-        self.inputs.append(input)
-        self.invoking.set()
-        if self.waits:
-            await asyncio.Event().wait()
-        return self.result
-
-    async def stop(self) -> None:
-        # A real stop takes a moment, and the release must wait for it.
-        await asyncio.sleep(0)
-        self._step("stop")
-
-    async def release_environment(self, environment: str) -> None:
-        assert environment == "the-sandbox"
-        self._step("release")
+    return agent
 
 
 def in_an_hour() -> datetime:
     return datetime.now(UTC) + timedelta(hours=1)
 
 
-def task(**changed: Any) -> Task:
-    return Task(id="6f1c0d4e", inputs={**inputs(), **changed}, deadline=in_an_hour())
+def task(inputs: dict[str, Any] | None = None, **changed: Any) -> Task:
+    return Task(id="6f1c0d4e", inputs={**(inputs or code()), **changed}, deadline=in_an_hour())
 
 
 @pytest.fixture
-def sandboxes() -> Sandboxes:
-    return Sandboxes()
+def github(tmp_path: Path) -> Iterator[GitHub]:
+    github = GitHub(tmp_path / "github")
+    github.repository("the-guish/m3-factory", SCRIPTS)
+    github.repository("the-guish/fa1", {"README.md": "fa1\n"})
+    yield github
+    github.close()
 
 
 @pytest.fixture
-def runner(tmp_path: Path, sandboxes: Sandboxes) -> FabricOpenShellRunner:
-    return FabricOpenShellRunner(settings(tmp_path), fabric=cast(Fabric, sandboxes))
+def sandbox(tmp_path: Path) -> LocalSandbox:
+    return LocalSandbox(tmp_path / "sandbox")
 
 
-async def test_a_task_runs_in_a_sandbox_of_its_own_which_ends_with_it(
-    runner: FabricOpenShellRunner, sandboxes: Sandboxes
+@pytest.fixture
+def runner(tmp_path: Path, github: GitHub, sandbox: LocalSandbox) -> FabricOpenShellRunner:
+    return FabricOpenShellRunner(settings(tmp_path, github), workspaces=2, sandbox=sandbox)
+
+
+# A code task.
+
+
+async def test_a_code_task_ends_in_a_draft_pull_request(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox, github: GitHub
 ) -> None:
+    sandbox.agent = commits({"m3-factory/README.md": "m3-factory, steadier\n"})
     outcome = await runner.run(task(), in_an_hour())
-    assert outcome == Outcome(result={"response": "The test is steady.", "usage": None})
-    assert sandboxes.steps == ["prepare", "start", "invoke", "stop", "release"]
-    assert sandboxes.inputs == [
-        "Repository: https://github.com/the-guish/m3-factory\n"
-        "Base branch: main\n\n"
+    assert outcome == Outcome(
+        result={
+            "response": "I steadied the test.",
+            "usage": None,
+            "pull_requests": [
+                {
+                    "repository": "the-guish/m3-factory",
+                    "branch": "m3/task-6f1c0d4e",
+                    "url": "https://github.com/the-guish/m3-factory/pull/1",
+                }
+            ],
+            "uncommitted": [],
+        }
+    )
+    pushed = github.read("the-guish/m3-factory", "m3/task-6f1c0d4e", "README.md")
+    assert pushed == "m3-factory, steadier"
+    [opened] = github.opened
+    assert opened["draft"] is True
+    assert (opened["title"], opened["base"], opened["body"]) == (
+        "Steady the flaky test",
+        "main",
+        "I steadied the test.",
+    )
+
+
+async def test_the_agent_starts_in_its_workspace_after_the_two_executables(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox
+) -> None:
+    sandbox.agent = commits({})
+    asked = task(prepare_env_exec=PREPARE, run_tests_exec=TESTS)
+    assert (await runner.run(asked, in_an_hour())).error is None
+    workspace = Path(sandbox.home) / "workspaces/workspace-1"
+    assert (workspace / "steps.log").read_text() == "prepared\ntested\nagent\n"
+    [config] = sandbox.configs
+    assert workspace_of(config) == workspace
+    assert config.metadata.name == "m3-task-6f1c0d4e"
+    assert sandbox.inputs == [
+        f"You work in the folder {workspace}. Each repository below is a folder there, "
+        "on a branch of this task.\n\n"
+        "- the-guish/m3-factory: the folder m3-factory, on the branch m3/task-6f1c0d4e, "
+        "from main\n\n"
+        f"The tests passed before you started. {TESTS} runs them, from {workspace}.\n\n"
+        "Commit your work on those branches. Do not push: the worker pushes each branch and "
+        "opens its draft pull request.\n\n"
         "Make the flaky test steady."
     ]
 
 
 @pytest.mark.parametrize(
-    ("adapter_id", "provider", "image"),
-    [(CLAUDE, "anthropic", "a"), (CODEX, "openai", "b"), (OPENCODE, "openai", "c")],
+    ("adapter_id", "provider"), [(CLAUDE, "anthropic"), (CODEX, "openai"), (OPENCODE, "openai")]
 )
 async def test_each_task_runs_on_the_harness_it_names(
-    runner: FabricOpenShellRunner, sandboxes: Sandboxes, adapter_id: str, provider: str, image: str
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox, adapter_id: str, provider: str
 ) -> None:
-    named = Task(id="6f1c0d4e", inputs=inputs(adapter_id, provider), deadline=in_an_hour())
-    assert (await runner.run(named, in_an_hour())).error is None
-    [config] = sandboxes.configs
-    assert config.harness is not None and config.environment is not None
+    assert (await runner.run(task(code(adapter_id, provider)), in_an_hour())).error is None
+    [config] = sandbox.configs
+    assert config.harness is not None
     assert config.harness.adapter_id == adapter_id
-    assert config.environment.settings["image"] == f"sha256:{image * 64}"
-    assert config.metadata.name == "m3-task-6f1c0d4e"
+    assert config.models["default"].provider == provider
 
 
 async def test_the_tasks_effort_reaches_the_harness(
-    runner: FabricOpenShellRunner, sandboxes: Sandboxes
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox
 ) -> None:
-    chosen = task(harness={"adapter_id": CLAUDE, "settings": {"reasoning_effort": "xhigh"}})
-    await runner.run(chosen, in_an_hour())
-    [config] = sandboxes.configs
+    await runner.run(task(code(reasoning_effort="xhigh")), in_an_hour())
+    [config] = sandbox.configs
     assert config.harness is not None
     assert config.harness.settings == {
         "permission_mode": "bypassPermissions",
@@ -141,182 +178,275 @@ async def test_the_tasks_effort_reaches_the_harness(
     }
 
 
-async def test_the_run_has_the_time_left_to_the_deadline(
-    runner: FabricOpenShellRunner, sandboxes: Sandboxes
+async def test_a_task_of_two_repositories_gets_a_draft_for_each_one_with_commits(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox, github: GitHub
 ) -> None:
-    await runner.run(task(), datetime.now(UTC) + timedelta(minutes=15))
-    [config] = sandboxes.configs
-    assert config.runtime.timeout_seconds is not None
-    assert 890 < config.runtime.timeout_seconds <= 900
+    both = code()
+    both["repositories"].append({"name": "the-guish/fa1", "base_branch": "main"})
+    sandbox.agent = commits({"m3-factory/README.md": "one\n", "fa1/README.md": "two\n"})
+    outcome = await runner.run(task(both), in_an_hour())
+    assert isinstance(outcome.result, dict)
+    assert [opened["repository"] for opened in github.opened] == [
+        "the-guish/m3-factory",
+        "the-guish/fa1",
+    ]
+    assert outcome.result["pull_requests"] == [
+        {
+            "repository": "the-guish/m3-factory",
+            "branch": "m3/task-6f1c0d4e",
+            "url": "https://github.com/the-guish/m3-factory/pull/1",
+        },
+        {
+            "repository": "the-guish/fa1",
+            "branch": "m3/task-6f1c0d4e",
+            "url": "https://github.com/the-guish/fa1/pull/2",
+        },
+    ]
+    assert github.read("the-guish/fa1", "m3/task-6f1c0d4e", "README.md") == "two"
+
+    # A repository that the agent left alone gets no pull request.
+    sandbox.agent = commits({"fa1/README.md": "three\n"})
+    again = await runner.run(Task(id="77aa", inputs=both, deadline=in_an_hour()), in_an_hour())
+    found: Any = again.result
+    assert [opened["repository"] for opened in found["pull_requests"]] == ["the-guish/fa1"]
 
 
-async def test_the_usage_comes_with_the_response(
-    runner: FabricOpenShellRunner, sandboxes: Sandboxes
+async def test_an_agent_that_commits_nothing_opens_no_pull_request(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox, github: GitHub
 ) -> None:
-    sandboxes.result = result(
-        status="succeeded",
-        output={"response": "Done."},
-        usage={"input_tokens": 1200, "output_tokens": 340, "cost_usd": 0.02},
-    )
+    async def edits_only(config: FabricConfig, text: str) -> RunResult:
+        (workspace_of(config) / "m3-factory/README.md").write_text("edited, not committed\n")
+        return result(status="succeeded", output={"response": "I found nothing to fix."})
+
+    sandbox.agent = edits_only
     outcome = await runner.run(task(), in_an_hour())
     assert outcome.result == {
-        "response": "Done.",
-        "usage": {"input_tokens": 1200, "output_tokens": 340, "cost_usd": 0.02, "metadata": {}},
+        "response": "I found nothing to fix.",
+        "usage": None,
+        "pull_requests": [],
+        "uncommitted": ["the-guish/m3-factory"],
     }
+    assert github.opened == []
+    assert github.branches("the-guish/m3-factory") == ["main"]
+
+
+# The executables.
+
+
+async def test_red_tests_fail_the_task_before_its_agent_starts(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox
+) -> None:
+    asked = task(prepare_env_exec=PREPARE, run_tests_exec="m3-factory/scripts/red.sh")
+    outcome = await runner.run(asked, in_an_hour())
+    assert outcome == Outcome(error="run_tests_exec ended with 1: 2 failed")
+    assert sandbox.inputs == []
+    workspace = Path(sandbox.home) / "workspaces/workspace-1"
+    assert (workspace / "steps.log").read_text() == "prepared\n"
+
+
+async def test_a_failed_setup_fails_the_task_before_its_tests(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox
+) -> None:
+    asked = task(prepare_env_exec="m3-factory/scripts/red.sh", run_tests_exec=TESTS)
+    outcome = await runner.run(asked, in_an_hour())
+    assert outcome == Outcome(error="prepare_env_exec ended with 1: 2 failed")
+    assert sandbox.inputs == []
+    assert not (Path(sandbox.home) / "workspaces/workspace-1/steps.log").exists()
+
+
+async def test_an_executable_that_the_workspace_lacks_fails_the_task(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox
+) -> None:
+    outcome = await runner.run(task(run_tests_exec="m3-factory/scripts/none.sh"), in_an_hour())
+    assert outcome.error is not None
+    assert sandbox.inputs == []
+
+
+async def test_what_a_task_set_up_stays_for_the_next_task_in_its_workspace(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox
+) -> None:
+    sandbox.agent = commits({"m3-factory/README.md": "changed\n"})
+    for number in ("1", "2"):
+        asked = Task(
+            id=number,
+            inputs={**code(), "prepare_env_exec": PREPARE, "run_tests_exec": TESTS},
+            deadline=in_an_hour(),
+        )
+        assert (await runner.run(asked, in_an_hour())).error is None
+    workspace = Path(sandbox.home) / "workspaces/workspace-1"
+    # Both tasks ran in the one workspace, and the second found the first's environment.
+    assert (workspace / "steps.log").read_text() == "prepared\ntested\nagent\n" * 2
+    assert (workspace / "venvs.log").read_text() == "made\n"
+    assert not (Path(sandbox.home) / "workspaces/workspace-2").exists()
+    assert sandbox.starts == 2
+
+
+# A review task.
+
+
+async def test_a_review_task_ends_with_the_review(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox, github: GitHub
+) -> None:
+    github.pull_request("the-guish/m3-factory", 7, "Add the changelog", {"CHANGES.md": "0.2\n"})
+    seen: list[str] = []
+
+    async def reviews(config: FabricConfig, text: str) -> RunResult:
+        seen.append((workspace_of(config) / "m3-factory/CHANGES.md").read_text())
+        return result(status="succeeded", output={"response": "The changelog lacks a date."})
+
+    sandbox.agent = reviews
+    outcome = await runner.run(task(review(), run_tests_exec=TESTS), in_an_hour())
+    assert outcome == Outcome(result={"response": "The changelog lacks a date.", "usage": None})
+    # The agent read the pull request's head, and the worker pushed and opened nothing.
+    assert seen == ["0.2\n"]
+    assert github.opened == []
+    assert "m3/task-6f1c0d4e" not in github.branches("the-guish/m3-factory")
+    workspace = Path(sandbox.home) / "workspaces/workspace-1"
+    assert sandbox.inputs == [
+        "Review the pull request https://github.com/the-guish/m3-factory/pull/7: "
+        "Add the changelog\n\n"
+        f"Its head is checked out in the folder m3-factory, in {workspace}. "
+        "Its base is the branch origin/main.\n\n"
+        f"The tests passed before you started. {TESTS} runs them, from {workspace}.\n\n"
+        "Change no file. Your answer is the review."
+    ]
+
+
+# What takes no workspace, and what frees one.
 
 
 @pytest.mark.parametrize(
     ("changed", "said"),
     [
-        ({"kind": "review"}, "the task's inputs are refused: kind: Input should be 'code'"),
+        ({"kind": "note"}, "the task's inputs are refused: "),
+        (
+            {"repositories": [{"name": "the-guish/robinauts", "base_branch": "main"}]},
+            "the-guish/robinauts: this worker keeps no clone of this repository. "
+            "It keeps: the-guish/fa1, the-guish/m3-factory.",
+        ),
         (
             {"harness": {"adapter_id": "nvidia.fabric.hermes"}},
             "harness.adapter_id=nvidia.fabric.hermes: this worker runs no such harness.",
         ),
         (
-            {"model": {"provider": "openai", "model": "a-model"}},
-            "model.provider=openai: nvidia.fabric.claude reaches no such provider here.",
-        ),
-        (
             {"harness": {"adapter_id": CLAUDE, "settings": {"reasoning_effort": "ultra"}}},
             "the harness refuses the task: harness.settings.reasoning_effort: is not one of",
         ),
+        (
+            {"harness": {"adapter_id": OPENCODE, "settings": {"reasoning_effort": "high"}}},
+            "model.provider=anthropic: nvidia.fabric.opencode reaches no such provider here.",
+        ),
     ],
 )
-async def test_a_refused_task_gets_no_sandbox(
-    runner: FabricOpenShellRunner, sandboxes: Sandboxes, changed: dict[str, Any], said: str
+async def test_a_refused_task_takes_no_workspace(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox, changed: dict[str, Any], said: str
 ) -> None:
     outcome = await runner.run(task(**changed), in_an_hour())
     assert outcome.error is not None and outcome.error.startswith(said)
-    assert sandboxes.steps == []
+    assert sandbox.starts == 0
 
 
 async def test_an_effort_on_opencode_is_refused(
-    runner: FabricOpenShellRunner, sandboxes: Sandboxes
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox
 ) -> None:
-    asked = Task(
-        id="6f1c0d4e",
-        inputs=inputs(OPENCODE, "openai", reasoning_effort="high"),
-        deadline=in_an_hour(),
-    )
+    asked = task(code(OPENCODE, "openai", reasoning_effort="high"))
     outcome = await runner.run(asked, in_an_hour())
     assert outcome.error == (
         "the harness refuses the task: harness.settings.reasoning_effort: "
         "is not declared by the adapter settings schema"
     )
-    assert sandboxes.steps == []
+    assert sandbox.starts == 0
 
 
-async def test_a_failed_run_becomes_the_tasks_error(
-    runner: FabricOpenShellRunner, sandboxes: Sandboxes
+async def test_a_failed_agent_is_the_tasks_error_and_opens_no_pull_request(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox, github: GitHub
 ) -> None:
-    sandboxes.result = result(
-        status="failed",
-        error={
-            "stage": "invoke",
-            "code": "timeout",
-            "message": "the invocation passed its deadline",
-            "retryable": False,
-        },
-    )
-    outcome = await runner.run(task(), in_an_hour())
-    assert outcome == Outcome(error="timeout: the invocation passed its deadline")
-    assert sandboxes.steps[-2:] == ["stop", "release"]
+    async def fails(config: FabricConfig, text: str) -> RunResult:
+        return result(
+            status="failed",
+            error={"stage": "invoke", "code": "timeout", "message": "it took too long"},
+        )
+
+    sandbox.agent = fails
+    assert await runner.run(task(), in_an_hour()) == Outcome(error="timeout: it took too long")
+    assert github.opened == []
 
 
-async def test_a_run_that_ends_without_an_error_says_how_it_ended(
-    runner: FabricOpenShellRunner, sandboxes: Sandboxes
+async def test_two_tasks_at_once_run_in_two_workspaces(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox
 ) -> None:
-    sandboxes.result = result(status="cancelled")
-    assert await runner.run(task(), in_an_hour()) == Outcome(error="the run ended as cancelled")
+    both_in = asyncio.Event()
+
+    async def waits_for_the_other(config: FabricConfig, text: str) -> RunResult:
+        if len(sandbox.configs) == 2:
+            both_in.set()
+        await asyncio.wait_for(both_in.wait(), 20)
+        return result(status="succeeded", output={"response": "Done."})
+
+    sandbox.agent = waits_for_the_other
+    one = Task(id="1", inputs=code(), deadline=in_an_hour())
+    two = Task(id="2", inputs=code(), deadline=in_an_hour())
+    outcomes = await asyncio.gather(runner.run(one, in_an_hour()), runner.run(two, in_an_hour()))
+    assert [outcome.error for outcome in outcomes] == [None, None]
+    assert sorted(workspace_of(config).name for config in sandbox.configs) == [
+        "workspace-1",
+        "workspace-2",
+    ]
 
 
-async def test_a_gateway_that_makes_no_sandbox_is_the_tasks_error(
-    runner: FabricOpenShellRunner, sandboxes: Sandboxes
-) -> None:
-    sandboxes.failures["prepare"] = FabricRuntimeError(
-        "environment provider `openshell` failed during `prepare` (connect)",
-        stage="environment_prepare",
-    )
-    outcome = await runner.run(task(), in_an_hour())
-    assert outcome == Outcome(
-        error="fabric, at environment_prepare: "
-        "environment provider `openshell` failed during `prepare` (connect)"
-    )
-    assert sandboxes.steps == ["prepare"]
-
-
-async def test_a_harness_that_does_not_start_leaves_no_sandbox(
-    runner: FabricOpenShellRunner, sandboxes: Sandboxes
-) -> None:
-    sandboxes.failures["start"] = FabricRuntimeError("the adapter did not start", stage="start")
-    outcome = await runner.run(task(), in_an_hour())
-    assert outcome == Outcome(error="fabric, at start: the adapter did not start")
-    assert sandboxes.steps == ["prepare", "start", "release"]
-
-
-async def test_a_runtime_that_does_not_stop_still_loses_its_sandbox(
-    runner: FabricOpenShellRunner, sandboxes: Sandboxes, caplog: pytest.LogCaptureFixture
-) -> None:
-    sandboxes.failures["stop"] = FabricRuntimeError("the runtime is busy", stage="stop")
-    sandboxes.failures["release"] = FabricRuntimeError("the gateway is gone", stage="release")
-    outcome = await runner.run(task(), in_an_hour())
-    assert outcome.error is None
-    assert sandboxes.steps == ["prepare", "start", "invoke", "stop", "release"]
-    assert "the runtime did not stop: the runtime is busy" in caplog.text
-    assert "the sandbox was not released, and may be left behind" in caplog.text
-
-
-async def test_a_task_past_its_deadline_gets_no_sandbox(
-    runner: FabricOpenShellRunner, sandboxes: Sandboxes
+async def test_a_task_past_its_deadline_takes_no_workspace(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox
 ) -> None:
     outcome = await runner.run(task(), datetime.now(UTC) - timedelta(seconds=1))
     assert outcome == Outcome(error="deadline")
-    assert sandboxes.steps == []
+    assert sandbox.starts == 0
 
 
-async def test_the_deadline_ends_the_run_and_its_sandbox(
-    runner: FabricOpenShellRunner, sandboxes: Sandboxes
+async def test_the_deadline_ends_a_task_and_frees_its_workspace(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox
 ) -> None:
-    sandboxes.waits = True
-    outcome = await runner.run(task(), datetime.now(UTC) + timedelta(seconds=0.05))
+    slow = task(run_tests_exec="m3-factory/scripts/slow.sh")
+    outcome = await runner.run(slow, datetime.now(UTC) + timedelta(seconds=3))
     assert outcome == Outcome(error="deadline")
-    assert sandboxes.steps == ["prepare", "start", "invoke", "stop", "release"]
+    assert sandbox.inputs == []
+    assert (await runner.run(task(), in_an_hour())).error is None
+    assert workspace_of(sandbox.configs[0]).name == "workspace-1"
 
 
-async def test_a_cancelled_run_ends_its_sandbox_before_it_goes(
-    runner: FabricOpenShellRunner, sandboxes: Sandboxes
+async def test_a_cancelled_task_frees_its_workspace(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox
 ) -> None:
-    sandboxes.waits = True
+    started = asyncio.Event()
+
+    async def never_ends(config: FabricConfig, text: str) -> RunResult:
+        started.set()
+        await asyncio.Event().wait()
+        raise AssertionError("the run was to be cancelled")
+
+    sandbox.agent = never_ends
     run = asyncio.create_task(runner.run(task(), in_an_hour()))
-    await sandboxes.invoking.wait()
+    await started.wait()
     run.cancel()
     with pytest.raises(asyncio.CancelledError):
         await run
-    assert sandboxes.steps == ["prepare", "start", "invoke", "stop", "release"]
+    sandbox.agent = commits({})
+    assert (await runner.run(task(), in_an_hour())).error is None
+    assert workspace_of(sandbox.configs[-1]).name == "workspace-1"
 
 
-async def test_a_run_cancelled_twice_still_ends_its_sandbox(
-    runner: FabricOpenShellRunner, sandboxes: Sandboxes
+async def test_a_task_runs_without_a_task_of_the_queue(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox
 ) -> None:
-    sandboxes.waits = True
-    run = asyncio.create_task(runner.run(task(), in_an_hour()))
-    await sandboxes.invoking.wait()
-    run.cancel()
-    # The second cancel comes while the sandbox is closing, as when the worker's process ends.
-    await asyncio.sleep(0)
-    run.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await run
-    for _ in range(5):
-        await asyncio.sleep(0)
-    assert sandboxes.steps == ["prepare", "start", "invoke", "stop", "release"]
-
-
-async def test_a_code_task_runs_without_a_task_of_the_queue(
-    runner: FabricOpenShellRunner, sandboxes: Sandboxes
-) -> None:
-    outcome = await runner.run_code(CodeTask.from_inputs(inputs()), in_an_hour())
+    outcome = await runner.run_task(from_inputs(code()), in_an_hour())
     assert outcome.error is None
-    [config] = sandboxes.configs
-    assert config.metadata.name == "m3-task"
+    [config] = sandbox.configs
+    assert config.metadata.name.startswith("m3-task-")
+
+
+async def test_the_sandbox_ends_as_the_runner_closes(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox
+) -> None:
+    await runner.run(task(), in_an_hour())
+    assert not sandbox.closed
+    await runner.close()
+    assert sandbox.closed

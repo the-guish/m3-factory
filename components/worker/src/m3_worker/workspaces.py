@@ -13,7 +13,7 @@ import json
 import logging
 from typing import Any, NamedTuple
 
-from m3_worker.sandbox import Sandbox
+from m3_worker.sandbox import Completed, Sandbox
 from m3_worker.settings import Settings
 from m3_worker.tasks import Repository, TaskFailedError, folder_of
 
@@ -155,6 +155,7 @@ class Workspaces:
         self._free = sorted(range(1, size + 1), reverse=True)
         self._freed = asyncio.Condition()
         self._setting_up = asyncio.Lock()
+        self._executing: dict[int, asyncio.Future[Completed]] = {}
         self._fetching = {repository: asyncio.Lock() for repository in settings.repositories}
 
     # The workspaces.
@@ -177,6 +178,13 @@ class Workspaces:
         return workspace
 
     async def free(self, workspace: Workspace) -> None:
+        """Hand the workspace to the next task, once its last executable has ended."""
+        executing = self._executing.pop(workspace.number, None)
+        if executing is not None and not executing.done():
+            # The sandbox ends no command early. The next task must not find one running.
+            await asyncio.wait({executing})
+        if executing is not None and not executing.cancelled():
+            executing.exception()
         async with self._freed:
             self._free.append(workspace.number)
             self._free.sort(reverse=True)
@@ -236,9 +244,14 @@ class Workspaces:
 
     async def execute(self, workspace: Workspace, field: str, path: str, seconds: float) -> None:
         """Run an executable of the task from the workspace's folder. A failure ends the task."""
-        done = await self._sandbox.exec(
-            [f"{workspace.folder}/{path}"], cwd=workspace.folder, timeout=seconds
+        executing = asyncio.ensure_future(
+            self._sandbox.exec(
+                [f"{workspace.folder}/{path}"], cwd=workspace.folder, timeout=seconds
+            )
         )
+        self._executing[workspace.number] = executing
+        # A cancelled task leaves its executable to end in the sandbox, within its time.
+        done = await asyncio.shield(executing)
         if done.exit_code != 0:
             raise TaskFailedError(
                 f"{field} ended with {done.exit_code}: {_tail(done.stdout + done.stderr)}"

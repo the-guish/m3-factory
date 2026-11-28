@@ -54,6 +54,9 @@ class Runner(ABC):
     async def run(self, task: Task, deadline: datetime) -> Outcome:
         """Run the task, and end the run at ``deadline``."""
 
+    async def close(self) -> None:  # noqa: B027  a runner that keeps nothing closes nothing
+        """End what the runner keeps between tasks, as the worker stops."""
+
 
 # In the task queue.
 

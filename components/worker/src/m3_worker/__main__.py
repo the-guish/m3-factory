@@ -36,16 +36,20 @@ async def _run() -> None:
     concurrency = max_concurrency()
     # A wrong setting of the runner stops the start, before the worker takes a task.
     runner = adapters.load(Runner)()
-    api = M3TaskApi.from_env()
     try:
-        source = adapters.load(TaskSource)(api)
-        worker = Worker(source, api, runner, max_concurrency=concurrency)
-        loop = asyncio.get_running_loop()
-        for stop in (signal.SIGINT, signal.SIGTERM):
-            loop.add_signal_handler(stop, worker.stop)
-        await worker.run()
+        api = M3TaskApi.from_env()
+        try:
+            source = adapters.load(TaskSource)(api)
+            worker = Worker(source, api, runner, max_concurrency=concurrency)
+            loop = asyncio.get_running_loop()
+            for stop in (signal.SIGINT, signal.SIGTERM):
+                loop.add_signal_handler(stop, worker.stop)
+            await worker.run()
+        finally:
+            await api.close()
     finally:
-        await api.close()
+        # The runner's sandbox ends with the worker.
+        await runner.close()
 
 
 def main() -> None:
