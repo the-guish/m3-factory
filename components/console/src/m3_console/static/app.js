@@ -389,6 +389,7 @@ function taskScreen(id) {
 // A task's id, as the task queue makes it: a UUID in lower case. The console's API takes no other.
 const TASK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const POLL_MS = 1500; // how often the Task screen reads a task that has not finished
+const RETRY_MAX_MS = 30000; // the longest wait before another read, after reads that failed
 let shown = 0; // counts the screens shown, so the polls of a screen left behind stop
 const seen = {}; // the real tasks read in this visit, by id: "Run again" takes their inputs
 
@@ -470,14 +471,22 @@ function realTaskView(r) {
 }
 
 // A task the task queue holds. The screen reads it again every POLL_MS until its run has ended,
-// or until another screen is shown.
+// or until another screen is shown. A hidden page reads nothing, and a read that fails is tried
+// again after twice as long each time, up to RETRY_MAX_MS.
 function realTaskScreen(id) {
   const mine = shown;
   let last = null;
+  let failures = 0; // the reads that failed in a row
   view.innerHTML = `
     <nav class="crumbs"><a href="#/tasks">Tasks</a> / <span class="mono">${esc(id)}</span></nav>
     <header class="page"><h1><span class="mono">${esc(id)}</span></h1></header>
     <p class="conn muted small" id="task-problem" data-testid="task-problem" role="status">Reading the task from the task queue…</p>`;
+  // Reads again after `ms`. A hidden page waits until it shows, and reads then.
+  const later = (ms) => setTimeout(() => {
+    if (mine !== shown) return;
+    if (document.hidden) document.addEventListener("visibilitychange", () => poll(), { once: true });
+    else poll();
+  }, ms);
   const poll = async () => {
     if (mine !== shown) return;
     let text, r;
@@ -494,16 +503,22 @@ function realTaskScreen(id) {
       }
       const el = view.querySelector("#task-problem");
       if (el) { el.textContent = e.message; el.classList.add("st-warn"); }
-      if (e.status !== 503) setTimeout(poll, POLL_MS * 2);
+      failures++;
+      if (e.status !== 503) later(Math.min(POLL_MS * 2 ** failures, RETRY_MAX_MS));
       return;
     }
     if (mine !== shown) return;
+    failures = 0;
     if (text !== last) {
       last = text;
       seen[r.id] = { id: r.id, inputsText: r.inputsText };
       view.innerHTML = realTaskView(r);
+    } else {
+      // The task is as it was, so the page stays. The line of a read that failed goes.
+      const el = view.querySelector("#task-problem");
+      if (el) { el.textContent = ""; el.classList.remove("st-warn"); }
     }
-    if (!r.ended) setTimeout(poll, POLL_MS);
+    if (!r.ended) later(POLL_MS);
   };
   poll();
 }

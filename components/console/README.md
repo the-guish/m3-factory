@@ -154,6 +154,9 @@ its foot opens Preferences.
   `GET /api/tasks/{id}`. A link to the page, or a reload, reads it again.
 - A real task's page reads the task every 1.5 seconds until the task has finished. The reads stop
   when the person leaves the page.
+- A hidden page reads nothing. The page reads the task again once it shows.
+- A read that fails shows its reason on the page. The page reads again after 3 seconds, then
+  after twice as long each time, up to 30 seconds, and the reason goes once a read works.
 - A real task's page formats its inputs and its result without reading their numbers, as Submit
   task does.
 - A real task's page has two hooks for a browser test. `#task-state` (`data-testid="task-state"`)
