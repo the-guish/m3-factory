@@ -18,7 +18,10 @@ from m3_worker.settings import Settings
 from m3_worker.tasks import Repository, TaskFailedError, folder_of
 
 COMMAND_SECONDS = 900.0
-"""How long one of the worker's own git commands has: a first clone is the longest."""
+"""How long one of the worker's own git commands has."""
+
+CLONE_SECONDS = 3600.0
+"""How long a first clone of one repository has. A clone that is cut starts from nothing."""
 
 MAX_OUTPUT = 4000
 """The most of a failed command's output that the task's error holds."""
@@ -29,11 +32,37 @@ token=$(printenv "$token_env") || { echo "the sandbox holds no variable $token_e
 
 # Each script takes its values as arguments, so no value is read as shell.
 
+_MISSING = """
+set -eu
+home=$1
+shift
+for repository in "$@"; do
+    [ -d "$home/repos/$repository/.git" ] || echo "$repository"
+done
+"""
+
+# A clone takes its place once it is whole, so one that was cut short is no clone.
+_CLONE = (
+    """
+set -eu
+home=$1 url=$2 header=$3 token_env=$4 repository=$5
+"""
+    + _TOKEN
+    + """
+clone="$home/repos/$repository"
+mkdir -p "$(dirname "$clone")"
+rm -rf "$clone.partial"
+git -c "http.extraHeader=$header $token" clone --quiet --no-checkout \\
+    "$url/$repository.git" "$clone.partial"
+mv "$clone.partial" "$clone"
+"""
+)
+
 _SETUP = (
     """
 set -eu
-home=$1 workspace=$2 url=$3 header=$4 token_env=$5 user_name=$6 user_email=$7
-shift 7
+home=$1 workspace=$2 header=$3 token_env=$4 user_name=$5 user_email=$6
+shift 6
 """
     + _TOKEN
     + """
@@ -41,21 +70,17 @@ mkdir -p "$workspace"
 for repository in "$@"; do
     clone="$home/repos/$repository"
     worktree="$workspace/${repository#*/}"
-    if [ ! -d "$clone/.git" ]; then
-        # A clone takes its place once it is whole, so one that was cut short is no clone.
-        mkdir -p "$(dirname "$clone")"
-        rm -rf "$clone.partial"
-        git -c "http.extraHeader=$header $token" clone --quiet --no-checkout \\
-            "$url/$repository.git" "$clone.partial"
-        mv "$clone.partial" "$clone"
-    fi
     # The clone keeps the header, so the agent's own git reaches the repository too.
     git -C "$clone" config http.extraHeader "$header $token"
     [ -z "$user_name" ] || git -C "$clone" config user.name "$user_name"
     [ -z "$user_email" ] || git -C "$clone" config user.email "$user_email"
-    # A worktree that the last task deleted, or cut from its clone, is made again. git keeps a
-    # deleted worktree on its list until a prune.
-    if ! git -C "$worktree" rev-parse --git-dir >/dev/null 2>&1; then
+    # A folder is the worktree when its git folder is the clone's own. A worktree that the last
+    # task deleted, cut from its clone or replaced is made again. git keeps a deleted worktree
+    # on its list until a prune.
+    ours=$(git -C "$clone" rev-parse --path-format=absolute --git-common-dir)
+    theirs=$(git -C "$worktree" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) ||
+        theirs=
+    if [ "$theirs" != "$ours" ]; then
         rm -rf "$worktree"
         git -C "$clone" worktree prune
         git -C "$clone" worktree add --quiet --detach "$worktree"
@@ -187,17 +212,33 @@ class Workspaces:
     async def _set_up(self, workspace: Workspace) -> None:
         """Make the sandbox, the clones and this workspace's worktrees, where they are missing."""
         github, git = self._settings.github, self._settings.git
+        token_env = self._settings.credentials.token_env
+        home = self._sandbox.home
         # Two workspaces must not clone the same repository at once.
         async with self._setting_up:
             await self._sandbox.start()
+            missing = await self._script(
+                "look for the clones", _MISSING, home, *self._settings.repositories
+            )
+            # Each first clone is a command of its own, so a long one costs the others no time.
+            for repository in missing.split():
+                await self._script(
+                    f"clone {repository}",
+                    _CLONE,
+                    home,
+                    github.url,
+                    github.auth_header,
+                    token_env,
+                    repository,
+                    seconds=CLONE_SECONDS,
+                )
             await self._script(
                 "set the workspace up",
                 _SETUP,
-                self._sandbox.home,
+                home,
                 workspace.folder,
-                github.url,
                 github.auth_header,
-                self._settings.credentials.token_env,
+                token_env,
                 git.user_name,
                 git.user_email,
                 *self._settings.repositories,
@@ -338,10 +379,15 @@ class Workspaces:
             raise TaskFailedError(f"{method} {url} answered no JSON") from None
 
     async def _script(
-        self, what: str, script: str, *values: str, stdin: bytes | None = None
+        self,
+        what: str,
+        script: str,
+        *values: str,
+        stdin: bytes | None = None,
+        seconds: float = COMMAND_SECONDS,
     ) -> str:
         """Run one of the worker's scripts in the sandbox. A failure names what it was doing."""
-        done = await self._run(["sh", "-c", script, "m3", *values], COMMAND_SECONDS, stdin=stdin)
+        done = await self._run(["sh", "-c", script, "m3", *values], seconds, stdin=stdin)
         if done.exit_code != 0:
             raise TaskFailedError(
                 f"the worker could not {what}: {_tail(done.stderr + done.stdout)}"
@@ -367,7 +413,13 @@ class Workspaces:
         try:
             return await asyncio.shield(running)
         except asyncio.CancelledError:
-            await asyncio.wait({running})
+            # A task is cancelled more than once: by its deadline, and then by the worker's
+            # loop. The wait goes on through each, until the command has ended.
+            while not running.done():
+                try:
+                    await asyncio.wait({running})
+                except asyncio.CancelledError:
+                    continue
             if not running.cancelled():
                 running.exception()
             raise

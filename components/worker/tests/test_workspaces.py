@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from fabric_testing import TOKEN, GitHub, LocalSandbox, git, settings
 
+from m3_worker import workspaces as workspaces_module
 from m3_worker.tasks import Repository, TaskFailedError
 from m3_worker.workspaces import Workspaces
 
@@ -316,3 +317,71 @@ async def test_a_cancelled_task_keeps_its_workspace_until_its_command_has_ended(
         await first
     workspace = await asyncio.wait_for(second, 30)
     assert (Path(workspace.folder) / "m3-factory/README.md").read_text() == "m3-factory\n"
+
+
+async def test_a_second_cancellation_still_waits_for_the_running_command(
+    workspaces: Workspaces, sandbox: LocalSandbox
+) -> None:
+    running = asyncio.Event()
+    ends = asyncio.Event()
+    real = sandbox.exec
+
+    async def slow(*arguments: Any, **how: Any) -> Any:
+        running.set()
+        await ends.wait()
+        return await real(*arguments, **how)
+
+    sandbox.exec = slow  # type: ignore[method-assign]
+    first = asyncio.create_task(workspaces.reserve())
+    await running.wait()
+    # The deadline cancels the task, and then the worker's loop cancels it again.
+    first.cancel()
+    await asyncio.sleep(0.05)
+    first.cancel()
+    await asyncio.sleep(0.05)
+    assert not first.done()
+    ends.set()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+
+
+async def test_each_first_clone_is_a_command_with_a_limit_of_its_own(
+    workspaces: Workspaces, sandbox: LocalSandbox
+) -> None:
+    clones: list[tuple[str, float]] = []
+    real = sandbox.exec
+
+    async def noting(command: Any, *, timeout: float, **how: Any) -> Any:
+        if command[2] == workspaces_module._CLONE:
+            clones.append((command[-1], timeout))
+        return await real(command, timeout=timeout, **how)
+
+    sandbox.exec = noting  # type: ignore[method-assign]
+    workspace = await workspaces.reserve()
+    limit = workspaces_module.CLONE_SECONDS
+    assert clones == [("the-guish/m3-factory", limit), ("the-guish/fa1", limit)]
+    # A clone that is there is not asked for again.
+    await workspaces.free(workspace)
+    await workspaces.reserve()
+    assert len(clones) == 2
+
+
+async def test_a_folder_of_another_repository_is_not_taken_for_the_worktree(
+    workspaces: Workspaces, sandbox: LocalSandbox
+) -> None:
+    import shutil
+
+    workspace = await workspaces.reserve()
+    worktree = Path(workspace.folder) / "m3-factory"
+    # An agent replaced its repository's folder with a repository of its own.
+    shutil.rmtree(worktree)
+    worktree.mkdir()
+    git(worktree, "init", "--quiet")
+    (worktree / "planted.txt").write_text("not the repository\n")
+    await workspaces.free(workspace)
+    again = await workspaces.reserve()
+    await workspaces.check_out(again, FACTORY, "m3/task-2")
+    assert (worktree / "README.md").read_text() == "m3-factory\n"
+    assert not (worktree / "planted.txt").exists()
+    clone = Path(sandbox.home) / "repos/the-guish/m3-factory"
+    assert str(worktree) in git(clone, "worktree", "list")

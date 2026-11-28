@@ -107,6 +107,8 @@ class SandboxToken:
                 )
             except httpx.HTTPError as error:
                 _log.warning("the sandbox's token was not extended this time: %s", error)
+                if self._ended(ends):
+                    return
                 continue
             if response.status_code == 404:
                 # cred-authz forgot the token as it restarted, or the token ended.
@@ -117,8 +119,18 @@ class SandboxToken:
                 _log.warning(
                     "cred-authz answered %d to the token's extension", response.status_code
                 )
+                if self._ended(ends):
+                    return
                 continue
             ends = _ends(response.json())
+
+    def _ended(self, ends: datetime) -> bool:
+        """Whether the token ended with no extension. The sandbox then holds a dead token."""
+        if datetime.now(UTC) < ends:
+            return False
+        _log.warning("the sandbox's token ended before cred-authz extended it")
+        self.lost.set()
+        return True
 
     async def _ask(self, method: str, path: str, body: dict[str, Any]) -> dict[str, Any]:
         try:

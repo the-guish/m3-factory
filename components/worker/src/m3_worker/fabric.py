@@ -254,9 +254,8 @@ class FabricOpenShellRunner(Runner):
         self, task: CodeTask | ReviewTask, deadline: datetime, *, task_id: str | None = None
     ) -> Outcome:
         """Run the task in a free workspace, and end the run at ``deadline``."""
-        seconds = _left(deadline)
         # A code task that has no time for its drafts would lose its agent's work.
-        if seconds <= _kept(task):
+        if _left(deadline) <= _kept(task):
             return Outcome(error=DEADLINE_ERROR)
         job = task_id or uuid.uuid4().hex[:12]
         try:
@@ -265,12 +264,20 @@ class FabricOpenShellRunner(Runner):
             return Outcome(error=str(refused))
         _log.info("task %s runs on %s", job, task.harness.adapter_id)
         try:
-            async with asyncio.timeout(seconds):
+            # The limit is the deadline's own: the time left is read as the limit is set.
+            async with asyncio.timeout(max(_left(deadline), 0.0)) as limit:
                 return await self._run(task, deadline, job)
         except TimeoutError:
-            # The deadline came, or the two executables left the agent no time before it.
+            # Another timeout is a failure of the run, and the worker's loop names it.
+            if not limit.expired():
+                raise
+            return Outcome(error=DEADLINE_ERROR)
+        except _OutOfTime:
             return Outcome(error=DEADLINE_ERROR)
         except TaskFailedError as failed:
+            # A command that the deadline cut short failed by the deadline.
+            if _left(deadline) <= 0:
+                return Outcome(error=DEADLINE_ERROR)
             return Outcome(error=str(failed))
         except FabricError as error:
             return Outcome(error=f"fabric, at {error.stage or 'an unknown stage'}: {error}")
@@ -331,7 +338,7 @@ class FabricOpenShellRunner(Runner):
             # The agent ends before the deadline, by the time that its drafts take.
             seconds = _left(deadline) - _kept(task)
             if seconds <= 0:
-                raise TimeoutError
+                raise _OutOfTime
             config = self._config(task, f"m3-task-{job}", workspace.folder, seconds)
             outcome = outcome_of(await self._sandbox.run_agent(config, text))
             if outcome.error is not None or not isinstance(task, CodeTask):
@@ -401,7 +408,20 @@ class FabricOpenShellRunner(Runner):
         left = asyncio.create_task(leaving)
         self._leaving.add(left)
         left.add_done_callback(self._leaving.discard)
-        await asyncio.shield(left)
+        try:
+            await asyncio.shield(left)
+        except asyncio.CancelledError:
+            # The run answers once its workspace is free, whatever cancels it meanwhile.
+            while not left.done():
+                try:
+                    await asyncio.wait({left})
+                except asyncio.CancelledError:
+                    continue
+            raise
+
+
+class _OutOfTime(Exception):
+    """The two executables left the agent no time before the deadline."""
 
 
 def _left(deadline: datetime) -> float:

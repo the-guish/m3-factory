@@ -33,6 +33,8 @@ class Authz:
         self.requests: list[tuple[str, str, Any, str | None]] = []
         self.forgets = False
         """Whether the next extension finds no token, as after a restart of ``cred-authz``."""
+        self.down = False
+        """Whether ``cred-authz`` answers 503 to an extension."""
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self._answer)
@@ -53,6 +55,8 @@ class Authz:
                 },
             )
         if request.method == "PUT":
+            if self.down:
+                return httpx.Response(503, json={"detail": "a secret is missing"})
             if self.forgets:
                 return httpx.Response(404, json={"detail": "no token of this id is alive"})
             answer = {"id": path.rsplit("/", 1)[1], "expires": body["deadline"]}
@@ -479,3 +483,18 @@ def test_an_https_gateway_gets_a_channel_with_tls(
     else:
         # TLS on the system's roots, unless the settings name a CA.
         assert tls == TlsConfig(ca_path=files.get("ca_file"), cert_path=None, key_path=None)
+
+
+async def test_a_token_that_ended_without_an_extension_is_lost(
+    setup: Settings, authz: Authz
+) -> None:
+    # cred-authz answers no extension for longer than the token lives.
+    authz.down = True
+    brief = setup.model_copy(
+        update={"credentials": setup.credentials.model_copy(update={"token_hours": 0.2 / 3600})}
+    )
+    token = SandboxToken(brief, transport=authz.transport(), least_seconds=0.01)
+    await token.mint("m3-0123456789ab")
+    # The token has ended, so the sandbox holds a dead one: the next task makes both again.
+    await asyncio.wait_for(token.lost.wait(), 5)
+    await token.close()

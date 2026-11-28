@@ -282,12 +282,17 @@ def test_the_paths_of_the_gateways_tls_start_at_the_settings_file(tmp_path: Path
     file.write_text(
         file.read_text()
         + '\n[openshell]\nca_file = "gateway-ca.crt"\ncert_file = "tls/worker.crt"\n'
-        + 'key_file = "/etc/m3/worker.key"\n'
+        + f'key_file = "{tmp_path}/keys/worker.key"\n'
     )
+    (tmp_path / "keys").mkdir()
+    (tmp_path / "keys/worker.key").write_text("a key\n")
+    (tmp_path / "tls").mkdir()
+    for name in ("gateway-ca.crt", "tls/worker.crt"):
+        (tmp_path / name).write_text("a certificate\n")
     access = Settings.from_file(file).openshell
     assert access.ca_file == tmp_path / "gateway-ca.crt"
     assert access.cert_file == tmp_path / "tls/worker.crt"
-    assert access.key_file == Path("/etc/m3/worker.key")
+    assert access.key_file == tmp_path / "keys/worker.key"
 
 
 @pytest.mark.parametrize("address", ["openshell-gateway:8080", "https://", "ftp://gateway:21"])
@@ -296,3 +301,62 @@ def test_a_gateway_without_a_host_stops_the_start(tmp_path: Path, address: str) 
     file.write_text(file.read_text().replace("https://openshell-gateway:8080", address))
     with pytest.raises(SystemExit, match=r"connection\.gateway: expected an address such as"):
         Settings.from_file(file)
+
+
+@pytest.mark.parametrize("port", ["80a", "99999", "-1"])
+def test_a_gateway_with_a_wrong_port_stops_the_start(tmp_path: Path, port: str) -> None:
+    file = settings_file(tmp_path)
+    file.write_text(file.read_text().replace("openshell-gateway:8080", f"openshell-gateway:{port}"))
+    with pytest.raises(SystemExit, match=r"connection\.gateway: expected an address such as"):
+        Settings.from_file(file)
+
+
+@pytest.mark.parametrize(
+    ("table", "said"),
+    [
+        (
+            '[openshell]\ncert_file = "worker.crt"\n',
+            "openshell: cert_file and key_file come together",
+        ),
+        (
+            '[openshell]\nkey_file = "worker.key"\n',
+            "openshell: cert_file and key_file come together",
+        ),
+        ('[openshell]\nca_file = "missing-ca.crt"\n', "openshell.ca_file: no such file"),
+    ],
+)
+def test_wrong_tls_files_of_the_gateway_stop_the_start(
+    tmp_path: Path, table: str, said: str
+) -> None:
+    file = settings_file(tmp_path)
+    (tmp_path / "worker.crt").write_text("a certificate\n")
+    (tmp_path / "worker.key").write_text("a key\n")
+    file.write_text(file.read_text() + "\n" + table)
+    with pytest.raises(SystemExit) as stopped:
+        Settings.from_file(file)
+    assert said in str(stopped.value)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "said"),
+    [
+        (
+            'token_file = "worker-token"',
+            'token_file = "no-token"',
+            "credentials.token_file: no such file",
+        ),
+        (
+            'token_file = "worker-token"',
+            'token_file = "worker-token"\nca_file = "no-ca.crt"',
+            "credentials.ca_file: no such file",
+        ),
+    ],
+)
+def test_a_missing_file_of_cred_authz_stops_the_start(
+    tmp_path: Path, old: str, new: str, said: str
+) -> None:
+    file = settings_file(tmp_path)
+    file.write_text(file.read_text().replace(old, new))
+    with pytest.raises(SystemExit) as stopped:
+        Settings.from_file(file)
+    assert said in str(stopped.value)

@@ -142,8 +142,7 @@ class Settings(_Frozen):
             raise SystemExit(f"{path}: {issues(error)}") from None
         if not settings.connection.get("gateway"):
             raise SystemExit(f"{path}: connection.gateway holds no address of the gateway")
-        gateway = urlsplit(str(settings.connection["gateway"]))
-        if gateway.scheme not in ("http", "https") or not gateway.hostname:
+        if not _is_an_address(str(settings.connection["gateway"])):
             raise SystemExit(
                 f"{path}: connection.gateway: expected an address such as https://host:8080"
             )
@@ -176,6 +175,21 @@ class Settings(_Frozen):
                 "policy_file": _placed(folder, settings.policy_file),
             }
         )
+        # What the first task would trip on stops the start instead: a file that is not
+        # there, and a client certificate without its key.
+        gateway = placed.openshell
+        if (gateway.cert_file is None) != (gateway.key_file is None):
+            raise SystemExit(f"{path}: openshell: cert_file and key_file come together")
+        files = {
+            "credentials.token_file": placed.credentials.token_file,
+            "credentials.ca_file": placed.credentials.ca_file,
+            "openshell.ca_file": gateway.ca_file,
+            "openshell.cert_file": gateway.cert_file,
+            "openshell.key_file": gateway.key_file,
+        }
+        for name, file in files.items():
+            if file is not None and not file.is_file():
+                raise SystemExit(f"{path}: {name}: no such file as {file}")
         if placed.policy_file is not None:
             # Read once, at the start: a missing policy stops the worker, and fails no task.
             try:
@@ -187,6 +201,20 @@ class Settings(_Frozen):
     def policy_yaml(self) -> str | None:
         """The sandbox's policy, as the worker read it at its start."""
         return self._policy
+
+
+def _is_an_address(gateway: str) -> bool:
+    """Whether the gateway's address has a scheme, a host and a port that a client takes."""
+    try:
+        address = urlsplit(gateway)
+        # Reading the port checks it: the standard library refuses a wrong one here.
+        return (
+            address.scheme in ("http", "https")
+            and bool(address.hostname)
+            and (address.port is None or address.port > 0)
+        )
+    except ValueError:
+        return False
 
 
 def _placed(folder: Path, file: Path | None) -> Path | None:

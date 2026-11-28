@@ -536,3 +536,38 @@ async def test_the_sandbox_ends_as_the_runner_closes(
     assert not sandbox.closed
     await runner.close()
     assert sandbox.closed
+
+
+async def test_a_deadline_that_falls_in_the_leaving_still_frees_the_workspace(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+
+    monkeypatch.setattr(fabric, "PUBLISH_SECONDS", 0.0)
+    slow_check = fabric.check
+
+    def check(config: FabricConfig) -> None:
+        # A slow check before the run: the run's limit must still be the deadline's.
+        time.sleep(0.7)
+        slow_check(config)
+
+    monkeypatch.setattr(fabric, "check", check)
+    slow = task(run_tests_exec="m3-factory/scripts/slow.sh")
+    outcome = await runner.run(slow, datetime.now(UTC) + timedelta(seconds=3))
+    assert outcome == Outcome(error="deadline")
+    monkeypatch.setattr(fabric, "check", slow_check)
+    # The task's workspace is free as soon as the task has answered.
+    assert (await runner.run(task(), in_an_hour())).error is None
+    assert workspace_of(sandbox.configs[0]).name == "workspace-1"
+
+
+async def test_a_timeout_of_the_run_itself_is_not_taken_for_the_deadline(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox
+) -> None:
+    async def times_out(config: FabricConfig, text: str) -> RunResult:
+        raise TimeoutError("the gateway took too long to answer")
+
+    sandbox.agent = times_out
+    # The deadline is an hour away: this timeout is a failure of the run.
+    with pytest.raises(TimeoutError, match="the gateway took too long"):
+        await runner.run(task(), in_an_hour())
