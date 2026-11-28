@@ -46,6 +46,8 @@ for repository in "$@"; do
         git -c "http.extraHeader=$header $token" clone --quiet --no-checkout \\
             "$url/$repository.git" "$clone"
     fi
+    # The clone keeps the header, so the agent's own git reaches the repository too.
+    git -C "$clone" config http.extraHeader "$header $token"
     [ -z "$user_name" ] || git -C "$clone" config user.name "$user_name"
     [ -z "$user_email" ] || git -C "$clone" config user.email "$user_email"
     [ -e "$worktree/.git" ] || git -C "$clone" worktree add --quiet --detach "$worktree"
@@ -53,18 +55,13 @@ done
 """
 )
 
-_FETCH = (
-    """
+_FETCH = """
 set -eu
-clone=$1 header=$2 token_env=$3 pull_request=$4
-"""
-    + _TOKEN
-    + """
-git -C "$clone" -c "http.extraHeader=$header $token" fetch --quiet --prune origin
-[ -z "$pull_request" ] || git -C "$clone" -c "http.extraHeader=$header $token" fetch --quiet \\
+clone=$1 pull_request=$2
+git -C "$clone" fetch --quiet --prune origin
+[ -z "$pull_request" ] || git -C "$clone" fetch --quiet \\
     origin "+refs/pull/$pull_request/head:refs/m3/pull/$pull_request"
 """
-)
 
 # A checkout drops what the last task changed in the tracked files, and its untracked files.
 # The ignored files stay: a virtual environment is one of them.
@@ -94,17 +91,11 @@ git -C "$worktree" status --porcelain | wc -l
 git -C "$worktree" log -1 --format=%s
 """
 
-_PUSH = (
-    """
+_PUSH = """
 set -eu
-worktree=$1 header=$2 token_env=$3 branch=$4
+worktree=$1 branch=$2
+git -C "$worktree" push --quiet --force origin "HEAD:refs/heads/$branch"
 """
-    + _TOKEN
-    + """
-git -C "$worktree" -c "http.extraHeader=$header $token" push --quiet --force \\
-    origin "HEAD:refs/heads/$branch"
-"""
-)
 
 _API = (
     """
@@ -277,8 +268,6 @@ class Workspaces:
             f"push {branch} to {repository.name}",
             _PUSH,
             self._worktree(workspace, repository.name),
-            github.auth_header,
-            self._settings.credentials.token_env,
             branch,
         )
         pulls = f"{github.api_url}/repos/{repository.name}/pulls"
@@ -322,15 +311,12 @@ class Workspaces:
         return f"{workspace.folder}/{folder_of(repository)}"
 
     async def _fetch(self, repository: str, pull_request: int | None = None) -> None:
-        github = self._settings.github
         # Two fetches of one clone would fight over its refs.
         async with self._fetching[repository]:
             await self._script(
                 f"fetch {repository}",
                 _FETCH,
                 f"{self._sandbox.home}/repos/{repository}",
-                github.auth_header,
-                self._settings.credentials.token_env,
                 "" if pull_request is None else str(pull_request),
             )
 

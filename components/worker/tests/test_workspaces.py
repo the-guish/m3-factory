@@ -65,6 +65,12 @@ async def test_the_commits_of_the_agent_carry_the_workers_identity(
     assert git(worktree, "config", "user.email") == "agent@example.com"
 
 
+async def test_the_agents_own_git_carries_the_tokens_placeholder(workspaces: Workspaces) -> None:
+    workspace = await workspaces.reserve()
+    worktree = Path(workspace.folder) / "m3-factory"
+    assert git(worktree, "config", "http.extraHeader") == f"Authorization: Bearer {TOKEN}"
+
+
 async def test_a_second_workspace_is_made_only_when_two_tasks_run_at_once(
     workspaces: Workspaces, sandbox: LocalSandbox
 ) -> None:
