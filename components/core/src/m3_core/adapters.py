@@ -12,7 +12,7 @@ from importlib.metadata import entry_points
 from typing import NamedTuple, cast
 
 from m3_core.errors import AdapterNotFoundError
-from m3_core.ports import Delivery, TaskSource
+from m3_core.ports import Delivery, SecretSource, TaskSource
 
 
 class _Choice(NamedTuple):
@@ -24,6 +24,7 @@ class _Choice(NamedTuple):
 _CHOICES: dict[type, _Choice] = {
     TaskSource: _Choice("m3.task_sources", "M3_TASK_SOURCE", "http"),
     Delivery: _Choice("m3.deliveries", "M3_DELIVERY", "inprocess"),
+    SecretSource: _Choice("m3.secret_sources", "M3_SECRET_SOURCE", "file"),
 }
 
 
