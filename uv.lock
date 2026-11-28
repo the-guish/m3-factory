@@ -432,12 +432,16 @@ source = { editable = "components/worker" }
 dependencies = [
     { name = "httpx" },
     { name = "m3-core" },
+    { name = "nemo-fabric-adapter-catalog" },
+    { name = "nemo-fabric-runtime" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "httpx", specifier = ">=0.28" },
     { name = "m3-core", editable = "components/core" },
+    { name = "nemo-fabric-adapter-catalog", specifier = "==0.7.0" },
+    { name = "nemo-fabric-runtime", specifier = "==0.7.0" },
 ]
 
 [[package]]
@@ -501,6 +505,39 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/d0/6f/43edf3be2748d0e40974a5ee046a8bb4c9961a4bdd3e7d5c6dcbf32d1af6/mypy_extensions-1.2.0.tar.gz", hash = "sha256:c6e275a07f1c2fc096b62940452d0eaa3f3af7de45d704787866240a7c6d5a51", size = 6566, upload-time = "2026-11-03T16:26:33.692Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b5/99/7b1adac7e97ce7bbda34792dc6e9b2f5cc5cffd1875883f78a818b2a2687/mypy_extensions-1.2.0-py3-none-any.whl", hash = "sha256:993e7a20aa5671eb41a7132cf555af30062da99729601601b9a8382b11cae768", size = 5114, upload-time = "2026-11-03T16:26:32.731Z" },
+]
+
+[[package]]
+name = "nemo-fabric-adapter-catalog"
+version = "0.7.0"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/be/d1/df052f89cb97936a5512fe22df16cb40e5881a550bbba5de144c4a28a3df/nemo_fabric_adapter_catalog-0.7.0-py3-none-any.whl", hash = "sha256:df2c6c4bcb8fb3cef966f6a824c98120c5cd915589d6ae96b879e71c90d2d8e3", size = 26048, upload-time = "2026-11-20T18:01:18.138Z" },
+]
+
+[[package]]
+name = "nemo-fabric-evidence"
+version = "0.7.0"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/be/22/6a32288021f8fe4489536619462150138e8be00a83d85d1dfa3dc682d8c9/nemo_fabric_evidence-0.7.0-py3-none-any.whl", hash = "sha256:cac9a84dce8c446f2360f4fa7b6597a5c6529635a80cfda13c5b5f26cac02bcf", size = 16907, upload-time = "2026-11-20T18:01:26.384Z" },
+]
+
+[[package]]
+name = "nemo-fabric-runtime"
+version = "0.7.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "httpx" },
+    { name = "nemo-fabric-evidence" },
+    { name = "pydantic" },
+    { name = "typing-extensions" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e3/58/c22fe84ffeab6691655c07217c1b97ee7e4d47c8c55d8a0a52ce96febfa6/nemo_fabric_runtime-0.7.0-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:983990f2975c9d56e342ad81a3547c2d0559e7f7fb615aedaa652ac91bb01d38", size = 4036363, upload-time = "2026-11-20T18:01:27.29Z" },
+    { url = "https://files.pythonhosted.org/packages/92/1d/8f3a21b2e5cd6c110b515556feeb81c03e7c29d8531dff3b1538efe5521f/nemo_fabric_runtime-0.7.0-cp311-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:60f38d74cd6ae0ffad39b0b26e744865e5bc63f94412199d99f3a6aebd8036df", size = 3841844, upload-time = "2026-11-20T18:01:50.198Z" },
+    { url = "https://files.pythonhosted.org/packages/f4/6a/f741d6d96f653fbb3a8151ae5e0ff227a275da38c3cbf508837920719fe0/nemo_fabric_runtime-0.7.0-cp311-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:0637806de5f4f22bfad6f8543132860c6c91e1facc3e036c15bc2122598ab709", size = 4093191, upload-time = "2026-11-20T18:02:32.286Z" },
+    { url = "https://files.pythonhosted.org/packages/98/6f/56eba9a2fd9f3da14f4c0546c23f27311ab14ac23de99d922a5c9af10cba/nemo_fabric_runtime-0.7.0-cp311-abi3-win_amd64.whl", hash = "sha256:226a0542ccb70f2edfdb159c27d9b7791bf8bb7d38026b6dcdd806a420c308f2", size = 4035533, upload-time = "2026-11-20T18:02:56.186Z" },
 ]
 
 [[package]]

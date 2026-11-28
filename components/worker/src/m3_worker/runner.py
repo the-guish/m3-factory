@@ -1,7 +1,7 @@
-"""The worker's ``Runner``.
+"""The ``receipt`` runner, for a worker with no OpenShell gateway.
 
-The run with NeMo Fabric and OpenShell comes later. This runner stands in for it: it prints
-that a task arrived, and ends at once.
+This runner stands in for a run: it prints that a task arrived, and ends at once. The run with
+NeMo Fabric and OpenShell is the ``fabric-openshell`` runner (``fabric.py``).
 """
 
 from __future__ import annotations

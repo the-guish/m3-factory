@@ -60,6 +60,8 @@ services:
       M3_FACTORY_WORKER_QUEUE_URL: http://task-queue:8080
       M3_FACTORY_WORKER_TOKEN_FILE: /run/m3/worker-token
       M3_FACTORY_WORKER_MAX_CONCURRENCY: ${M3_FACTORY_WORKER_MAX_CONCURRENCY:-1}
+      # The stand-in runner, until the OpenShell gateway joins this project.
+      M3_RUNNER: receipt
     volumes:
       - ./secrets/worker-token:/run/m3/worker-token:ro
 

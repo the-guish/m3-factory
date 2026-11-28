@@ -22,7 +22,7 @@ admin ──publish──► task queue ◄──claim / heartbeat / result─�
   ▲                    │                                         │              │
   └───claim results────┘                                         │ Fabric       ▼
                                                                  └──────► sandbox-<task>
-                                                                           │ Claude Code
+                                                                           │ the harness
                                                     tools ◄──cred-proxy ◄──┘
                                                       └────►cred-proxy ──► Anthropic, GitHub
 ```
@@ -117,19 +117,65 @@ loop has four steps.
 
 ### A run
 
-The `Runner` runs a task. The `Runner` is a library function, apart from the loop, so a neorc
-handler calls it too ([ports-and-adapters.md](ports-and-adapters.md), "The neorc worker").
+The `Runner` runs a task. `M3_RUNNER` names the runner.
 
-The run with Fabric and OpenShell is yet to come. The `Runner` prints `task received` with the
-task's id for now, and reports the result `received`.
+| runner | does |
+|---|---|
+| `fabric-openshell` | runs a code task with NeMo Fabric, in an OpenShell sandbox; the default |
+| `receipt` | prints `task received` with the task's id, and reports the result `received` |
 
-1. The worker asks `cred-authz` for a task token, bound to the task and its repository.
-2. The worker creates an OpenShell provider holding the task token.
-3. The worker runs the task with Fabric's environment calls: `prepare_environment`, then
-   `start_runtime_in`, then `release_environment`. The environment is an OpenShell sandbox from
-   the image of `components/sandbox/`, with the task's provider.
-4. The worker ends the run at the task's deadline.
-5. The worker revokes the task token and deletes the provider.
+- The `Runner` is a library function, apart from the loop. A neorc handler calls it too
+  ([ports-and-adapters.md](ports-and-adapters.md), "The neorc worker").
+- The `receipt` runner stands in for a run where no OpenShell gateway is. The Compose project
+  names it.
+
+The `fabric-openshell` runner takes five steps.
+
+1. The worker reads the task's inputs as a code task. A wrong field ends the task with an error
+   that names the field.
+2. The worker builds Fabric's config from the task's harness and model, and from its own settings
+   of that harness.
+3. The worker asks Fabric's descriptor of the adapter whether the harness takes the config. A
+   refused task gets no sandbox.
+4. The worker runs the task with Fabric's environment calls: `prepare_environment`, then
+   `start_runtime_in`, then one invocation. The environment is an OpenShell sandbox from the
+   harness's image.
+5. The worker stops the runtime and releases the sandbox, whatever the run's end. A cancelled run
+   and a run past its deadline release their sandbox too.
+
+- The task's result holds the agent's response and the usage that the harness reports.
+- A run ends at the task's deadline. Fabric gets the time left as the invocation's limit.
+- The task token of `cred-authz` is yet to come. The worker will ask for the token before the
+  run, hand it to the sandbox as an OpenShell provider, and revoke it after the run.
+
+### A code task
+
+A code task names its harness and its model as NeMo Fabric does.
+
+```json
+{
+  "kind": "code",
+  "repository": "owner/name",
+  "base_branch": "main",
+  "prompt": "...",
+  "harness": {
+    "adapter_id": "nvidia.fabric.codex",
+    "settings": { "reasoning_effort": "high" }
+  },
+  "model": { "provider": "openai", "model": "..." }
+}
+```
+
+- `harness.adapter_id` holds the id of the harness's Fabric adapter. The harnesses are Claude Code
+  (`nvidia.fabric.claude`), Codex (`nvidia.fabric.codex`) and OpenCode (`nvidia.fabric.opencode`).
+- `harness.settings.reasoning_effort` holds one of the harness's own effort values. A task without
+  it leaves the harness its default.
+- Each harness has its own effort values, and Fabric's descriptor of the adapter lists them. The
+  worker keeps no list of its own.
+- Fabric's OpenCode adapter takes no effort. A task that sets one on OpenCode is refused.
+- A task chooses the effort alone among the harness's settings. The worker holds the others.
+
+### Settings
 
 The worker reads its settings from variables:
 
@@ -138,16 +184,43 @@ The worker reads its settings from variables:
 | `M3_FACTORY_WORKER_QUEUE_URL` | the task queue's address |
 | `M3_FACTORY_WORKER_TOKEN_FILE` | the file with the worker's token |
 | `M3_FACTORY_WORKER_MAX_CONCURRENCY` | the most tasks in parallel, 1 by default |
+| `M3_RUNNER` | the runner, `fabric-openshell` by default |
+| `M3_FABRIC_OPENSHELL_SETTINGS_FILE` | the file with the settings of the `fabric-openshell` runner |
 
-The gateway's address and the address of `cred-authz` come with the run.
+The settings file of the `fabric-openshell` runner is TOML. A harness outside the file is one
+that this worker does not run.
+
+```toml
+policy_file = "sandbox-policy.yaml"
+
+[connection]
+gateway = "https://openshell-gateway.m3.internal:8080"
+
+[harnesses."nvidia.fabric.claude"]
+image = "sha256:..."
+settings = { permission_mode = "bypassPermissions" }
+
+[harnesses."nvidia.fabric.claude".models.anthropic]
+api_key_env = "ANTHROPIC_API_KEY"
+openshell_providers = ["anthropic"]
+```
+
+- `connection` holds the gateway's connection, as Fabric's OpenShell provider reads it.
+- `policy_file` names the sandbox's OpenShell policy. A relative path starts at the settings file.
+- `image` holds a digest or a local image id. OpenShell takes no moving tag.
+- `settings` holds the worker's own settings of the harness. A task's effort goes over them.
+- `models` holds the access to each model provider. `api_key_env` names the variable the harness
+  reads, and `openshell_providers` the gateway's providers that fill it with a placeholder.
+- `task_discovery_paths` names where the image keeps an adapter's descriptor. An adapter that
+  no Python package installs needs it.
 
 ## Sandbox
 
 The sandbox image is the workload of an OpenShell sandbox. The worker names the image; the image
 has no service of its own.
 
-- The image holds Fabric's runtime, the adapter `nvidia.fabric.claude`, Claude Code, git and the
-  trust bundle of the private CA.
+- An image holds Fabric's runtime, one harness with its Fabric adapter, git and the trust bundle
+  of the private CA. Each harness has an image of its own.
 - Claude Code reads `ANTHROPIC_BASE_URL`, which points at `cred-proxy`.
 - git rewrites `https://github.com/` to the route of `cred-proxy`, with `url.<base>.insteadOf`.
 
@@ -221,8 +294,8 @@ with its `docker` compute driver, and starts each sandbox as a container.
   `cred-authz` and the tools server.
 - `make-secrets.sh` makes the admin's and the worker's tokens and the database's password. The
   files stay next to `compose.yaml`, out of git.
-- The Compose project runs the task queue, its PostgreSQL and a worker for now. The other
-  components join as they are built.
+- The Compose project runs the task queue, its PostgreSQL and a worker for now. The worker has
+  the `receipt` runner there. The other components join as they are built.
 
 ## Open
 
@@ -230,3 +303,9 @@ with its `docker` compute driver, and starts each sandbox as a container.
   network, through the supervisor. The way the supervisor reaches the Compose network needs a
   first run.
 - **Results' lifetime.** The task queue keeps a delivered result. A cleanup comes later.
+- **Effort on OpenCode.** OpenCode sets its reasoning through a model's variant. Fabric's
+  OpenCode adapter exposes no variant yet.
+- **A sandbox left behind.** A worker that dies in a run leaves the run's sandbox on the gateway.
+  A sweep of the gateway's sandboxes comes later.
+- **The sandbox images.** `components/sandbox/` holds no Dockerfile yet. The first task on
+  OpenShell needs the image of its harness.

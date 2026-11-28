@@ -1,7 +1,10 @@
 # AWS deployment: overview
 
-m3-factory runs coding agents as batch tasks on Amazon EKS. A task runs Claude Code alone, and ends
-with a result and a branch.
+m3-factory runs coding agents as batch tasks on Amazon EKS. A task runs the harness it names:
+Claude Code, Codex or OpenCode. A task ends with a result and a branch.
+
+The steps and the routes below name Claude Code. Codex and OpenCode follow the same steps, and
+their routes on `cred-proxy` are yet to be described.
 
 ## Goals
 

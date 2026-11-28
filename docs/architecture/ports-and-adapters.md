@@ -71,7 +71,7 @@ The message's format then lives in one place.
 |---|---|---|
 | `m3-core` | the models (`Task`, `Lease`, `Outcome`), the ports, the adapter loader | `components/core/` |
 | `m3-task-queue` | the task queue, with `inprocess` and its PostgreSQL store | `components/task-queue/` |
-| `m3-worker` | the worker, with `http`, `m3` and the `Runner` | `components/worker/` |
+| `m3-worker` | the worker, with `http`, `m3` and the runners `fabric-openshell` and `receipt` | `components/worker/` |
 | `m3-redis` | `RedisDelivery`, `RedisTaskSource` | `components/adapters/redis/` |
 | `m3-sqs` | `SqsDelivery`, `SqsTaskSource` | `components/adapters/sqs/` |
 | `m3-aws-secrets` | `SecretSource` on AWS Secrets Manager | `components/adapters/aws-secrets/` |
@@ -88,6 +88,7 @@ Each adapter registers under an entry-point group of its port:
 | `TaskSource` | `m3.task_sources` | `M3_TASK_SOURCE`, `http` by default |
 | `Delivery` | `m3.deliveries` | `M3_DELIVERY`, `inprocess` by default |
 | `SecretSource` | `m3.secret_sources` | `M3_SECRET_SOURCE`, `file` by default |
+| `Runner` | `m3.runners` | `M3_RUNNER`, `fabric-openshell` by default |
 
 - An adapter reads its own settings from variables, such as `M3_SQS_QUEUE_URL`.
 - A name without an installed adapter stops the process at start. The error lists the installed
@@ -116,19 +117,30 @@ The image `m3-worker-neorc` holds a code location with one module:
 
 ```python
 # neorc-code/m3_tasks.py
-from m3_worker.runner import CodeTask, run
+from m3_worker.fabric import FabricOpenShellRunner
+from m3_worker.tasks import CodeTask
+
+runner = FabricOpenShellRunner.from_env()
 
 
-async def code_task(repository, base_branch, prompt, deadline):
-    outcome = await run(CodeTask(repository, base_branch, prompt), deadline=deadline)
+async def code_task(repository, base_branch, prompt, harness, model, deadline):
+    task = CodeTask(
+        kind="code",
+        repository=repository,
+        base_branch=base_branch,
+        prompt=prompt,
+        harness=harness,
+        model=model,
+    )
+    outcome = await runner.run_code(task, deadline)
     return outcome.to_json()
 ```
 
 - A neorc flow names the handler `m3_tasks:code_task`.
 - neorc accepts a handler defined in its code location alone. `code_task` is defined there, and
   calls the `Runner` inside its body.
-- The `Runner` depends on `m3-core` and on the sandbox's tools alone. The worker's loop and the
-  task queue's client stay out of it.
+- The `Runner` depends on `m3-core` and on Fabric's SDK alone. The worker's loop and the task
+  queue's client stay out of it.
 
 ## Adapters per cloud
 

@@ -235,6 +235,8 @@ class Processes:
             [sys.executable, "-m", "m3_worker"],
             M3_FACTORY_WORKER_QUEUE_URL=self.url,
             M3_FACTORY_WORKER_TOKEN_FILE=str(file),
+            # These tests have no OpenShell gateway.
+            M3_RUNNER="receipt",
             **variables,
         )
 
