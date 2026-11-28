@@ -3,11 +3,15 @@
 #
 # Each request passes three filters:
 #
-#   1. lua/request.lua notes the path for the access log, and drops the credentials that the
-#      agent wrote itself.
-#   2. ext_authz asks cred-authz, which checks the `x-task-token` header against the path, and
-#      returns the route's credential.
+#   1. lua/request.lua notes the path for the access log, and drops the client's headers that
+#      no route reads.
+#   2. ext_authz asks cred-authz, which finds the task token in `x-task-token`, `authorization`
+#      or `x-api-key`, and checks it against the path. Its answer holds the route's credential,
+#      and names the client's own headers for removal.
 #   3. The router sends the request to the route's upstream, without the task token.
+#
+# An upstream gets none of the three headers as the client wrote it: ext_authz sets each one
+# from the answer of cred-authz, or removes it.
 #
 # The files this configuration reads:
 #
@@ -68,9 +72,13 @@ static_resources:
                       failure_mode_allow: false
                       # cred-authz down, or failing, is no refusal: the client may try again.
                       status_on_error: { code: ServiceUnavailable }
+                      # The headers that may hold the task token. A stock client sends its
+                      # credential in a header of its own, and cred-authz reads the token there.
                       allowed_headers:
                         patterns:
                           - exact: x-task-token
+                          - exact: authorization
+                          - exact: x-api-key
                       http_service:
                         server_uri:
                           uri: https://cred-authz:8443
@@ -79,11 +87,15 @@ static_resources:
                         # cred-authz gets the request's method, and its path after this prefix.
                         path_prefix: /check
                         authorization_response:
-                          # The credential of the route, which replaces the client's header.
+                          # The credential of the route, which replaces the client's header. The
+                          # tools route gets the task token back, in `x-task-token`. The answer's
+                          # `x-envoy-auth-headers-to-remove` names the headers of the three that
+                          # it does not set, and ext_authz removes them.
                           allowed_upstream_headers:
                             patterns:
                               - exact: authorization
                               - exact: x-api-key
+                              - exact: x-task-token
                           # A refusal reaches the client with its reason, and no other header.
                           allowed_client_headers:
                             patterns:
@@ -120,6 +132,14 @@ static_resources:
                             host_rewrite_literal: api.anthropic.com
                             timeout: 0s
                           request_headers_to_remove: [x-task-token]
+                        - name: openai
+                          match: { prefix: /openai/ }
+                          route:
+                            cluster: openai
+                            prefix_rewrite: /
+                            host_rewrite_literal: api.openai.com
+                            timeout: 0s
+                          request_headers_to_remove: [x-task-token]
                         - name: git
                           match: { prefix: /git/github.com/ }
                           route:
@@ -137,7 +157,7 @@ static_resources:
                             timeout: 0s
                           request_headers_to_remove: [x-task-token]
                         # The tools server keeps the task token: it calls GitHub with it,
-                        # through cred-proxy.
+                        # through cred-proxy. cred-authz sets `x-task-token` on this route.
                         - name: tools
                           match: { prefix: /tools/ }
                           route:
@@ -212,6 +232,29 @@ static_resources:
               match_typed_subject_alt_names:
                 - san_type: DNS
                   matcher: { exact: api.anthropic.com }
+
+    - name: openai
+      type: LOGICAL_DNS
+      dns_lookup_family: V4_PREFERRED
+      connect_timeout: 5s
+      load_assignment:
+        cluster_name: openai
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: api.openai.com, port_value: 443 }
+      transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+          sni: api.openai.com
+          common_tls_context:
+            validation_context:
+              trusted_ca: { filename: /etc/ssl/certs/ca-certificates.crt }
+              match_typed_subject_alt_names:
+                - san_type: DNS
+                  matcher: { exact: api.openai.com }
 
     - name: github
       type: LOGICAL_DNS

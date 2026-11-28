@@ -6,7 +6,14 @@ from importlib.metadata import EntryPoint
 
 import pytest
 
-from m3_core import AdapterNotFoundError, Delivery, SecretSource, TaskSource, adapters
+from m3_core import (
+    AdapterNotFoundError,
+    Delivery,
+    Runner,
+    SecretSource,
+    TaskSource,
+    adapters,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -44,6 +51,13 @@ def test_an_unknown_name_lists_the_installed_adapters() -> None:
 def test_a_port_without_adapters_says_none() -> None:
     with pytest.raises(AdapterNotFoundError, match=r"M3_TASK_SOURCE=http.*Installed: none"):
         adapters.load(TaskSource, {})
+
+
+def test_the_runner_is_fabric_on_openshell_unless_the_variable_names_another() -> None:
+    with pytest.raises(AdapterNotFoundError, match=r"M3_RUNNER=fabric-openshell.*Installed: none"):
+        adapters.load(Runner, {})
+    with pytest.raises(AdapterNotFoundError, match=r"M3_RUNNER=receipt: no Runner adapter"):
+        adapters.load(Runner, {"M3_RUNNER": "receipt"})
 
 
 def test_each_port_has_a_group_and_a_variable_of_its_own() -> None:

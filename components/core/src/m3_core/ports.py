@@ -54,6 +54,9 @@ class Runner(ABC):
     async def run(self, task: Task, deadline: datetime) -> Outcome:
         """Run the task, and end the run at ``deadline``."""
 
+    async def close(self) -> None:  # noqa: B027  a runner that keeps nothing closes nothing
+        """End what the runner keeps between tasks, as the worker stops."""
+
 
 # In the task queue.
 
@@ -74,7 +77,7 @@ class Delivery(ABC):
 
 
 class SecretSource(ABC):
-    """Where cred-authz reads its secrets: the Anthropic API key, the GitHub App's private key.
+    """Where cred-authz reads its secrets: the models' API keys, the GitHub App's private key.
 
     ``get`` blocks while it reads. cred-authz calls it from a thread, at each use of a secret.
     """

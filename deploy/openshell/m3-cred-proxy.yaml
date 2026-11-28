@@ -1,0 +1,48 @@
+# The provider profile of a sandbox's token for cred-proxy. The worker makes one provider of
+# this type per sandbox, and the sandbox then holds placeholders where the token would be.
+#
+# OpenShell loads no profile by itself. Copy this file, set `host` to the name of cred-proxy in
+# your deployment, check `binaries` against the sandbox image, and import the copy:
+#
+#     openshell provider profile lint   -f m3-cred-proxy.yaml
+#     openshell provider profile import -f m3-cred-proxy.yaml --global
+#
+# The worker's settings name this profile's id in `credentials.provider_type`, and its two
+# variables in `credentials.token_env` and `credentials.api_key_env`.
+
+id: m3-cred-proxy
+display_name: m3-factory cred-proxy
+description: The token of a worker's sandbox, on its way to cred-proxy alone
+category: other
+credentials:
+  # OpenShell swaps a placeholder in one place of a request, so each place has a variable of
+  # its own. Both variables hold the one token.
+  - name: token
+    description: The sandbox's token, for a client that sends a bearer
+    env_vars: [TASK_TOKEN]
+    required: true
+    auth_style: bearer
+    header_name: authorization
+  - name: token_as_api_key
+    description: The sandbox's token, for a client that sends x-api-key
+    env_vars: [TASK_TOKEN_KEY]
+    required: true
+    auth_style: header
+    header_name: x-api-key
+endpoints:
+  # cred-proxy is the sandbox's one way out. cred-authz decides what each route accepts.
+  - host: cred-proxy
+    port: 8443
+    protocol: rest
+    access: read-write
+    enforcement: enforce
+# The programs of components/sandbox/Dockerfile that reach cred-proxy: the worker's git and curl,
+# Fabric's runtime, and the three harnesses.
+binaries:
+  - /usr/bin/git
+  - /usr/bin/curl
+  - /usr/local/bin/python3.12
+  - /opt/fabric/bin/python
+  - /opt/fabric/lib/python3.12/site-packages/claude_agent_sdk/_bundled/claude
+  - /opt/fabric/lib/python3.12/site-packages/codex_cli_bin/bin/codex
+  - /usr/local/bin/bun

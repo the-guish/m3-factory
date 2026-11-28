@@ -1,8 +1,9 @@
 """The worker's process: ``m3-worker``, or ``python -m m3_worker``.
 
 ``M3_FACTORY_WORKER_MAX_CONCURRENCY`` holds the most tasks the worker runs in parallel, and
-defaults to 1. ``M3_TASK_SOURCE`` names the task source, and defaults to ``http``. The task
-API reads its own variables (``api.py``).
+defaults to 1. ``M3_TASK_SOURCE`` names the task source, and defaults to ``http``. ``M3_RUNNER``
+names the runner, and defaults to ``fabric-openshell``. The task API and the runner read their
+own variables (``api.py``, ``fabric.py``).
 """
 
 from __future__ import annotations
@@ -13,10 +14,9 @@ import os
 import signal
 from collections.abc import Mapping
 
-from m3_core import AccessError, TaskSource, adapters
+from m3_core import AccessError, Runner, TaskSource, adapters
 from m3_worker.api import M3TaskApi
 from m3_worker.loop import Worker
-from m3_worker.runner import ReceiptRunner
 
 _log = logging.getLogger("m3_worker")
 
@@ -34,16 +34,22 @@ def max_concurrency(environ: Mapping[str, str] = os.environ) -> int:
 
 async def _run() -> None:
     concurrency = max_concurrency()
-    api = M3TaskApi.from_env()
+    # A wrong setting of the runner stops the start, before the worker takes a task.
+    runner = adapters.load(Runner)()
     try:
-        source = adapters.load(TaskSource)(api)
-        worker = Worker(source, api, ReceiptRunner(), max_concurrency=concurrency)
-        loop = asyncio.get_running_loop()
-        for stop in (signal.SIGINT, signal.SIGTERM):
-            loop.add_signal_handler(stop, worker.stop)
-        await worker.run()
+        api = M3TaskApi.from_env()
+        try:
+            source = adapters.load(TaskSource)(api)
+            worker = Worker(source, api, runner, max_concurrency=concurrency)
+            loop = asyncio.get_running_loop()
+            for stop in (signal.SIGINT, signal.SIGTERM):
+                loop.add_signal_handler(stop, worker.stop)
+            await worker.run()
+        finally:
+            await api.close()
     finally:
-        await api.close()
+        # The runner's sandbox ends with the worker.
+        await runner.close()
 
 
 def main() -> None:
