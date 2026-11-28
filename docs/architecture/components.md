@@ -119,6 +119,8 @@ sandbox that the worker keeps. Its loop has four steps.
 - A `401` or `403` stops the worker. A refused heartbeat also ends the tasks in hand.
 - A `409` or `404` on a heartbeat means a lost lease. The worker ends that task's run, reports
   nothing for it, and frees its place.
+- A cancelled run has five seconds to end. The worker then goes on without it, and logs a run
+  that has not ended.
 - Another error is logged. A failed poll is tried again after one second.
 - A stop finishes the tasks in hand, and cuts an idle poll short. The task queue queues again at
   once a task that it leased as the poll's client left.
@@ -159,6 +161,8 @@ The `fabric-openshell` runner takes seven steps for a task.
 - A cancelled run stops its agent while the agent works, and frees its workspace. Fabric answers
   a cancellation only once an invocation has ended, so the worker stops the runtime itself.
 - A run answers once its workspace is free. A second cancellation waits for that too.
+- Fabric sets no limit on a runtime's stop, or on a run's detaching. The worker gives each 60
+  seconds, logs the one that passed its limit, and goes on.
 - A timeout that the deadline did not set is a failure of the run. The task's error then names
   the timeout.
 

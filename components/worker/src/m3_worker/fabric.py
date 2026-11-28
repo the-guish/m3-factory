@@ -275,9 +275,6 @@ class FabricOpenShellRunner(Runner):
         except _OutOfTime:
             return Outcome(error=DEADLINE_ERROR)
         except TaskFailedError as failed:
-            # A command that the deadline cut short failed by the deadline.
-            if _left(deadline) <= 0:
-                return Outcome(error=DEADLINE_ERROR)
             return Outcome(error=str(failed))
         except FabricError as error:
             return Outcome(error=f"fabric, at {error.stage or 'an unknown stage'}: {error}")

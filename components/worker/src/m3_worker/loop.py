@@ -139,6 +139,12 @@ class Worker:
                 # The run ends before the worker goes on: the process may exit right after.
                 work.cancel()
                 await asyncio.wait({work}, timeout=CANCEL_SECONDS)
+                if not work.done():
+                    _log.warning(
+                        "the run of task %s has not ended %g seconds after its cancellation",
+                        task.id,
+                        CANCEL_SECONDS,
+                    )
         try:
             await self._api.report(lease, outcome)
         except AccessError:

@@ -538,7 +538,7 @@ async def test_the_sandbox_ends_as_the_runner_closes(
     assert sandbox.closed
 
 
-async def test_a_deadline_that_falls_in_the_leaving_still_frees_the_workspace(
+async def test_a_slow_check_leaves_the_runs_limit_at_the_deadline(
     runner: FabricOpenShellRunner, sandbox: LocalSandbox, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import time
@@ -571,3 +571,32 @@ async def test_a_timeout_of_the_run_itself_is_not_taken_for_the_deadline(
     # The deadline is an hour away: this timeout is a failure of the run.
     with pytest.raises(TimeoutError, match="the gateway took too long"):
         await runner.run(task(), in_an_hour())
+
+
+async def test_a_run_cancelled_twice_in_its_leaving_keeps_its_workspace_until_it_has_left(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspaces = runner._workspaces
+    leaving = asyncio.Event()
+    leaves = asyncio.Event()
+    real = workspaces.leave
+
+    async def slow(*arguments: Any) -> None:
+        leaving.set()
+        await leaves.wait()
+        await real(*arguments)
+
+    monkeypatch.setattr(workspaces, "leave", slow)
+    run = asyncio.create_task(runner.run(task(), in_an_hour()))
+    await asyncio.wait_for(leaving.wait(), 60)
+    # The deadline cancels the task, and then the worker's loop cancels it again.
+    run.cancel()
+    await asyncio.sleep(0.05)
+    run.cancel()
+    await asyncio.sleep(0.05)
+    assert not run.done()
+    assert workspaces._free == [2]
+    leaves.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(run, 60)
+    assert workspaces._free == [2, 1]

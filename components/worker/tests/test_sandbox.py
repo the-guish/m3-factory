@@ -475,6 +475,47 @@ async def test_a_second_cancellation_still_waits_for_the_agents_end(
     assert gateway.steps == ["attached", "started", "invoked", "detached"]
 
 
+@pytest.mark.parametrize("hangs", ["stop", "release_environment"])
+async def test_a_stop_or_a_detaching_without_an_answer_ends_at_its_limit(
+    tmp_path: Path,
+    setup: Settings,
+    sandbox: OpenShellSandbox,
+    gateway: Gateway,
+    fabric: Environments,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    hangs: str,
+) -> None:
+    await sandbox.start()
+    config = fabric_config(
+        from_inputs(code()),
+        setup,
+        name="m3-task-1",
+        workspace="/sandbox/workspaces/workspace-1",
+        timeout_seconds=7200.0,
+        descriptors=tmp_path,
+    )
+    fabric.waits = True
+
+    async def no_answer(*arguments: Any) -> None:
+        """The gateway takes the call, and never answers it."""
+        fabric.stopped.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(fabric, hangs, no_answer)
+    monkeypatch.setattr(sandbox_module, "STOP_SECONDS", 0.05)
+    run = asyncio.create_task(sandbox.run_agent(config, "Make the flaky test steady."))
+    await fabric.invoking.wait()
+    run.cancel()
+    await asyncio.wait({run}, timeout=10)
+    # The run ends, so its workspace is freed for the next task.
+    assert run.cancelled()
+    said = (
+        "the runtime did not stop" if hangs == "stop" else "the run did not detach from the sandbox"
+    )
+    assert f"{said} within" in caplog.text
+
+
 @pytest.mark.parametrize(
     ("address", "files", "endpoint", "secure"),
     [

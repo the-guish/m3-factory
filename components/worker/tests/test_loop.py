@@ -492,3 +492,36 @@ async def test_a_stop_cuts_an_idle_poll_short(source: Source, api: Api, start: S
 def test_a_worker_runs_one_task_or_more() -> None:
     with pytest.raises(ValueError, match="one task or more"):
         Worker(Source(), Api(), Held(), max_concurrency=0)
+
+
+async def test_a_cancelled_run_that_goes_on_is_named_in_the_log(
+    source: Source,
+    api: Api,
+    start: Start,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    ends = asyncio.Event()
+
+    class Stuck(Runner):
+        """A run that waits for its command through its cancellation."""
+
+        async def run(self, task: Task, deadline: datetime) -> Outcome:
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                await ends.wait()
+                raise
+            raise AssertionError
+
+    monkeypatch.setattr(loop, "CANCEL_SECONDS", 0.05)
+    api.refuse["heartbeat"] = TaskStateError("task a is past its deadline")
+    running = start(Stuck(), heartbeat_seconds=0.01)
+    source.leases.put_nowait(lease("a"))
+    # The worker goes on without the run, and says that the run has not ended.
+    async with asyncio.timeout(5):
+        while source.polls < 2:
+            await asyncio.sleep(0.01)
+    assert "the run of task a has not ended" in caplog.text
+    ends.set()
+    await running.stopped()

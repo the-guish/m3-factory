@@ -16,7 +16,7 @@ import math
 import os
 import uuid
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Coroutine, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, cast
 from urllib.parse import urlsplit
@@ -42,6 +42,9 @@ from m3_worker.tasks import TaskFailedError
 
 SERVER = ("fabric-agent-ctl", "serve")
 """The sandbox's command: Fabric's runtime server, which starts the harnesses."""
+
+STOP_SECONDS = 60.0
+"""How long Fabric has to stop a runtime, and to detach a run. Fabric sets no limit of its own."""
 
 HOME = "/sandbox"
 """The sandbox's own folder, in the image of ``components/sandbox/``."""
@@ -138,6 +141,7 @@ class OpenShellSandbox(Sandbox):
         self._name = ""
         self._id = ""
         self._starting = asyncio.Lock()
+        self._unanswered: set[asyncio.Future[None]] = set()
         access = settings.openshell
         self._workspace = access.workspace or str(settings.connection.get("workspace") or "default")
 
@@ -292,17 +296,30 @@ class OpenShellSandbox(Sandbox):
         """Stop the runtime, then leave the sandbox as it is. A failure of one step is logged."""
         if runtime is not None:
             await self._stop(runtime)
-        try:
-            await self._fabric.release_environment(attached)
-        except Exception as error:
-            _log.warning("the run did not detach from the sandbox: %s", error)
+        await self._answered(
+            "the run did not detach from the sandbox", self._fabric.release_environment(attached)
+        )
 
     async def _stop(self, runtime: Runtime) -> None:
         """Stop the runtime. A runtime that is stopped already takes a second stop."""
-        try:
-            await runtime.stop()
-        except Exception as error:
-            _log.warning("the runtime did not stop: %s", error)
+        await self._answered("the runtime did not stop", runtime.stop())
+
+    async def _answered(self, failure: str, call: Coroutine[Any, Any, None]) -> None:
+        """Wait for a call of Fabric, for ``STOP_SECONDS`` at most. Its failure is logged.
+
+        Fabric answers a cancellation only once its call has ended. So a call that passed its
+        limit goes on by itself, and the run goes on without it.
+        """
+        asked = asyncio.ensure_future(call)
+        self._unanswered.add(asked)
+        asked.add_done_callback(self._unanswered.discard)
+        await asyncio.wait({asked}, timeout=STOP_SECONDS)
+        if not asked.done():
+            _log.warning("%s within %g seconds", failure, STOP_SECONDS)
+            return
+        error = None if asked.cancelled() else asked.exception()
+        if error is not None:
+            _log.warning("%s: %s", failure, error)
 
     async def close(self) -> None:
         await self._end()
