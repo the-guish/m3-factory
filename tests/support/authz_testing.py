@@ -21,6 +21,7 @@ from m3_cred_authz.file_secrets import FileSecretSource
 WORKER_TOKEN = "the-worker-token"
 ADMIN_TOKEN = "the-admin-token"
 ANTHROPIC_API_KEY = "sk-ant-real"
+OPENAI_API_KEY = "sk-openai-real"
 
 
 class Clock:
@@ -37,7 +38,9 @@ class Clock:
 
 
 class FakeGitHub:
-    """Stands in for GitHub's API: the App is installed on acme/widgets alone."""
+    """Stands in for GitHub's API: the App is installed on acme/widgets and acme/gadgets alone."""
+
+    INSTALLED = ("/repos/acme/widgets/installation", "/repos/acme/gadgets/installation")
 
     def __init__(self, clock: Clock) -> None:
         self.clock = clock
@@ -50,7 +53,7 @@ class FakeGitHub:
         self.requests.append(request)
         if self.status:
             return httpx2.Response(self.status, json={"message": "no"})
-        if request.method == "GET" and request.url.path == "/repos/acme/widgets/installation":
+        if request.method == "GET" and request.url.path in self.INSTALLED:
             return httpx2.Response(200, json={"id": 42})
         if request.method == "POST" and request.url.path == "/app/installations/42/access_tokens":
             self.minted += 1
@@ -88,10 +91,11 @@ def app_key() -> rsa.RSAPrivateKey:
 
 @pytest.fixture
 def secrets(tmp_path: Path, app_key: rsa.RSAPrivateKey) -> FileSecretSource:
-    """The ``file`` adapter, on a folder that holds the two secrets of cred-authz."""
+    """The ``file`` adapter, on a folder that holds the three secrets of cred-authz."""
     folder = tmp_path / "secrets"
     folder.mkdir()
     (folder / "anthropic-api-key").write_text(ANTHROPIC_API_KEY + "\n")
+    (folder / "openai-api-key").write_text(OPENAI_API_KEY + "\n")
     (folder / "github-app-private-key").write_bytes(
         app_key.private_bytes(
             serialization.Encoding.PEM,

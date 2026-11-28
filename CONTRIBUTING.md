@@ -56,8 +56,8 @@ The Python packages share one uv workspace, on Python 3.12.
 - `tests/e2e/run.sh` builds the images and sends tasks through the local Compose project. A
   change to a Dockerfile, to `deploy/compose/` or to an endpoint runs it before it is done.
 - `tests/proxy/run.sh` builds the images of `cred-proxy` and `cred-authz`, and sends a task's
-  requests through them to a stand-in for Anthropic, GitHub and the tools server. A change to
-  either component runs it before it is done.
+  requests through them to a stand-in for Anthropic, OpenAI, GitHub and the tools server. A
+  change to either component runs it before it is done.
 
 CI runs them on every pull request.
 

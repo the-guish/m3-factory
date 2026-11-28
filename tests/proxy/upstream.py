@@ -1,10 +1,11 @@
-"""Stands in for the upstreams of cred-proxy: Anthropic, GitHub and the tools server.
+"""Stands in for the upstreams of cred-proxy: Anthropic, OpenAI, GitHub and the tools server.
 
 One HTTPS server answers by the request's Host header:
 
-- `github.com` serves git over HTTP, from bare repositories, to the App's token alone.
-- `api.github.com` serves the two calls that mint an App token for acme/widgets. The App is
-  installed on no other repository, and the calls fail for acme/broken.
+- `github.com` serves git over HTTP, from bare repositories. A repository answers to the App
+  token of its own alone.
+- `api.github.com` serves the two calls that mint an App token, for acme/widgets and for
+  acme/gadgets. The App is installed on no other repository, and the calls fail for acme/broken.
 - Any other request gets its own method, host, path, headers and body back, as JSON.
 
 Python's standard library alone, so the image `python` runs the file as it is.
@@ -22,9 +23,13 @@ from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-APP_TOKEN = "ghs_stand_in_token"
-GIT_BASIC = "Basic " + base64.b64encode(f"x-access-token:{APP_TOKEN}".encode()).decode()
+# The repositories of acme that hold the App, each with the App token that reaches it.
+APP_TOKENS = {"widgets": "ghs_stand_in_widgets", "gadgets": "ghs_stand_in_gadgets"}
 GIT_ROOT = "/srv/git"
+
+
+def git_basic(app_token: str) -> str:
+    return "Basic " + base64.b64encode(f"x-access-token:{app_token}".encode()).decode()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -36,7 +41,9 @@ class Handler(BaseHTTPRequestHandler):
         path, _, query = self.path.partition("?")
         if host == "github.com":
             self.git(path, query, body)
-        elif host == "api.github.com" and path == "/repos/acme/widgets/installation":
+        elif host == "api.github.com" and path in [
+            f"/repos/acme/{name}/installation" for name in APP_TOKENS
+        ]:
             self.json(200 if self.signed_in_as_app() else 401, {"id": 42})
         elif host == "api.github.com" and path == "/repos/acme/broken/installation":
             self.json(500, {"message": "Server Error"})
@@ -45,11 +52,12 @@ class Handler(BaseHTTPRequestHandler):
         elif host == "api.github.com" and path == "/app/installations/42/access_tokens":
             expires = datetime.now(UTC) + timedelta(hours=1)
             asked = json.loads(body)
-            assert asked["repositories"] == ["widgets"], asked
+            # A token is asked for one repository, and reaches that repository alone.
+            (name,) = asked["repositories"]
             assert asked["permissions"]["contents"] == "write", asked
             self.json(
                 201 if self.signed_in_as_app() else 401,
-                {"token": APP_TOKEN, "expires_at": expires.strftime("%Y-%m-%dT%H:%M:%SZ")},
+                {"token": APP_TOKENS[name], "expires_at": expires.strftime("%Y-%m-%dT%H:%M:%SZ")},
             )
         else:
             self.json(
@@ -96,7 +104,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def git(self, path: str, query: str, body: bytes) -> None:
         """Runs `git http-backend`, the CGI program of git's own HTTP server."""
-        if self.headers.get("authorization") != GIT_BASIC:
+        # The path is `/acme/<name>.git/...`. A repository without the App has no token.
+        name = path.removeprefix("/acme/").partition("/")[0].removesuffix(".git")
+        if self.headers.get("authorization") != git_basic(APP_TOKENS.get(name, "no token")):
             self.answer(401, {"www-authenticate": 'Basic realm="GitHub"'}, b"")
             return
         env = {
@@ -163,7 +173,8 @@ def serve(port: int) -> None:
 
 if __name__ == "__main__":
     make_repository("acme/widgets")
+    make_repository("acme/gadgets")
     make_repository("acme/other")
-    # 443 for Anthropic and GitHub, 8443 for the tools server.
+    # 443 for Anthropic, OpenAI and GitHub, 8443 for the tools server.
     threading.Thread(target=serve, args=(8443,), daemon=True).start()
     serve(443)

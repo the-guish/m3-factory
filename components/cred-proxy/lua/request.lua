@@ -1,10 +1,12 @@
 -- Runs on each request, before cred-authz sees it.
 
--- The credentials that the agent wrote itself. The agent holds placeholders, and a client such
--- as Claude Code sends one as its API key. An upstream then gets one credential alone: the
--- header that cred-authz returns. The `x-task-token` header stays: cred-authz checks it, and
--- the routes of envoy.yaml remove it.
-local scrubbed = { "authorization", "proxy-authorization", "x-api-key", "cookie" }
+-- The client's headers that no route reads. An upstream never gets them.
+--
+-- The headers that may hold the task token stay for the check: `x-task-token`, `authorization`
+-- and `x-api-key`. The agent holds a placeholder of the task token, and a client such as Claude
+-- Code sends it as its API key. ext_authz then sets each of the three from the answer of
+-- cred-authz, or removes it, so an upstream gets one credential alone: the route's own.
+local scrubbed = { "proxy-authorization", "cookie" }
 
 function envoy_on_request(request_handle)
   local headers = request_handle:headers()
