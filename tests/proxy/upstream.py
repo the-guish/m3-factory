@@ -6,6 +6,8 @@ One HTTPS server answers by the request's Host header:
   token of its own alone.
 - `api.github.com` serves the two calls that mint an App token, for acme/widgets and for
   acme/gadgets. The App is installed on no other repository, and the calls fail for acme/broken.
+- `api.anthropic.com` answers to its API key alone. A request with another key in `x-api-key`,
+  or with none, gets Anthropic's own `401`.
 - Any other request gets its own method, host, path, headers and body back, as JSON.
 
 Python's standard library alone, so the image `python` runs the file as it is.
@@ -25,6 +27,8 @@ from typing import Any
 
 # The repositories of acme that hold the App, each with the App token that reaches it.
 APP_TOKENS = {"widgets": "ghs_stand_in_widgets", "gadgets": "ghs_stand_in_gadgets"}
+# The key that tests/proxy/run.sh gives cred-authz as the secret `anthropic-api-key`.
+ANTHROPIC_API_KEY = "sk-ant-stand-in-key"
 GIT_ROOT = "/srv/git"
 
 
@@ -41,6 +45,10 @@ class Handler(BaseHTTPRequestHandler):
         path, _, query = self.path.partition("?")
         if host == "github.com":
             self.git(path, query, body)
+        elif host == "api.anthropic.com" and self.headers.get("x-api-key") != ANTHROPIC_API_KEY:
+            # As Anthropic answers a key it does not know. So a `200` proves cred-proxy's key.
+            error = {"type": "authentication_error", "message": "invalid x-api-key"}
+            self.json(401, {"type": "error", "error": error})
         elif host == "api.github.com" and path in [
             f"/repos/acme/{name}/installation" for name in APP_TOKENS
         ]:
@@ -142,6 +150,8 @@ def git(*arguments: str) -> None:
 def make_repository(name: str) -> None:
     """A bare repository under GIT_ROOT, with one commit on main."""
     bare = f"{GIT_ROOT}/{name}.git"
+    if os.path.isdir(bare):  # the server starts again in its container, and keeps its repositories
+        return
     git("init", "--quiet", "--bare", "--initial-branch=main", bare)
     with tempfile.TemporaryDirectory() as work:
         git("init", "--quiet", "--initial-branch=main", work)
