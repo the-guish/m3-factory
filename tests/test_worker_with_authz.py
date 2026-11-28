@@ -99,7 +99,7 @@ async def test_cred_authz_moves_the_deadline_that_the_worker_extends(
     brief = setup.model_copy(
         update={"credentials": setup.credentials.model_copy(update={"token_hours": 0.1 / 3600})}
     )
-    token = SandboxToken(brief, transport=httpx.ASGITransport(app=authz))
+    token = SandboxToken(brief, transport=httpx.ASGITransport(app=authz), least_seconds=0.001)
     secret = await token.mint(SANDBOX)
     # Three lives of the token later, the extensions have kept it.
     await asyncio.sleep(0.3)

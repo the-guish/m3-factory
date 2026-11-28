@@ -77,7 +77,7 @@ class Delivery(ABC):
 
 
 class SecretSource(ABC):
-    """Where cred-authz reads its secrets: the Anthropic API key, the GitHub App's private key.
+    """Where cred-authz reads its secrets: the models' API keys, the GitHub App's private key.
 
     ``get`` blocks while it reads. cred-authz calls it from a thread, at each use of a secret.
     """

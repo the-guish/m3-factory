@@ -240,8 +240,8 @@ The sandbox reaches the models and GitHub through `cred-proxy`, with one token.
   sandbox then holds a placeholder, and OpenShell swaps it on the way to `cred-proxy` alone.
 - OpenShell swaps a placeholder in one place of a request. So the profile gives the token two
   variables: `TASK_TOKEN` for a bearer, and `TASK_TOKEN_KEY` for `x-api-key`.
-- The worker moves the token's deadline forward four times in the token's life. A dead worker's
-  token ends by itself.
+- The worker moves the token's deadline forward a quarter into the token's life, as `cred-authz`
+  answered it. A dead worker's token ends by itself.
 - A token that `cred-authz` forgot makes the worker's sandbox again at the next task. `cred-authz`
   forgets its tokens as it restarts.
 - The worker revokes the token and deletes the provider as the sandbox ends.
@@ -548,6 +548,8 @@ with its `docker` compute driver, and starts each sandbox as a container.
   gateway. A sweep of the gateway comes later.
 - **A sandbox's token in the access log.** The access log of `cred-proxy` names a sandbox, since
   the token is the sandbox's. A request's task is yet to be named there.
+- **Codex's transport.** No route of `cred-proxy` allows a WebSocket upgrade. A first Codex task
+  tells whether Codex needs one.
 - **The gateway in Compose.** The Compose project has no OpenShell gateway, so its worker has
   the `receipt` runner. The gateway joins with `cred-proxy` and `cred-authz`.
 - **The task tokens of two replicas.** `cred-authz` keeps the task tokens in memory, so a restart

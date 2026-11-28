@@ -36,19 +36,25 @@ class Authz:
         return httpx.MockTransport(self._answer)
 
     def _answer(self, request: httpx.Request) -> httpx.Response:
-        body = json.loads(request.content) if request.content else None
+        body: Any = json.loads(request.content) if request.content else None
         path = request.url.path
         self.requests.append((request.method, path, body, request.headers.get("authorization")))
         minted = sum(1 for method, *_ in self.requests if method == "POST")
+        # A token ends at the deadline that the worker asks for.
         if request.method == "POST":
             return httpx.Response(
                 201,
-                json={"id": f"id-{minted}", "token": f"secret-{minted}", "expires": "2100"},
+                json={
+                    "id": f"id-{minted}",
+                    "token": f"secret-{minted}",
+                    "expires": body["deadline"],
+                },
             )
         if request.method == "PUT":
             if self.forgets:
-                return httpx.Response(404, json={"detail": "no such token"})
-            return httpx.Response(200, json={"id": path.rsplit("/", 1)[1], "expires": "2100"})
+                return httpx.Response(404, json={"detail": "no token of this id is alive"})
+            answer = {"id": path.rsplit("/", 1)[1], "expires": body["deadline"]}
+            return httpx.Response(200, json=answer)
         return httpx.Response(204)
 
 
@@ -316,7 +322,7 @@ async def test_the_token_is_extended_while_the_sandbox_lives(
     brief = setup.model_copy(
         update={"credentials": setup.credentials.model_copy(update={"token_hours": 0.00002})}
     )
-    token = SandboxToken(brief, transport=authz.transport())
+    token = SandboxToken(brief, transport=authz.transport(), least_seconds=0.001)
     sandbox = OpenShellSandbox(
         brief,
         tmp_path,

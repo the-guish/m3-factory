@@ -33,8 +33,11 @@ class SandboxToken:
         settings: Settings,
         *,
         transport: httpx.AsyncBaseTransport | None = None,
+        least_seconds: float = 1.0,
     ) -> None:
         access = settings.credentials
+        self._least_seconds = least_seconds
+        """The shortest wait before an extension, as a token nears its end."""
         self._settings = settings
         verify: ssl.SSLContext | bool = True
         if access.ca_file is not None:
@@ -64,7 +67,7 @@ class SandboxToken:
         )
         self._id = str(answer["id"])
         self.lost.clear()
-        self._extending = asyncio.create_task(self._extend())
+        self._extending = asyncio.create_task(self._extend(_ends(answer)))
         return str(answer["token"])
 
     async def revoke(self) -> None:
@@ -88,11 +91,16 @@ class SandboxToken:
         hours = self._settings.credentials.token_hours
         return (datetime.now(UTC) + timedelta(hours=hours)).isoformat()
 
-    async def _extend(self) -> None:
-        """Move the token's end forward while the sandbox lives. A dead worker's token lapses."""
-        every = self._settings.credentials.token_hours * 3600 / 4
+    async def _extend(self, ends: datetime) -> None:
+        """Move the token's end forward while the sandbox lives. A dead worker's token lapses.
+
+        cred-authz answers a token's true end, which may come before the end that the worker
+        asked for. Each extension comes a quarter into what is left of that life, so a failed
+        one is tried again three times before the token ends.
+        """
         while True:
-            await asyncio.sleep(every)
+            left = (ends - datetime.now(UTC)).total_seconds()
+            await asyncio.sleep(max(left / 4, self._least_seconds))
             try:
                 response = await self._http.put(
                     f"/tokens/{self._id}", json={"deadline": self._deadline()}
@@ -101,7 +109,7 @@ class SandboxToken:
                 _log.warning("the sandbox's token was not extended this time: %s", error)
                 continue
             if response.status_code == 404:
-                # cred-authz forgot the token, as it restarted.
+                # cred-authz forgot the token as it restarted, or the token ended.
                 _log.warning("cred-authz knows the sandbox's token no more")
                 self.lost.set()
                 return
@@ -109,6 +117,8 @@ class SandboxToken:
                 _log.warning(
                     "cred-authz answered %d to the token's extension", response.status_code
                 )
+                continue
+            ends = _ends(response.json())
 
     async def _ask(self, method: str, path: str, body: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -121,6 +131,11 @@ class SandboxToken:
             )
         answer: dict[str, Any] = response.json()
         return answer
+
+
+def _ends(answer: dict[str, Any]) -> datetime:
+    """The token's true end, as cred-authz answered it."""
+    return datetime.fromisoformat(str(answer["expires"]))
 
 
 def create_provider(
