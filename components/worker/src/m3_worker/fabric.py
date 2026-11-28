@@ -169,17 +169,38 @@ def review_input(task: ReviewTask, workspace: Workspace, pull_request: PullReque
         f"Review the pull request {task.pull_request}: {pull_request.title}\n\n"
         f"Its head is checked out in the folder {folder}, in {workspace.folder}. "
         f"Its base is the branch origin/{pull_request.base_branch}.\n\n"
-        f"{_tests(task, workspace)}"
+        f"{_on_demand(task, workspace)}"
         "Change no file. Your answer is the review."
     )
 
 
-def _tests(task: CodeTask | ReviewTask, workspace: Workspace) -> str:
+def _tests(task: CodeTask, workspace: Workspace) -> str:
     if task.run_tests_exec is None:
         return ""
     return (
         f"The tests passed before you started. {task.run_tests_exec} runs them, "
         f"from {workspace.folder}.\n\n"
+    )
+
+
+def _on_demand(task: ReviewTask, workspace: Workspace) -> str:
+    """The executables of a review, which the worker leaves to its agent.
+
+    They are the pull request's own code. So nothing of it runs before the agent chooses to.
+    """
+    named = [
+        f"{path} {does}"
+        for path, does in (
+            (task.prepare_env_exec, "sets the workspace up"),
+            (task.run_tests_exec, "runs the tests"),
+        )
+        if path is not None
+    ]
+    if not named:
+        return ""
+    return (
+        f"Nothing of the pull request has run. From {workspace.folder}, "
+        f"{', and '.join(named)}. Run them when the review needs them.\n\n"
     )
 
 
@@ -289,7 +310,8 @@ class FabricOpenShellRunner(Runner):
 
     async def _run(self, task: CodeTask | ReviewTask, deadline: datetime, job: str) -> Outcome:
         workspace = await self._workspaces.reserve()
-        branch = f"m3/task-{job}" if isinstance(task, CodeTask) else ""
+        code_task = isinstance(task, CodeTask)
+        branch = f"m3/task-{job}" if code_task else ""
         try:
             if isinstance(task, CodeTask):
                 for repository in task.repositories:
@@ -300,8 +322,9 @@ class FabricOpenShellRunner(Runner):
                     workspace, task.repository, task.number
                 )
                 text = review_input(task, workspace, pull_request)
-            # The workspace is set up and its tests pass before the agent starts.
-            for field in ("prepare_env_exec", "run_tests_exec"):
+            # A code task's workspace is set up and its tests pass before its agent starts. A
+            # review's executables are the pull request's own code, so its agent runs them.
+            for field in ("prepare_env_exec", "run_tests_exec") if code_task else ():
                 path = getattr(task, field)
                 if path is not None:
                     await self._workspaces.execute(workspace, field, path, _left(deadline))

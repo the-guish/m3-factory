@@ -355,7 +355,8 @@ async def test_a_review_task_ends_with_the_review(
         return result(status="succeeded", output={"response": "The changelog lacks a date."})
 
     sandbox.agent = reviews
-    outcome = await runner.run(task(review(), run_tests_exec=TESTS), in_an_hour())
+    asked = task(review(), prepare_env_exec=PREPARE, run_tests_exec=TESTS)
+    outcome = await runner.run(asked, in_an_hour())
     assert outcome == Outcome(result={"response": "The changelog lacks a date.", "usage": None})
     # The agent read the pull request's head, and the worker pushed and opened nothing.
     assert seen == ["0.2\n"]
@@ -367,9 +368,32 @@ async def test_a_review_task_ends_with_the_review(
         "Add the changelog\n\n"
         f"Its head is checked out in the folder m3-factory, in {workspace}. "
         "Its base is the branch origin/main.\n\n"
-        f"The tests passed before you started. {TESTS} runs them, from {workspace}.\n\n"
+        f"Nothing of the pull request has run. From {workspace}, "
+        f"{PREPARE} sets the workspace up, and {TESTS} runs the tests. "
+        "Run them when the review needs them.\n\n"
         "Change no file. Your answer is the review."
     ]
+    # The worker ran neither executable: they are the pull request's own code.
+    assert not (workspace / "steps.log").exists()
+
+
+async def test_a_review_starts_its_agent_whatever_the_pull_requests_tests_do(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox, github: GitHub
+) -> None:
+    github.pull_request("the-guish/m3-factory", 7, "Add the changelog", {"CHANGES.md": "0.2\n"})
+    red = task(review(), run_tests_exec="m3-factory/scripts/red.sh")
+    outcome = await runner.run(red, in_an_hour())
+    # Red tests fail a code task. A review leaves them to its agent.
+    assert outcome == Outcome(result={"response": "Done.", "usage": None})
+    assert len(sandbox.inputs) == 1
+
+
+async def test_a_review_without_executables_names_none(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox, github: GitHub
+) -> None:
+    github.pull_request("the-guish/m3-factory", 7, "Add the changelog", {"CHANGES.md": "0.2\n"})
+    await runner.run(task(review()), in_an_hour())
+    assert "Nothing of the pull request has run" not in sandbox.inputs[0]
 
 
 # What takes no workspace, and what frees one.

@@ -92,9 +92,13 @@ class _Agent(_Frozen):
     harness: Harness
     model: Model
     prepare_env_exec: Executable | None = None
-    """Sets the workspace up, before the tests and the agent. What it makes stays there."""
+    """Sets the workspace up. What it makes stays there."""
     run_tests_exec: Executable | None = None
-    """Runs the tests, before the agent. A failure ends the task."""
+    """Runs the tests.
+
+    The worker runs both before the agent of a code task, and a failure ends the task. The
+    agent of a review runs them when it needs them: they are the pull request's own code.
+    """
 
 
 class CodeTask(_Agent):

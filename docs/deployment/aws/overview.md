@@ -64,7 +64,8 @@ Each task then takes these steps.
 
 1. The worker claims a task from the task queue.
 2. The worker reserves a workspace in the sandbox, and checks the task's repositories out there.
-3. The worker runs the task's `prepare_env_exec`, then its `run_tests_exec`, in the workspace.
+3. The worker runs a code task's `prepare_env_exec`, then its `run_tests_exec`, in the workspace.
+   A review leaves both to its agent.
 4. The worker attaches to the sandbox with Fabric, and starts the task's harness in the
    workspace. The harness reaches its model through `cred-proxy`.
 5. Fabric returns the invocation result. The worker pushes the branches of a code task, and opens

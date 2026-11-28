@@ -137,8 +137,8 @@ The `fabric-openshell` runner takes seven steps for a task.
 2. The worker asks Fabric's descriptor of the adapter whether the harness takes the task. A
    refused task takes no workspace.
 3. The worker reserves a free workspace, and checks the task's repositories out there.
-4. The worker runs `prepare_env_exec`, then `run_tests_exec`, in the workspace's folder. A failure
-   of either ends the task, and the agent does not start.
+4. The worker runs `prepare_env_exec`, then `run_tests_exec`, of a code task, in the workspace's
+   folder. A failure of either ends the task, and the agent does not start.
 5. The worker starts the harness in the workspace's folder, and hands it the task. Fabric's
    calls are `attach_environment`, then `start_runtime_in`, then one invocation.
 6. The worker pushes the branches of a code task, and opens its draft pull requests.
@@ -183,11 +183,11 @@ NeMo Fabric does.
 - `repositories` names the repositories that the agent works on, each from its base branch. A
   task names one repository or several.
 - `prepare_env_exec` and `run_tests_exec` hold the path of an executable, from the workspace's
-  folder. Both are optional, and both run there before the agent.
+  folder. Both are optional, and the worker runs both there before the agent of a code task.
 - `prepare_env_exec` sets the workspace up. What it makes stays in the workspace, so its author
   writes it to refresh a virtual environment that is already there.
-- `run_tests_exec` runs the tests. A task whose tests fail before its agent starts ends with the
-  tests' output as its error.
+- `run_tests_exec` runs the tests. A code task whose tests fail before its agent starts ends with
+  the tests' output as its error.
 - `harness.adapter_id` holds the id of the harness's Fabric adapter. The harnesses are Claude Code
   (`nvidia.fabric.claude`), Codex (`nvidia.fabric.codex`) and OpenCode (`nvidia.fabric.opencode`).
 - `harness.settings.reasoning_effort` holds one of the harness's own effort values. A task without
@@ -216,6 +216,8 @@ A review task ends with the review.
   head out in the workspace.
 - The agent reads the request's title and its base branch. The task's result holds the agent's
   response and the usage.
+- The worker runs neither executable of a review. Both are the pull request's own code, so the
+  agent reads their paths, and runs them when the review needs them.
 
 ### The sandbox of a worker
 
@@ -560,10 +562,10 @@ with its `docker` compute driver, and starts each sandbox as a container.
   hold Fabric. A first build settles them.
 - **A sandbox per workspace.** The tasks of a worker share one sandbox. A setting for a sandbox
   per workspace comes later, for tasks that must not see each other.
-- **A review's executables.** A review runs `prepare_env_exec` and `run_tests_exec` from the pull
-  request's own code, with the sandbox's token. That token writes to every repository of the
-  worker's list, so a pull request from a fork can push to any of them. A fence is yet to be
-  chosen: executables from the base branch, or a token that reads one repository.
+- **A review's agent and the pull request's code.** A review's agent may run the pull request's
+  executables, with the sandbox's token. That token writes to every repository of the worker's
+  list, so a pull request from a fork can still reach them through the agent. A token that reads
+  one repository would fence a review.
 - **A sandbox left behind.** A worker that dies leaves its sandbox and its provider on the
   gateway. A sweep of the gateway comes later.
 - **A sandbox's token in the access log.** The access log of `cred-proxy` names a sandbox, since
