@@ -133,7 +133,8 @@ def create_provider(
         provider=datamodel_pb2.Provider(
             metadata=datamodel_pb2.ObjectMeta(name=name),
             type=access.provider_type,
-            credentials={access.token_env: token},
+            # One token under two variables: the profile places each in its own header.
+            credentials={access.token_env: token, access.api_key_env: token},
         ),
     )
     try:

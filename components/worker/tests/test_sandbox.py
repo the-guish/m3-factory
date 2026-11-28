@@ -178,7 +178,7 @@ async def test_a_sandbox_is_made_with_a_token_for_every_repository(
     # The gateway holds the token, and the sandbox gets its provider.
     provider = gateway.providers[name].provider
     assert provider.type == "m3-cred-proxy"
-    assert dict(provider.credentials) == {"TASK_TOKEN": "secret-1"}
+    assert dict(provider.credentials) == {"TASK_TOKEN": "secret-1", "TASK_TOKEN_KEY": "secret-1"}
     assert gateway.providers[name].workspace_scope.workspace == "default"
     assert made.environment.settings["providers"] == ["m3-cred-proxy", name]
     assert (made.environment.ownership, made.environment.workspace) == (

@@ -61,7 +61,9 @@ def test_the_model_is_reached_through_the_route_that_the_settings_name(tmp_path:
     model = config(tmp_path, OPENCODE, "openai").models["default"]
     assert model.api_key_env == "TASK_TOKEN"
     assert model.base_url == "https://cred-proxy:8443/openai/v1"
+    # Claude Code sends its key in x-api-key, so it reads the token's second variable.
     claude = config(tmp_path, CLAUDE, "anthropic").models["default"]
+    assert claude.api_key_env == "TASK_TOKEN_KEY"
     assert claude.base_url == "https://cred-proxy:8443/anthropic"
 
 

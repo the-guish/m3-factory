@@ -308,7 +308,7 @@ user_email = "agent@example.com"
 settings = {{ permission_mode = "bypassPermissions" }}
 
 [harnesses."{CLAUDE}".models.anthropic]
-api_key_env = "TASK_TOKEN"
+api_key_env = "TASK_TOKEN_KEY"
 base_url = "https://cred-proxy:8443/anthropic"
 
 [harnesses."{CODEX}"]

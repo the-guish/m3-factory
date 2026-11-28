@@ -73,7 +73,11 @@ class Credentials(_Frozen):
     """The provider profile on the gateway that swaps the placeholder on its way to
     ``cred-proxy``."""
     token_env: str = "TASK_TOKEN"
-    """The sandbox's variable with the token's placeholder."""
+    """The sandbox's variable with the token's placeholder, for a client that sends a bearer:
+    git, curl, Codex and OpenCode."""
+    api_key_env: str = "TASK_TOKEN_KEY"
+    """A second variable with the same token, for a client that sends ``x-api-key``: Claude
+    Code. OpenShell swaps a placeholder in one place of a request, so each place has its own."""
     token_hours: float = 6.0
     """The life the worker asks for the token. The worker extends it four times in that time."""
 
