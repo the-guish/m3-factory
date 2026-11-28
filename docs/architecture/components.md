@@ -192,7 +192,10 @@ tasks, and each task's result and logs.
 - The console is a FastAPI service that serves the UI under `/ui/`, as neorc's manager does.
 - The console calls the task queue with one token, of the `admin` role. People sign in nowhere
   yet.
-- Submit task takes any JSON object, and publishes it with `POST /tasks` as it is.
+- Submit task takes a task's inputs, any JSON object, and a deadline, and publishes them with
+  `POST /tasks`.
+- `M3_FACTORY_CONSOLE_QUEUE_URL` holds the task queue's address, and
+  `M3_FACTORY_CONSOLE_TOKEN_FILE` names the file with the admin's token.
 - The other screens show fixed data, until the task queue has endpoints to read.
   [components/console/README.md](../../components/console/README.md) lists them.
 

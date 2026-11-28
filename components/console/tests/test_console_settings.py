@@ -20,10 +20,13 @@ def test_the_address_and_the_token_file_configure_the_task_queue(tmp_path: Path)
     token.write_text("secret-admin-token\n")
 
     s = Settings.from_env(
-        {"M3_QUEUE_URL": "https://task-queue:8000/", "M3_QUEUE_TOKEN_FILE": str(token)}
+        {
+            "M3_FACTORY_CONSOLE_QUEUE_URL": "http://task-queue:8080/",
+            "M3_FACTORY_CONSOLE_TOKEN_FILE": str(token),
+        }
     )
 
-    assert s.queue_url == "https://task-queue:8000"
+    assert s.queue_url == "http://task-queue:8080"
     assert s.queue_token == "secret-admin-token"
     assert s.queue_configured
 
@@ -37,9 +40,21 @@ def test_the_token_stays_out_of_the_settings_repr(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("env", "message"),
     [
-        ({"M3_QUEUE_URL": "https://q"}, "M3_QUEUE_URL is set and M3_QUEUE_TOKEN_FILE is not"),
-        ({"M3_QUEUE_TOKEN_FILE": "/x"}, "M3_QUEUE_TOKEN_FILE is set and M3_QUEUE_URL is not"),
-        ({"M3_QUEUE_URL": "https://q", "M3_QUEUE_TOKEN_FILE": "/no/such/file"}, "cannot be read"),
+        (
+            {"M3_FACTORY_CONSOLE_QUEUE_URL": "https://q"},
+            "M3_FACTORY_CONSOLE_QUEUE_URL is set and M3_FACTORY_CONSOLE_TOKEN_FILE is not",
+        ),
+        (
+            {"M3_FACTORY_CONSOLE_TOKEN_FILE": "/x"},
+            "M3_FACTORY_CONSOLE_TOKEN_FILE is set and M3_FACTORY_CONSOLE_QUEUE_URL is not",
+        ),
+        (
+            {
+                "M3_FACTORY_CONSOLE_QUEUE_URL": "https://q",
+                "M3_FACTORY_CONSOLE_TOKEN_FILE": "/no/such/file",
+            },
+            "cannot be read",
+        ),
     ],
 )
 def test_half_a_task_queue_stops_the_start(env: dict[str, str], message: str) -> None:
@@ -52,4 +67,9 @@ def test_an_empty_token_file_stops_the_start(tmp_path: Path) -> None:
     token.write_text("  \n")
 
     with pytest.raises(SettingsError, match="empty"):
-        Settings.from_env({"M3_QUEUE_URL": "https://q", "M3_QUEUE_TOKEN_FILE": str(token)})
+        Settings.from_env(
+            {
+                "M3_FACTORY_CONSOLE_QUEUE_URL": "https://q",
+                "M3_FACTORY_CONSOLE_TOKEN_FILE": str(token),
+            }
+        )

@@ -7,6 +7,8 @@ from typing import Any
 
 import httpx
 
+from m3_core import Task
+
 log = logging.getLogger(__name__)
 
 
@@ -29,8 +31,8 @@ class TaskQueue:
     def __init__(self, client: httpx.AsyncClient) -> None:
         self._client = client
 
-    async def publish(self, task: dict[str, Any]) -> str:
-        """``POST /tasks`` with ``task`` as it is, and return the new task's id.
+    async def publish(self, task: Task) -> str:
+        """``POST /tasks`` with ``task``, and return the new task's id.
 
         - The task queue's ``4xx`` other than ``401`` and ``403`` refuses the task itself;
           the console passes it on, with its detail.
@@ -40,7 +42,9 @@ class TaskQueue:
           timeout gives ``504``.
         """
         try:
-            res = await self._client.post("/tasks", json=task)
+            res = await self._client.post(
+                "/tasks", json=task.model_dump(mode="json", exclude_none=True)
+            )
         except httpx.TimeoutException:
             log.warning("the task queue did not answer in time")
             raise QueueError(504, "The task queue did not answer in time.") from None

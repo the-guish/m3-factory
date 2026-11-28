@@ -5,20 +5,38 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from datetime import UTC
 from pathlib import Path
 from typing import Any
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
+from pydantic import AwareDatetime, BaseModel, ConfigDict, JsonValue, ValidationError
 from starlette.responses import Response
 
 from m3_console.queue import QueueError, TaskQueue
 from m3_console.settings import Settings
 from m3_console.ui import STATIC, mount_ui
+from m3_core import Task
 
 MAX_TASK_BYTES = 1024 * 1024
 """The largest task the console takes: 1 MiB of JSON."""
+
+
+class NewTask(BaseModel):
+    """A task to publish: its inputs, any JSON object, and the time by which it must end.
+
+    The kinds of task are not settled yet, so the console reads nothing in the inputs. The
+    task queue stores them unread, and the code that runs the task reads them.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    inputs: dict[str, JsonValue]
+    deadline: AwareDatetime
+
 
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; "
@@ -101,28 +119,30 @@ def create_app(
         openapi_extra={
             "requestBody": {
                 "required": True,
-                "content": {"application/json": {"schema": {"type": "object"}}},
+                "content": {"application/json": {"schema": NewTask.model_json_schema()}},
             }
         },
         responses={
             413: {"description": "The task is larger than 1 MiB."},
-            422: {"description": "The body is not a JSON object, or the task queue refused it."},
+            422: {"description": "The body is not a task, or the task queue refused it."},
             502: {"description": "The task queue failed, or refused the console's token."},
             503: {"description": "No task queue is configured."},
             504: {"description": "The task queue did not answer in time."},
         },
     )
     async def submit(request: Request) -> JSONResponse:
-        """Publish a task: any JSON object, sent to the task queue's ``POST /tasks`` as it is.
+        """Publish a task with the task queue's ``POST /tasks``, and return its id.
 
-        A task's fields are not settled yet, so the console checks only that the body is a
-        JSON object of at most 1 MiB.
+        The body is a ``NewTask`` of at most 1 MiB. The console checks it as the task queue
+        does, with ``m3_core.Task``, so a refusal names the field before any call.
         """
-        task = await _json_object(request)
+        task = _task(await _json_object(request))
         queue: TaskQueue | None = request.app.state.queue
         if queue is None:
             raise HTTPException(
-                503, "No task queue is configured: set M3_QUEUE_URL and M3_QUEUE_TOKEN_FILE."
+                503,
+                "No task queue is configured: set M3_FACTORY_CONSOLE_QUEUE_URL and "
+                "M3_FACTORY_CONSOLE_TOKEN_FILE.",
             )
         try:
             task_id = await queue.publish(task)
@@ -152,3 +172,13 @@ async def _json_object(request: Request) -> dict[str, Any]:
     if not isinstance(task, dict):
         raise HTTPException(422, "A task is a JSON object.")
     return task
+
+
+def _task(body: dict[str, Any]) -> Task:
+    try:
+        new = NewTask.model_validate(body)
+        return Task(inputs=new.inputs, deadline=new.deadline.astimezone(UTC))
+    except ValidationError as e:
+        # Without the input: it may hold what JSON cannot carry, such as NaN.
+        errors = e.errors(include_url=False, include_context=False, include_input=False)
+        raise HTTPException(422, jsonable_encoder(errors)) from None

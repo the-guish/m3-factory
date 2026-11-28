@@ -7,12 +7,11 @@ from pathlib import Path
 
 import httpx
 import pytest
+from console_testing import client_for
 
 from m3_console import Settings, create_app
 from m3_console.app import CONTENT_SECURITY_POLICY
 from m3_console.ui import STATIC, static_dir
-
-from conftest import client_for
 
 
 async def test_the_ui_is_served_at_its_prefix_and_the_root_leads_there(

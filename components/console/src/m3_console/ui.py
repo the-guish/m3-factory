@@ -22,12 +22,12 @@ STATIC = Path(__file__).parent / "static"
 def static_dir(directory: Path = STATIC) -> Path:
     """``directory``, once it holds the UI's ``index.html``.
 
-    Raises ``FileNotFoundError`` naming the fix otherwise, as for an ``M3_CONSOLE_UI_DIR``
+    Raises ``FileNotFoundError`` naming the fix otherwise, as for an ``M3_FACTORY_CONSOLE_UI_DIR``
     that names the wrong folder.
     """
     if not (directory / "index.html").is_file():
         raise FileNotFoundError(
-            f"{directory} holds no index.html: point M3_CONSOLE_UI_DIR at the folder of "
+            f"{directory} holds no index.html: point M3_FACTORY_CONSOLE_UI_DIR at the folder of "
             "the UI, or unset it to serve the UI in the package"
         )
     return directory

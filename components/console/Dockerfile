@@ -1,25 +1,23 @@
-# The console: its web UI, and the FastAPI service that serves it and talks to the task queue.
-FROM python:3.12-slim
+# The console's base image: its web UI, and the service that serves it and calls the task queue.
+# It names no cloud. Build it from the repository's root:
+#
+#     docker build -f components/console/Dockerfile -t m3-console .
 
+FROM python:3.12-slim AS build
 COPY --from=ghcr.io/astral-sh/uv:0.11.32 /uv /usr/local/bin/uv
-
-ENV UV_COMPILE_BYTECODE=1 \
-    UV_LINK_MODE=copy \
-    UV_PYTHON_DOWNLOADS=never \
-    PYTHONUNBUFFERED=1
-
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
-
-# The dependencies first, from the lock alone, so a change to the code reuses this layer.
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project
+COPY components components
+# The package and its locked dependencies alone, as wheels: the sources stay in this stage. The
+# UI's files ship in the wheel.
+RUN uv sync --locked --no-dev --no-editable --package m3-console
 
-COPY README.md ./
-COPY src ./src
-RUN uv sync --frozen --no-dev --no-editable
-
-ENV PATH="/app/.venv/bin:$PATH"
-USER 65532:65532
+FROM python:3.12-slim
+RUN useradd --system --uid 10001 --no-create-home m3
+COPY --from=build /app/.venv /app/.venv
+ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1
+USER m3
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health')"]
 CMD ["m3-console"]

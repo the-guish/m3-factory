@@ -2,15 +2,17 @@
 # lives in its component's folder (docs/architecture/components.md).
 
 [tool.uv.workspace]
-members = ["components/core", "components/task-queue", "components/worker"]
+members = ["components/console", "components/core", "components/task-queue", "components/worker"]
 
 [tool.uv.sources]
+m3-console = { workspace = true }
 m3-core = { workspace = true }
 m3-task-queue = { workspace = true }
 m3-worker = { workspace = true }
 
 [dependency-groups]
 dev = [
+    "m3-console",
     "m3-core",
     "m3-task-queue",
     "m3-worker",
@@ -43,7 +45,7 @@ module = "asyncpg.*"
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
-testpaths = ["components/core/tests", "components/task-queue/tests", "components/worker/tests", "tests"]
+testpaths = ["components/console/tests", "components/core/tests", "components/task-queue/tests", "components/worker/tests", "tests"]
 addopts = ["--strict-config", "--strict-markers", "--import-mode=importlib"]
 # The helpers that the tests of several components share.
 pythonpath = ["tests/support"]

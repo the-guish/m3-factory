@@ -338,7 +338,7 @@ function taskScreen(id) {
           ${dependents.length ? `<dt>before</dt><dd>${dependents.map((d) => taskLink(d.id)).join(" ")}</dd>` : ""}
         </dl>
         ${t.payload
-          ? `<h3>Payload</h3><pre class="prompt-box">${esc(JSON.stringify(t.payload, null, 2))}</pre>`
+          ? `<h3>Inputs</h3><pre class="prompt-box">${esc(JSON.stringify(t.payload.inputs, null, 2))}</pre>`
           : `<h3>Prompt</h3><pre class="prompt-box">${esc(t.prompt)}</pre>`}
       </section>
 
@@ -396,19 +396,28 @@ async function api(path, init) {
     throw new Error("The console's API is not reachable.");
   }
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : `The console answered ${res.status}.`);
+  if (!res.ok) throw new Error(problem(body.detail) || `The console answered ${res.status}.`);
   return body;
 }
 
-// A task's fields are not settled yet, so Submit task takes any JSON object and the console
-// forwards it to the task queue as it is.
-const EXAMPLE = { repository: "acme/web", base_branch: "main", prompt: "Add a health endpoint at /healthz, with a test." };
+// A refusal's detail: a sentence, or FastAPI's list of fields and what is wrong with each.
+function problem(detail) {
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) return detail.map((e) => `${(e.loc ?? []).join(".") || "task"}: ${e.msg}`).join("; ");
+  return "";
+}
+
+// A task's inputs are any JSON object: the kinds of task are not settled yet. The task queue
+// stores them unread, and the code that runs the task reads them.
+const EXAMPLE = { kind: "example", repository: "acme/web", prompt: "Add a health endpoint at /healthz, with a test." };
+const DEADLINES = [["30", "30 minutes"], ["60", "1 hour"], ["120", "2 hours"], ["240", "4 hours"], ["1440", "1 day"]];
+const deadlineIn = (minutes) => new Date(Date.now() + Number(minutes) * 60000).toISOString().replace(/\.\d{3}Z$/, "Z");
 
 function submitScreen() {
   const p = params();
   const from = byId[p.from];
   const start = from
-    ? from.payload ?? { repository: from.repository, base_branch: from.baseBranch, prompt: from.prompt }
+    ? from.payload?.inputs ?? { repository: from.repository, base_branch: from.baseBranch, prompt: from.prompt }
     : EXAMPLE;
 
   view.innerHTML = `
@@ -417,13 +426,17 @@ function submitScreen() {
     <p class="conn muted small" id="conn">Checking the task queue…</p>
     <div class="grid2 submit">
       <form class="card form" novalidate>
-        <label for="task-json">Task, as JSON</label>
+        <label for="task-json">Inputs, as JSON</label>
         <div class="editor">
           <textarea id="task-json" name="task" rows="16" spellcheck="false" autocomplete="off"
             aria-describedby="task-hint task-error">${esc(JSON.stringify(start, null, 2))}</textarea>
         </div>
-        <span class="hint" id="task-hint">Any JSON object. The console sends it to the task queue as it is: a task's fields are not settled yet.</span>
+        <span class="hint" id="task-hint">Any JSON object. The task queue stores it unread, and the code that runs the task reads it.</span>
         <span class="error" id="task-error" role="alert"></span>
+        <label>Deadline
+          <select name="deadline">${DEADLINES.map(([m, l]) => `<option value="${m}" ${m === "60" ? "selected" : ""}>${l}</option>`).join("")}</select>
+          <span class="hint">A task past its deadline finishes with the error <span class="mono">deadline</span>.</span>
+        </label>
         <div class="formbar">
           <button class="btn ghost" type="button" id="format">Format</button>
           <span class="spacer"></span>
@@ -448,16 +461,17 @@ function submitScreen() {
     } catch (e) {
       return { error: `Not valid JSON: ${e.message}` };
     }
-    if (v === null || typeof v !== "object" || Array.isArray(v)) return { error: "A task is a JSON object, between { and }." };
+    if (v === null || typeof v !== "object" || Array.isArray(v)) return { error: "The inputs are a JSON object, between { and }." };
     return { value: v };
   };
+  const task = (inputs) => ({ inputs, deadline: deadlineIn(form.elements.deadline.value) });
   const show = () => {
     const { value, error } = parse();
-    view.querySelector("#req").textContent = `POST /tasks\n\n${value ? JSON.stringify(value, null, 2) : "…"}`;
+    view.querySelector("#req").textContent = `POST /tasks\n\n${value ? JSON.stringify(task(value), null, 2) : "…"}`;
     if (!error) { err.textContent = ""; ta.setAttribute("aria-invalid", "false"); }
     return { value, error };
   };
-  ta.addEventListener("input", show);
+  form.addEventListener("input", show);
   show();
 
   view.querySelector("#format").onclick = () => {
@@ -470,7 +484,7 @@ function submitScreen() {
     (c) => {
       const el = view.querySelector("#conn");
       if (!el) return;
-      el.textContent = c.queue_configured ? "Connected to the task queue." : "No task queue is configured: Submit task will fail until M3_QUEUE_URL is set.";
+      el.textContent = c.queue_configured ? "Connected to the task queue." : "No task queue is configured: Submit task fails until M3_FACTORY_CONSOLE_QUEUE_URL is set.";
       el.classList.toggle("st-warn", !c.queue_configured);
     },
     (e) => {
@@ -487,12 +501,13 @@ function submitScreen() {
     send.disabled = true;
     send.textContent = "Submitting…";
     try {
-      const { id } = await api("tasks", { method: "POST", body: JSON.stringify(value) });
+      const body = task(value);
+      const { id } = await api("tasks", { method: "POST", body: JSON.stringify(body) });
       // The task queue has no read endpoints yet, so the mock lists the new task itself.
       const t = {
-        id, queue: typeof value.queue === "string" ? value.queue : null, flow: null, after: [], payload: value,
+        id, queue: typeof value.queue === "string" ? value.queue : null, flow: null, after: [], payload: body,
         repository: value.repository, baseBranch: value.base_branch, prompt: value.prompt,
-        state: "queued", published: new Date().toISOString(), deadline: value.deadline ?? null, attempts: 0, result: null,
+        state: "queued", published: new Date().toISOString(), deadline: body.deadline, attempts: 0, result: null,
       };
       tasks.unshift(t);
       byId[t.id] = t;

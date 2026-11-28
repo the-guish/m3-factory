@@ -10,45 +10,11 @@ readme = "README.md"
 requires-python = ">=3.12"
 authors = [{ name = "Luis Castro" }]
 classifiers = ["Private :: Do Not Upload"]
-dependencies = [
-    "fastapi>=0.120",
-    "httpx>=0.28",
-    "uvicorn>=0.38",
-]
+dependencies = ["fastapi>=0.120", "httpx>=0.28", "m3-core", "uvicorn>=0.38"]
 
 [project.scripts]
 m3-console = "m3_console.__main__:main"
 
-[dependency-groups]
-dev = [
-    "mypy>=1.18",
-    "pytest>=8.4",
-    "pytest-asyncio>=1.2",
-    "ruff>=0.14",
-]
-
 # The UI's files sit in the package, under src/m3_console/static, and ship in the wheel.
 [tool.hatch.build.targets.wheel]
 packages = ["src/m3_console"]
-
-[tool.ruff]
-line-length = 100
-target-version = "py312"
-
-[tool.ruff.lint]
-select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF", "S"]
-
-[tool.ruff.lint.per-file-ignores]
-"tests/*" = ["S101", "S105", "S106"]
-
-[tool.mypy]
-strict = true
-files = ["src", "tests"]
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-asyncio_mode = "auto"
-asyncio_default_fixture_loop_scope = "function"
-
-[tool.ruff.lint.isort]
-known-local-folder = ["conftest"]

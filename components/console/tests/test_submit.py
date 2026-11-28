@@ -1,30 +1,39 @@
-"""Submit task: any JSON object, sent to the task queue with the console's admin token."""
+"""Submit task: inputs of any shape and a deadline, published with the console's admin token."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import httpx
 import pytest
+from console_testing import DEADLINE, QUEUE_URL, TASK_ID, TOKEN, FakeQueue, client_for, new_task
 
 from m3_console import Settings, create_app
 from m3_console.app import MAX_TASK_BYTES
 
-from conftest import QUEUE_URL, TOKEN, FakeQueue, client_for
 
-
-async def test_the_task_reaches_the_task_queue_as_it_is(
-    console: httpx.AsyncClient, queue: FakeQueue
+async def test_the_task_reaches_the_task_queue_with_the_admin_token(
+    console: httpx.AsyncClient, fake_queue: FakeQueue
 ) -> None:
-    task = {"kind": "anything", "nested": {"list": [1, 2, 3], "none": None}, "ünïcode": "✓"}
+    inputs = {"kind": "anything", "nested": {"list": [1, 2, 3], "none": None}, "ünïcode": "✓"}
 
-    response = await console.post("/api/tasks", json=task)
+    response = await console.post("/api/tasks", json={"inputs": inputs, "deadline": DEADLINE})
 
     assert response.status_code == 201
-    assert response.json() == {"id": "6f1c2e2a-0d5e-4b8e-9a51-2c1d3f4e5a6b"}
-    assert len(queue.received) == 1
-    sent = queue.received[0]
+    assert response.json() == {"id": TASK_ID}
+    assert len(fake_queue.received) == 1
+    sent = fake_queue.received[0]
     assert str(sent.url) == f"{QUEUE_URL}/tasks"
     assert sent.headers["authorization"] == f"Bearer {TOKEN}"
-    assert queue.body() == task
+    assert fake_queue.body() == {"inputs": inputs, "deadline": DEADLINE}
+
+
+async def test_a_deadline_in_another_zone_reaches_the_task_queue_in_utc(
+    console: httpx.AsyncClient, fake_queue: FakeQueue
+) -> None:
+    await console.post("/api/tasks", json={"inputs": {}, "deadline": "2100-01-01T02:00:00+02:00"})
+
+    assert fake_queue.body()["deadline"] == "2100-01-01T00:00:00Z"
 
 
 @pytest.mark.parametrize(
@@ -38,7 +47,7 @@ async def test_the_task_reaches_the_task_queue_as_it_is(
     ],
 )
 async def test_the_console_takes_json_objects_alone(
-    console: httpx.AsyncClient, queue: FakeQueue, body: bytes, detail: str
+    console: httpx.AsyncClient, fake_queue: FakeQueue, body: bytes, detail: str
 ) -> None:
     response = await console.post(
         "/api/tasks", content=body, headers={"content-type": "application/json"}
@@ -46,26 +55,71 @@ async def test_the_console_takes_json_objects_alone(
 
     assert response.status_code == 422
     assert response.json()["detail"] == detail
-    assert queue.received == []
+    assert fake_queue.received == []
 
 
-async def test_a_task_over_one_mib_is_refused(console: httpx.AsyncClient, queue: FakeQueue) -> None:
-    big = {"blob": "x" * MAX_TASK_BYTES}
+@pytest.mark.parametrize(
+    ("body", "field"),
+    [
+        ({"deadline": DEADLINE}, "inputs"),
+        ({"inputs": [1, 2], "deadline": DEADLINE}, "inputs"),
+        ({"inputs": {}}, "deadline"),
+        ({"inputs": {}, "deadline": "2100-01-01T00:00:00"}, "deadline"),
+        ({"inputs": {}, "deadline": "tomorrow"}, "deadline"),
+        ({**new_task(), "id": "mine"}, "id"),
+        ({**new_task(), "priority": 1}, "priority"),
+    ],
+    ids=[
+        "no inputs",
+        "inputs not an object",
+        "no deadline",
+        "deadline without a zone",
+        "deadline not a time",
+        "an id of its own",
+        "an unknown field",
+    ],
+)
+async def test_a_task_that_is_not_one_names_its_field(
+    console: httpx.AsyncClient, fake_queue: FakeQueue, body: dict[str, object], field: str
+) -> None:
+    response = await console.post("/api/tasks", json=body)
 
-    response = await console.post("/api/tasks", json=big)
+    assert response.status_code == 422
+    assert field in {e["loc"][0] for e in response.json()["detail"]}
+    assert fake_queue.received == []
+
+
+async def test_inputs_that_strict_json_cannot_carry_are_refused(
+    console: httpx.AsyncClient, fake_queue: FakeQueue
+) -> None:
+    body = b'{"inputs": {"x": NaN}, "deadline": "2100-01-01T00:00:00Z"}'
+
+    response = await console.post(
+        "/api/tasks", content=body, headers={"content-type": "application/json"}
+    )
+
+    assert response.status_code == 422
+    assert "not finite" in response.text
+    assert fake_queue.received == []
+
+
+async def test_a_task_over_one_mib_is_refused(
+    console: httpx.AsyncClient, fake_queue: FakeQueue
+) -> None:
+    response = await console.post("/api/tasks", json=new_task(blob="x" * MAX_TASK_BYTES))
 
     assert response.status_code == 413
-    assert queue.received == []
+    assert fake_queue.received == []
 
 
 async def test_without_a_task_queue_submit_answers_503() -> None:
     async for http in client_for(create_app(Settings(), ui=False)):
         config = await http.get("/api/config")
-        response = await http.post("/api/tasks", json={"a": 1})
+        response = await http.post("/api/tasks", json=new_task(a=1))
 
         assert config.json() == {"queue_configured": False}
         assert response.status_code == 503
-        assert "M3_QUEUE_URL" in response.json()["detail"]
+        assert "M3_FACTORY_CONSOLE_QUEUE_URL" in response.json()["detail"]
 
 
 async def test_the_config_says_a_task_queue_is_there(console: httpx.AsyncClient) -> None:
@@ -73,58 +127,58 @@ async def test_the_config_says_a_task_queue_is_there(console: httpx.AsyncClient)
 
 
 async def test_a_refused_token_is_the_console_s_fault_not_the_person_s(
-    console: httpx.AsyncClient, queue: FakeQueue
+    console: httpx.AsyncClient, fake_queue: FakeQueue
 ) -> None:
-    queue.answer = lambda _: httpx.Response(403, json={"detail": "wrong role"})
+    fake_queue.answer = lambda _: httpx.Response(403, json={"detail": "wrong role"})
 
-    response = await console.post("/api/tasks", json={"a": 1})
+    response = await console.post("/api/tasks", json=new_task(a=1))
 
     assert response.status_code == 502
     assert response.json()["detail"] == "The task queue refused the console's token."
 
 
 async def test_a_task_the_task_queue_refuses_comes_back_with_its_detail(
-    console: httpx.AsyncClient, queue: FakeQueue
+    console: httpx.AsyncClient, fake_queue: FakeQueue
 ) -> None:
-    queue.answer = lambda _: httpx.Response(
-        422, json={"detail": [{"loc": ["body", "repository"], "msg": "required"}]}
-    )
+    detail = [{"loc": ["body", "inputs"], "msg": "too large"}]
+    fake_queue.answer = lambda _: httpx.Response(422, json={"detail": detail})
 
-    response = await console.post("/api/tasks", json={"a": 1})
+    response = await console.post("/api/tasks", json=new_task(a=1))
 
     assert response.status_code == 422
-    assert response.json()["detail"] == [{"loc": ["body", "repository"], "msg": "required"}]
+    assert response.json()["detail"] == detail
 
 
 @pytest.mark.parametrize(
-    ("answer", "status", "detail"),
+    ("answer", "detail"),
     [
-        (lambda _: httpx.Response(500, text="boom"), 502, "The task queue failed with 500."),
+        (lambda _: httpx.Response(500, text="boom"), "The task queue failed with 500."),
         (
-            lambda _: httpx.Response(200, json={"no": "id"}),
-            502,
+            lambda _: httpx.Response(201, json={"no": "id"}),
             "The task queue answered without a task id.",
         ),
         (
-            lambda _: httpx.Response(200, text="not json"),
-            502,
+            lambda _: httpx.Response(201, text="not json"),
             "The task queue answered without a task id.",
         ),
     ],
 )
 async def test_a_task_queue_that_fails_gives_502(
-    console: httpx.AsyncClient, queue: FakeQueue, answer: object, status: int, detail: str
+    console: httpx.AsyncClient,
+    fake_queue: FakeQueue,
+    answer: Callable[[httpx.Request], httpx.Response],
+    detail: str,
 ) -> None:
-    queue.answer = answer  # type: ignore[assignment]
+    fake_queue.answer = answer
 
-    response = await console.post("/api/tasks", json={"a": 1})
+    response = await console.post("/api/tasks", json=new_task(a=1))
 
-    assert response.status_code == status
+    assert response.status_code == 502
     assert response.json()["detail"] == detail
 
 
 async def test_an_unreachable_task_queue_gives_502_and_a_slow_one_504(
-    console: httpx.AsyncClient, queue: FakeQueue
+    console: httpx.AsyncClient, fake_queue: FakeQueue
 ) -> None:
     def unreachable(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused", request=request)
@@ -132,13 +186,12 @@ async def test_an_unreachable_task_queue_gives_502_and_a_slow_one_504(
     def slow(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("slow", request=request)
 
-    queue.answer = unreachable
-    down = await console.post("/api/tasks", json={"a": 1})
-    queue.answer = slow
-    late = await console.post("/api/tasks", json={"a": 1})
+    fake_queue.answer = unreachable
+    down = await console.post("/api/tasks", json=new_task(a=1))
+    fake_queue.answer = slow
+    late = await console.post("/api/tasks", json=new_task(a=1))
 
-    assert down.status_code == 502 and down.json()["detail"] == "The task queue is not reachable."
-    assert (
-        late.status_code == 504
-        and late.json()["detail"] == "The task queue did not answer in time."
-    )
+    assert down.status_code == 502
+    assert down.json()["detail"] == "The task queue is not reachable."
+    assert late.status_code == 504
+    assert late.json()["detail"] == "The task queue did not answer in time."

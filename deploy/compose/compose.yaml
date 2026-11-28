@@ -1,10 +1,11 @@
-# m3-factory on one host: the task queue, its PostgreSQL and a worker.
+# m3-factory on one host: the task queue, its PostgreSQL, a worker and the console.
 #
 #     ./make-secrets.sh
 #     docker compose up --build
 #
 # The task queue then answers on http://127.0.0.1:8080, with the admin's token of
-# secrets/admin-token.
+# secrets/admin-token. The console serves on http://127.0.0.1:8081, and calls the task queue
+# with that same token.
 
 name: m3-factory
 
@@ -62,6 +63,27 @@ services:
       M3_FACTORY_WORKER_MAX_CONCURRENCY: ${M3_FACTORY_WORKER_MAX_CONCURRENCY:-1}
     volumes:
       - ./secrets/worker-token:/run/m3/worker-token:ro
+
+  console:
+    image: m3-console
+    build:
+      context: ../..
+      dockerfile: components/console/Dockerfile
+    depends_on:
+      task-queue:
+        condition: service_healthy
+    environment:
+      M3_FACTORY_CONSOLE_QUEUE_URL: http://task-queue:8080
+      M3_FACTORY_CONSOLE_TOKEN_FILE: /run/m3/admin-token
+    volumes:
+      - ./secrets/admin-token:/run/m3/admin-token:ro
+    ports:
+      - "127.0.0.1:${M3_CONSOLE_PORT:-8081}:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health')"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
 
 volumes:
   postgres:

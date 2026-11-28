@@ -11,8 +11,8 @@ import uvicorn
 from m3_console.app import create_app
 from m3_console.settings import Settings, SettingsError
 
-HOST_ENV = "M3_CONSOLE_HOST"
-PORT_ENV = "M3_CONSOLE_PORT"
+HOST_ENV = "M3_FACTORY_CONSOLE_HOST"
+PORT_ENV = "M3_FACTORY_CONSOLE_PORT"
 
 
 def main() -> None:
@@ -24,7 +24,7 @@ def main() -> None:
         sys.exit(2)
     uvicorn.run(
         app,
-        host=os.environ.get(HOST_ENV, "0.0.0.0"),  # noqa: S104 - a container serves every interface
+        host=os.environ.get(HOST_ENV, "0.0.0.0"),  # a container serves every interface
         port=int(os.environ.get(PORT_ENV, "8080")),
         proxy_headers=True,
         log_level="info",
