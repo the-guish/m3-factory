@@ -299,6 +299,8 @@ function tasksScreen() {
 }
 
 function taskScreen(id) {
+  // A task's id from the task queue is a UUID; the mock's ids are not.
+  if (TASK_ID.test(id)) return realTaskScreen(id);
   const t = byId[id];
   if (!t) {
     view.innerHTML = `<header class="page"><h1>Task not found</h1></header><p><a href="#/tasks">Back to the tasks</a></p>`;
@@ -382,6 +384,145 @@ function taskScreen(id) {
   view.querySelectorAll(".tab").forEach((b) => (b.onclick = () => setParams({ log: b.dataset.tab })));
 }
 
+// ---------- a task from the task queue ----------
+
+// A task's id, as the task queue makes it: a UUID in lower case. The console's API takes no other.
+const TASK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const POLL_MS = 1500; // how often the Task screen reads a task that has not finished
+const RETRY_MAX_MS = 30000; // the longest wait before another read, after reads that failed
+let shown = 0; // counts the screens shown, so the polls of a screen left behind stop
+const seen = {}; // the real tasks read in this visit, by id: "Run again" takes their inputs
+
+// The members of a JSON object's text, each value as its own text. Like formatJson, it reads
+// no number: the inputs and the result keep every digit as the task queue sent them.
+function members(text) {
+  const out = {};
+  let depth = 0, inString = false, escaped = false, key = null;
+  let start = text.indexOf("{") + 1;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (c === "\\") escaped = true;
+      else if (c === '"') inString = false;
+      continue;
+    }
+    if (c === '"') inString = true;
+    else if (c === "{" || c === "[") depth++;
+    else if ((c === "}" || c === "]") && depth > 0) depth--;
+    else if (depth === 0 && c === ":" && key === null) { key = JSON.parse(text.slice(start, i)); start = i + 1; }
+    else if (depth === 0 && (c === "," || c === "}")) {
+      if (key !== null) out[key] = text.slice(start, i).trim();
+      key = null;
+      start = i + 1;
+      if (c === "}") break;
+    }
+  }
+  return out;
+}
+
+// The answer of GET /api/tasks/<id>: {"task": {"id", "inputs", "deadline"}, "state", "outcome"},
+// with the outcome null until the task's run has ended. The inputs and the result stay text.
+function readTask(text) {
+  const top = members(text);
+  const task = members(top.task);
+  const outcome = top.outcome && top.outcome !== "null" ? members(top.outcome) : null;
+  const error = outcome ? JSON.parse(outcome.error ?? "null") : null;
+  return {
+    id: JSON.parse(task.id), deadline: JSON.parse(task.deadline), inputsText: task.inputs,
+    state: JSON.parse(top.state), ended: outcome !== null, error,
+    resultText: outcome && error === null ? outcome.result : null,
+  };
+}
+
+// The hooks of a browser test: #task-state carries data-state, and #task-result carries
+// data-outcome: "pending" until the run has ended, then "result" or "error".
+function realTaskView(r) {
+  const verdict = !r.ended ? "" : r.error !== null ? "err" : "ok";
+  const result = !r.ended
+    ? `<p class="muted" id="task-result" data-testid="task-result" data-outcome="pending">No result yet: the task is ${esc(r.state)}.</p>`
+    : r.error !== null
+      ? `<pre class="err-box" id="task-result" data-testid="task-result" data-outcome="error">${esc(r.error)}</pre>`
+      : `<pre class="prompt-box" id="task-result" data-testid="task-result" data-outcome="result">${esc(formatJson(r.resultText))}</pre>`;
+  return `
+    <nav class="crumbs"><a href="#/tasks">Tasks</a> / <span class="mono">${esc(r.id)}</span></nav>
+    <header class="page">
+      <h1><span class="mono">${esc(r.id)}</span>
+        <span class="badge s-${esc(r.state)} ${verdict}" id="task-state" data-testid="task-state" data-state="${esc(r.state)}">${esc(r.state)}${r.error !== null ? " · error" : ""}</span></h1>
+      <div class="actions">
+        <a class="btn ghost" href="#/submit?from=${esc(r.id)}">Run again</a>
+      </div>
+    </header>
+    <p class="conn muted small" id="task-problem" data-testid="task-problem" role="status"></p>
+    <div class="grid2">
+      <section class="card">
+        <h2>Inputs</h2>
+        <dl>
+          <dt>deadline</dt><dd>${clock(r.deadline)} <span class="muted" data-ago="${esc(r.deadline)}">(${ago(r.deadline)})</span></dd>
+        </dl>
+        <h3>Inputs</h3><pre class="prompt-box">${esc(formatJson(r.inputsText))}</pre>
+      </section>
+      <section class="card">
+        <h2>Result</h2>
+        ${result}
+        <p class="muted small">${r.ended ? "From the task queue." : "From the task queue. The page reads the task again until it finishes."}</p>
+      </section>
+    </div>`;
+}
+
+// A task the task queue holds. The screen reads it again every POLL_MS until its run has ended,
+// or until another screen is shown. A hidden page reads nothing, and a read that fails is tried
+// again after twice as long each time, up to RETRY_MAX_MS.
+function realTaskScreen(id) {
+  const mine = shown;
+  let last = null;
+  let failures = 0; // the reads that failed in a row
+  view.innerHTML = `
+    <nav class="crumbs"><a href="#/tasks">Tasks</a> / <span class="mono">${esc(id)}</span></nav>
+    <header class="page"><h1><span class="mono">${esc(id)}</span></h1></header>
+    <p class="conn muted small" id="task-problem" data-testid="task-problem" role="status">Reading the task from the task queue…</p>`;
+  // Reads again after `ms`. A hidden page waits until it shows, and reads then.
+  const later = (ms) => setTimeout(() => {
+    if (mine !== shown) return;
+    if (document.hidden) document.addEventListener("visibilitychange", () => poll(), { once: true });
+    else poll();
+  }, ms);
+  const poll = async () => {
+    if (mine !== shown) return;
+    let text, r;
+    try {
+      // The answer is read anew each time: no cache keeps a task's result.
+      text = await apiText(`tasks/${id}`, { cache: "no-store" });
+      try { r = readTask(text); } catch (e) { throw new Error("The console's answer holds no task."); }
+    } catch (e) {
+      if (mine !== shown) return;
+      if (e.status === 404) {
+        view.innerHTML = `<header class="page"><h1>Task not found</h1></header>
+          <p class="muted" data-testid="task-missing">${esc(e.message)}</p><p><a href="#/tasks">Back to the tasks</a></p>`;
+        return;
+      }
+      const el = view.querySelector("#task-problem");
+      if (el) { el.textContent = e.message; el.classList.add("st-warn"); }
+      failures++;
+      if (e.status !== 503) later(Math.min(POLL_MS * 2 ** failures, RETRY_MAX_MS));
+      return;
+    }
+    if (mine !== shown) return;
+    failures = 0;
+    if (text !== last) {
+      last = text;
+      seen[r.id] = { id: r.id, inputsText: r.inputsText };
+      view.innerHTML = realTaskView(r);
+    } else {
+      // The task is as it was, so the page stays. The line of a read that failed goes.
+      const el = view.querySelector("#task-problem");
+      if (el) { el.textContent = ""; el.classList.remove("st-warn"); }
+    }
+    if (!r.ended) later(POLL_MS);
+  };
+  poll();
+}
+
 // ---------- submit a task ----------
 
 // The console's own API, next to the UI: /ui/ serves the page, ../api/ resolves to /api/, and both
@@ -389,15 +530,26 @@ function taskScreen(id) {
 const API = new URL("../api/", location.href);
 
 async function api(path, init) {
+  const text = await apiText(path, { headers: { "content-type": "application/json" }, ...init });
+  try { return JSON.parse(text); } catch (e) { return {}; }
+}
+
+// The text of an answer, unread: JSON.parse would round its big integers. A refusal throws an
+// error with its detail, and with the answer's status, 0 when the API did not answer.
+async function apiText(path, init) {
   let res;
   try {
-    res = await fetch(new URL(path, API), { headers: { "content-type": "application/json" }, ...init });
+    res = await fetch(new URL(path, API), init);
   } catch (e) {
-    throw new Error("The console's API is not reachable.");
+    throw Object.assign(new Error("The console's API is not reachable."), { status: 0 });
   }
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(problem(body.detail) || `The console answered ${res.status}.`);
-  return body;
+  const text = await res.text().catch(() => "");
+  if (!res.ok) {
+    let body = {};
+    try { body = JSON.parse(text); } catch (e) {}
+    throw Object.assign(new Error(problem(body?.detail) || `The console answered ${res.status}.`), { status: res.status });
+  }
+  return text;
 }
 
 // A refusal's detail: a sentence, or FastAPI's list of fields and what is wrong with each.
@@ -451,7 +603,7 @@ const deadlineIn = (minutes) => new Date(Date.now() + Number(minutes) * 60000).t
 
 function submitScreen() {
   const p = params();
-  const from = byId[p.from];
+  const from = byId[p.from] ?? seen[p.from];
   const start = from?.inputsText
     ? formatJson(from.inputsText)
     : JSON.stringify(from ? { repository: from.repository, base_branch: from.baseBranch, prompt: from.prompt } : EXAMPLE, null, 2);
@@ -543,7 +695,8 @@ function submitScreen() {
       const inputsText = ta.value.trim();
       const due = deadline();
       const { id } = await api("tasks", { method: "POST", body: `{"inputs": ${inputsText}, "deadline": "${due}"}` });
-      // The task queue has no read endpoints yet, so the mock lists the new task itself.
+      // The task queue has no endpoint that lists tasks yet, so the mock's list holds the new
+      // task itself. Its page reads the task from the task queue.
       const t = {
         id, queue: typeof value.queue === "string" ? value.queue : null, flow: null, after: [], inputsText,
         repository: value.repository, baseBranch: value.base_branch, prompt: value.prompt,
@@ -686,6 +839,7 @@ function profileMenu() {
 // ---------- router ----------
 
 function route() {
+  shown++;
   const path = location.hash.slice(1).split("?")[0] || "/";
   const [, top = "", id] = path.split("/");
   const section = top || "queues";

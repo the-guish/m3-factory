@@ -44,6 +44,7 @@ The task queue is a FastAPI server. It holds the least code that the worker's lo
 | method and path | role | does |
 |---|---|---|
 | `POST /tasks` | `admin` | publishes a task, and returns its id |
+| `GET /tasks/{id}` | `admin` | reads the task: its inputs, its deadline, its state, and its outcome once its run has ended |
 | `POST /tasks/claim?wait=<seconds>` | `worker` | waits up to `wait` seconds for a task, and leases it; `204` when the wait ends empty |
 | `POST /tasks/{id}/claim` | `worker` | leases the task with this id; `409` when another worker holds it, or it has ended |
 | `POST /tasks/{id}/heartbeat?lease=<lease>` | `worker` | extends the lease; `409` when the task is no longer under it |
@@ -54,6 +55,10 @@ The task queue is a FastAPI server. It holds the least code that the worker's lo
 - The server serves its OpenAPI spec at `/openapi.json`.
 - A task's id is a random UUID. The server makes the id when the task is published.
 - Both claims return the lease's id and its end, with the task's id, its inputs and its deadline.
+- `GET /tasks/{id}` returns `task`, `state` and `outcome`. The outcome is `null` until the task
+  has finished.
+- A read changes nothing. A read takes no lease, holds no result and acknowledges none, and a
+  delivered task reads the same as before.
 - A `wait` lasts 60 seconds at most. A claim without `wait` answers at once.
 - `POST /tasks/{id}/claim` serves the task sources that learn of a task elsewhere, such as SQS.
 
@@ -94,6 +99,9 @@ table alone.
 - Each line of the file holds a role and a hash in hex. A role may have many tokens.
 - A hash appears once in the file. A hash on two lines stops the server at start.
 - A token without a known hash gets `401`. A token on another role's endpoint gets `403`.
+- The `admin` role reads the tasks, as the console does. A role that reads alone, such as
+  `viewer`, is still open ([components/console/README.md](../../components/console/README.md),
+  "Open").
 
 ## Worker
 
@@ -514,9 +522,11 @@ tasks, and each task's result and logs.
   yet.
 - Submit task takes a task's inputs, any JSON object, and a deadline, and publishes them with
   `POST /tasks`.
+- The Task screen reads a task with `GET /tasks/{id}`. The screen reads it again until the task
+  has finished.
 - `M3_FACTORY_CONSOLE_QUEUE_URL` holds the task queue's address, and
   `M3_FACTORY_CONSOLE_TOKEN_FILE` names the file with the admin's token.
-- The other screens show fixed data, until the task queue has endpoints to read.
+- The other screens show fixed data, until the task queue has endpoints that list tasks.
   [components/console/README.md](../../components/console/README.md) lists them.
 
 ## Folders
@@ -546,8 +556,8 @@ docs/
   architecture/
   deployment/aws/
 tests/          the tests of the worker with the task queue and with cred-authz, e2e/: a task
-                through the images, and proxy/: a task's credentials through cred-proxy and
-                cred-authz
+                through the images, proxy/: a task's credentials through cred-proxy and
+                cred-authz, and browser/: a person in the console, in a browser
 pyproject.toml  the uv workspace of the Python packages, with uv.lock
 ```
 

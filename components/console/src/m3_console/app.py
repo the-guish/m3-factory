@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -17,14 +18,18 @@ from fastapi.responses import JSONResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, JsonValue, ValidationError
 from starlette.responses import Response
 
-from m3_console.guard import allowed_names, host_refusal, write_refusal
+from m3_console.guard import allowed_names, host_refusal, read_refusal, write_refusal
 from m3_console.queue import QueueError, TaskQueue
 from m3_console.settings import Settings
 from m3_console.ui import STATIC, mount_ui
-from m3_core import Task
+from m3_core import Task, TaskRecord
 
 MAX_TASK_BYTES = 1024 * 1024
 """The largest task the console takes: 1 MiB of JSON."""
+
+TASK_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+"""A task's id: a UUID in lower case, as the task queue makes it. The id goes into the path of
+a call made with the admin token, so the console takes nothing else."""
 
 MAX_DEPTH = 64
 """The deepest a task's JSON may nest, counting the task's own object. Deeper JSON would run
@@ -153,23 +158,56 @@ def create_app(
         if refused:
             raise HTTPException(*refused)
         task = _task(await _json_object(request))
-        queue: TaskQueue | None = request.app.state.queue
-        if queue is None:
-            raise HTTPException(
-                503,
-                "No task queue is configured: set M3_FACTORY_CONSOLE_QUEUE_URL and "
-                "M3_FACTORY_CONSOLE_TOKEN_FILE.",
-            )
+        queue = _configured(request)
         try:
             task_id = await queue.publish(task)
         except QueueError as e:
             raise HTTPException(e.status, e.detail) from None
         return JSONResponse({"id": task_id}, status_code=201)
 
+    @app.get(
+        "/api/tasks/{task_id}",
+        tags=["console"],
+        responses={
+            403: {"description": "The read comes from another site."},
+            404: {"description": "No task has this id."},
+            502: {"description": "The task queue failed, or refused the console's token."},
+            503: {"description": "No task queue is configured."},
+            504: {"description": "The task queue did not answer in time."},
+        },
+    )
+    async def read_task(task_id: str, request: Request) -> TaskRecord:
+        """Read the task with the task queue's ``GET /tasks/{id}``: its inputs, its deadline,
+        its state, and its outcome once its run has ended.
+
+        A task's id is a UUID in lower case; the console refuses any other id before any call.
+        """
+        refused = read_refusal(request, allowed_hosts)
+        if refused:
+            raise HTTPException(*refused)
+        if not TASK_ID.fullmatch(task_id):
+            raise HTTPException(404, "No task has this id: a task's id is a UUID.")
+        queue = _configured(request)
+        try:
+            return await queue.read(task_id)
+        except QueueError as e:
+            raise HTTPException(e.status, e.detail) from None
+
     if ui:
         directory = ui if isinstance(ui, Path) else settings.ui_dir or STATIC
         mount_ui(app, directory)
     return app
+
+
+def _configured(request: Request) -> TaskQueue:
+    queue: TaskQueue | None = request.app.state.queue
+    if queue is None:
+        raise HTTPException(
+            503,
+            "No task queue is configured: set M3_FACTORY_CONSOLE_QUEUE_URL and "
+            "M3_FACTORY_CONSOLE_TOKEN_FILE.",
+        )
+    return queue
 
 
 async def _json_object(request: Request) -> dict[str, Any]:

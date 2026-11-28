@@ -3,9 +3,9 @@
 The console is the interface of m3-factory for people. It submits tasks, and shows the queues,
 the workers, the tasks, and each task's result and logs.
 
-The console is a FastAPI service, `m3-console`, and the web UI it serves. Submit task reaches the
-task queue for real; the other screens show fixed data, from `src/m3_console/static/data.js`, until
-the task queue has endpoints to read.
+The console is a FastAPI service, `m3-console`, and the web UI it serves. Submit task and the page
+of a real task reach the task queue for real; the other screens show fixed data, from
+`src/m3_console/static/data.js`, until the task queue has endpoints that list tasks.
 
 ## The service
 
@@ -18,6 +18,7 @@ console signs in nowhere yet.
 | `GET /` | leads to `/ui/` |
 | `GET /ui/` | the UI |
 | `POST /api/tasks` | takes a task, `{"inputs": {...}, "deadline": "..."}`, of at most 1 MiB, and publishes it with the task queue's `POST /tasks`; answers `201` with the task's id |
+| `GET /api/tasks/{id}` | reads the task with the task queue's `GET /tasks/{id}`, and answers it as the task queue does: `task`, `state` and `outcome` |
 | `GET /api/config` | whether a task queue is configured |
 | `GET /health` | `200` while the service answers |
 | `GET /api/openapi.json` | the API's spec |
@@ -29,6 +30,10 @@ console signs in nowhere yet.
 - A task the task queue refuses comes back with the task queue's status and detail. A refused token
   gives `502`, since the person can do nothing about it, and the console logs it.
 - An unreachable or failing task queue gives `502`, and a slow one `504`, after 10 seconds.
+- A read takes a task's id as the task queue makes it: a UUID in lower case. The id goes into a
+  path sent with the admin token, so any other id gets `404` before any call.
+- A read of an unknown task gives `404`, and a read without a task queue `503`. A read changes
+  nothing in the task queue: the result stays the admin's to claim.
 - A number keeps its value and its type, and not its spelling.
   - An integer stays exact at any size, and `1.0` stays a decimal.
   - A decimal travels as a binary double, in the console as in the task queue: `1e2` arrives as
@@ -42,8 +47,8 @@ console signs in nowhere yet.
 
 ### Other sites
 
-The console publishes with an admin token, and nobody signs in yet. So other sites must not
-publish through a person's browser.
+The console publishes and reads with an admin token, and nobody signs in yet. So other sites must
+not publish or read through a person's browser.
 
 - A request names one of the console's host names, from `M3_FACTORY_CONSOLE_ALLOWED_HOSTS`, or gets
   `400`. A page whose domain is rebound to the console's address names its own host. `/health`
@@ -53,6 +58,9 @@ publish through a person's browser.
 - A write that names another `Origin`, or that the browser marks as cross-site or same-site in
   `Sec-Fetch-Site`, gets `403`. An `Origin` is the console's own when it names the request's
   `Host`, or one of the allowed host names.
+- `GET /api/tasks/{id}` reads a result with the admin token. The browser keeps other sites from
+  reading the answer, since the console grants no CORS; a read that names another `Origin`, or
+  that the browser marks as cross-site or same-site, gets `403` all the same.
 - The console serves no docs pages. FastAPI's load Swagger UI from a CDN, with inline script, on the
   origin of the admin token's API; the task queue turns them off too. The spec stays, under the
   policy.
@@ -84,7 +92,8 @@ The service serves the UI the way neorc's manager serves its own.
 
 - The queue's address and the token file go together. One without the other stops the service at
   start, naming the fix.
-- Without both, the console serves its UI, and `POST /api/tasks` answers `503`.
+- Without both, the console serves its UI, and `POST /api/tasks` and `GET /api/tasks/{id}`
+  answer `503`.
 - The console listens on this host alone by default, since nobody signs in yet. The image listens
   on every interface of its container, and its network is the fence.
 - Its port is 8081, since the task queue takes 8080. A console behind another name, such as a
@@ -114,7 +123,10 @@ start the task queue alone, then the console:
   user, and checks `/health`.
 - The console is a package of the uv workspace. `uv run pytest` runs its tests with the others:
   against a stand-in task queue, and against the real one (`tests/test_console_with_queue.py`).
-- `tests/e2e/run.sh` publishes a task through the console's image, and sees the worker receive it.
+- `tests/e2e/run.sh` publishes a task through the console's image, sees the worker receive it, and
+  reads its result through the console.
+- `tests/browser/run.sh` submits a task on the Submit task screen, in Chromium, and sees its
+  result on the task's page.
 
 ## Screens
 
@@ -127,7 +139,7 @@ its foot opens Preferences.
 | Queues | `#/queues` | a bar chart of the queued tasks per queue, in lexicographical order; then one row per queue with its queued and running tasks, and its completed tasks and errors of the last hour |
 | Workers | `#/workers` | each worker's queue, status, last heartbeat, CPU, memory and running tasks |
 | Tasks | `#/tasks` | every task with its creation time, queue, worker and status, filtered by queue, status and text, 25 to a page |
-| Task | `#/tasks/<id>` | the inputs, the lease or the result, the timeline of states, and three logs: the worker's, the sandbox's and `cred-proxy`'s requests |
+| Task | `#/tasks/<id>` | the inputs, the lease or the result, the timeline of states, and three logs: the worker's, the sandbox's and `cred-proxy`'s requests; for a real task, the inputs, the deadline, the state and the result |
 | Preferences | `#/preferences` | the user, and the choice of theme |
 
 - The console is static: HTML, CSS and JavaScript modules, with no build step.
@@ -138,7 +150,20 @@ its foot opens Preferences.
 - A worker without a heartbeat for 25 seconds shows as late. A meter turns amber at 70% and red
   at 90%.
 - "Run again" on a task opens Submit task with that task's inputs, as JSON.
-- A submitted task joins the mock's list, so its page opens; a reload forgets it.
+- A task whose id is a UUID is real: its page reads it from the task queue, through
+  `GET /api/tasks/{id}`. A link to the page, or a reload, reads it again.
+- A real task's page reads the task every 1.5 seconds until the task has finished. The reads stop
+  when the person leaves the page.
+- A hidden page reads nothing. The page reads the task again once it shows.
+- A read that fails shows its reason on the page. The page reads again after 3 seconds, then
+  after twice as long each time, up to 30 seconds, and the reason goes once a read works.
+- A real task's page formats its inputs and its result without reading their numbers, as Submit
+  task does.
+- A real task's page has two hooks for a browser test. `#task-state` (`data-testid="task-state"`)
+  holds the state, also in `data-state`. `#task-result` (`data-testid="task-result"`) holds the
+  result as JSON, or the error, and `data-outcome` says `pending`, `result` or `error`.
+- A submitted task joins the mock's list, and a reload forgets it there. The mock's tasks keep
+  their fixed pages.
 
 ## Themes
 
@@ -172,12 +197,10 @@ routing and node shapes, and a gallery of the themes on that graph.
 The mock shows more than the task queue holds. Each gap needs a decision before the console reads
 real data.
 
-- **Read endpoints.** The task queue has no endpoint that lists tasks or reads one. The console
-  needs `GET /tasks`, `GET /tasks/{id}` and `GET /tasks/{id}/events`, behind its own API.
-- **A role for reading.** The two roles `worker` and `admin` cover no read. A `viewer` role would
-  read the tasks alone.
-- **Reading a result.** `POST /results/claim` hands a result over once. The console reads a result
-  without claiming it.
+- **List endpoints.** The task queue reads one task, and lists none. The Tasks and Queues screens
+  need `GET /tasks`, and the timeline needs `GET /tasks/{id}/events`, behind the console's API.
+- **A role for reading.** The `admin` role reads the tasks, and publishes them too. A `viewer` role
+  would read the tasks alone.
 - **Workers.** The task queue knows a worker only through its leases. The Workers screen needs the
   worker's id on each claim and heartbeat, or a registry.
 - **Worker resources.** A heartbeat carries no CPU or memory. The Workers screen needs them on the
@@ -193,9 +216,9 @@ real data.
   place that holds them per task, such as a log store queried by task id.
 - **The queue of a task.** `POST /tasks` takes no queue. The mock reads one from the inputs, as
   `"queue"`, for a task queue that holds more than one.
-- **Sign-in.** The console has no authentication: anyone who reaches it publishes tasks with its
-  admin token. It listens on this host alone, and other sites cannot publish through a browser;
-  on a network it stays private until people sign in.
+- **Sign-in.** The console has no authentication: anyone who reaches it publishes and reads tasks
+  with its admin token. It listens on this host alone, and other sites can neither publish nor
+  read through a browser; on a network it stays private until people sign in.
 - **Queues.** The task queue has one queue. The mock shows eight, to test the layout; a seeded
   generator in `src/m3_console/static/data.js` makes the tasks of six of them.
 - **Finish times.** A task records no finish time. The counts of the last hour need one on each

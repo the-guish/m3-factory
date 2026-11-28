@@ -30,6 +30,8 @@ dev = [
     "pgserver>=0.1.4; sys_platform != 'win32' and python_version < '3.13'",
     "pytest>=8",
     "pytest-asyncio>=1",
+    # The browser of tests/browser/, with its pytest fixtures.
+    "pytest-playwright>=0.7",
     "ruff>=0.8",
 ]
 

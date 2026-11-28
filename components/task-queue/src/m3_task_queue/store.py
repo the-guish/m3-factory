@@ -27,6 +27,7 @@ from m3_core import (
     Result,
     Task,
     TaskNotFoundError,
+    TaskRecord,
     TaskStateError,
 )
 
@@ -95,6 +96,18 @@ class TaskStore:
             json.dumps(task.inputs),
             task.deadline,
         )
+
+    async def get(self, task_id: str) -> TaskRecord:
+        """The task, its state and its outcome, as they stand. ``TaskNotFoundError`` for an
+        unknown id. Reading moves nothing: no lease, no hold, no delivery."""
+        row = await self._pool.fetchrow(
+            "SELECT id, inputs, deadline, state, outcome FROM m3_tasks WHERE id = $1", task_id
+        )
+        if row is None:
+            raise TaskNotFoundError(f"no task has the id {task_id}")
+        task = Task(id=row["id"], inputs=json.loads(row["inputs"]), deadline=row["deadline"])
+        outcome = Outcome.model_validate_json(row["outcome"]) if row["outcome"] else None
+        return TaskRecord(task=task, state=row["state"], outcome=outcome)
 
     # Leases.
 

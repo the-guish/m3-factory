@@ -12,7 +12,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
-from m3_core import LEASE_SECONDS, Delivery, Lease, Outcome, Result, Task
+from m3_core import LEASE_SECONDS, Delivery, Lease, Outcome, Result, Task, TaskRecord
 from m3_task_queue.inprocess import Bell, InProcessDelivery
 from m3_task_queue.store import TaskStore
 
@@ -63,6 +63,10 @@ class TaskQueue:
         await self._store.add(task.model_copy(update={"id": task_id}))
         await self._delivery.announce(task_id)
         return task_id
+
+    async def read(self, task_id: str) -> TaskRecord:
+        """The task as it stands. Reading changes nothing."""
+        return await self._store.get(task_id)
 
     async def claim_next(self, wait: float, connected: Connected) -> Lease | None:
         """Wait up to ``wait`` seconds for a queued task, and lease it."""
