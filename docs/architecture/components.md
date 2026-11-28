@@ -10,7 +10,7 @@ uses Python 3.12 and `uv`.
 | sandbox | `components/sandbox/` | a Dockerfile alone | the image of the workload inside an OpenShell sandbox |
 | tools | `components/tools/` | Python, FastAPI and MCP | serves operations to the agent, as MCP tools and as an HTTP API |
 | reverse proxy | `components/cred-proxy/`, `components/cred-authz/` | Envoy with Lua; Python for `cred-authz` | adds the credentials to the agent's requests |
-| console | `components/console/` | HTML, CSS and JavaScript | submits tasks, and shows the queues, workers, tasks, results and logs to people |
+| console | `components/console/` | Python, FastAPI; HTML, CSS and JavaScript | submits tasks, and shows the queues, workers, tasks, results and logs to people |
 
 The components share the library `m3-core`, with the models and the ports. Each port has adapters,
 in packages of their own ([ports-and-adapters.md](ports-and-adapters.md)).
@@ -158,9 +158,12 @@ revokes the token as the run ends.
 The console is the interface for people. It submits tasks, and shows the queues, the workers, the
 tasks, and each task's result and logs.
 
-- The console is a mock, with fixed data. [components/console/README.md](../../components/console/README.md)
-  lists the endpoints and the data that it needs from the task queue.
-- The console is static files, served by its own image.
+- The console is a FastAPI service that serves the UI under `/ui/`, as neorc's manager does.
+- The console calls the task queue with one token, of the `admin` role. People sign in nowhere
+  yet.
+- Submit task takes any JSON object, and publishes it with `POST /tasks` as it is.
+- The other screens show fixed data, until the task queue has endpoints to read.
+  [components/console/README.md](../../components/console/README.md) lists them.
 
 ## Folders
 
@@ -178,7 +181,7 @@ components/
   tools/        Dockerfile, pyproject.toml, src/
   cred-proxy/   Dockerfile, envoy.yaml, lua/
   cred-authz/   Dockerfile, pyproject.toml, src/
-  console/      Dockerfile, static/: the console, a mock for now
+  console/      Dockerfile, pyproject.toml, src/: the console, with its UI in src/m3_console/static/
 deploy/
   compose/      compose.yaml, the OpenShell gateway's configuration, a script for a local CA
   aws/          the EKS manifests, and images/: the AWS images of the task queue, the worker

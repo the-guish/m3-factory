@@ -73,7 +73,7 @@ input[type=search] { min-width: 280px; }
 table { width: 100%; border-collapse: collapse; }
 th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; padding: 6px 10px; border-bottom: 1px solid var(--line); }
 td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
-table.tasks tbody tr { cursor: pointer; }
+table.tasks tbody tr[data-href] { cursor: pointer; }
 table.tasks tbody tr:hover { background: var(--bg); }
 td.prompt { white-space: normal; min-width: 260px; max-width: 420px; color: var(--muted); }
 
@@ -203,6 +203,8 @@ th.num .sort { flex-direction: row; }
 .tp-row { display: flex; align-items: center; gap: 5px; }
 .tp-btn { width: 34px; height: 12px; border-radius: var(--radius-sm); background: var(--btn-bg); margin-right: auto; }
 .tp-dot { width: 9px; height: 9px; border-radius: 50%; }
+.d-queued { background: var(--queued); } .d-leased { background: var(--leased); } .d-finished { background: var(--finished); } .d-error { background: var(--error); }
+.tp-card b:nth-child(1) { width: 60%; } .tp-card b:nth-child(2) { width: 85%; } .tp-card b:nth-child(3) { width: 35%; } .tp-card b:nth-child(4) { width: 70%; }
 
 /* submit */
 .form { display: flex; flex-direction: column; gap: 16px; }
@@ -251,3 +253,8 @@ main:focus { outline: none; }
   .stats { grid-template-columns: 1fr 1fr; gap: 10px; }
   .stat .val { font-size: 22px; }
 }
+
+/* submit: the JSON editor */
+.editor textarea { width: 100%; font-family: var(--mono); font-size: 13px; line-height: 1.5; tab-size: 2; min-height: 280px; }
+.form > label { margin-bottom: -8px; }
+.conn { margin: -6px 0 0; }

@@ -105,7 +105,7 @@ function meter(frac, label) {
   const pct = Math.max(0, Math.min(1, frac)) * 100;
   const level = pct >= 90 ? "crit" : pct >= 70 ? "warn" : "ok";
   return `<span class="meter m-${level}" role="meter" aria-valuenow="${Math.round(pct)}" aria-valuemin="0" aria-valuemax="100">
-    <i style="width:${pct}%"></i></span><span class="mlabel">${label}</span>`;
+    <i data-w="${pct}"></i></span><span class="mlabel">${label}</span>`;
 }
 
 // ---------- queues ----------
@@ -204,7 +204,7 @@ function queuesScreen() {
     <section class="card scroll">
       <table class="tasks qtable">
         <thead><tr>${head}</tr></thead>
-        <tbody>${body.map((cells, i) => `<tr onclick="location.hash='#/tasks?queue=${encodeURIComponent(sorted[i].name)}'">${cells}</tr>`).join("")}</tbody>
+        <tbody>${body.map((cells, i) => `<tr data-href="#/tasks?queue=${encodeURIComponent(sorted[i].name)}">${cells}</tr>`).join("")}</tbody>
         <tfoot><tr><td>all queues</td><td class="num">${total("queued")}</td><td class="num">${total("running")}</td><td class="num">${total("completed")}</td><td class="num">${total("errors")}</td></tr></tfoot>
       </table>
     </section>`;
@@ -246,20 +246,20 @@ function tasksScreen() {
   const list = tasks
     .filter((t) => !p.queue || t.queue === p.queue)
     .filter((t) => !p.state || t.state === p.state)
-    .filter((t) => !p.q || `${t.id} ${t.repository} ${t.prompt} ${t.worker ?? ""}`.toLowerCase().includes(p.q.toLowerCase()));
+    .filter((t) => !p.q || `${t.id} ${t.repository ?? ""} ${t.prompt ?? ""} ${t.worker ?? ""} ${t.payload ? JSON.stringify(t.payload) : ""}`.toLowerCase().includes(p.q.toLowerCase()));
   const cols = [
     { k: "id", label: "task", get: (t) => t.id, cell: (t) => taskLink(t.id) },
     { k: "created", label: "created at", get: (t) => (created(t) ? Date.parse(created(t)) : null), cell: (t) => `<span class="nowrap">${clock(created(t))}</span> <span class="muted small">${ago(created(t))}</span>` },
-    { k: "queue", label: "queue", get: (t) => t.queue, cell: (t) => queueLink(t.queue) },
+    { k: "queue", label: "queue", get: (t) => t.queue, cell: (t) => (t.queue ? queueLink(t.queue) : '<span class="muted">—</span>') },
     { k: "worker", label: "worker", get: (t) => t.worker ?? null, cell: (t) => (t.worker ? `<span class="mono">${esc(t.worker)}</span>` : '<span class="muted">—</span>') },
     { k: "state", label: "status", get: (t) => STATES.indexOf(t.state) * 2 + (t.result?.error ? 1 : 0), cell: badge },
-    { k: "repository", label: "repository", get: (t) => t.repository, cell: (t) => `<span class="mono">${esc(t.repository)}</span>` },
+    { k: "repository", label: "repository", get: (t) => t.repository ?? null, cell: (t) => (t.repository ? `<span class="mono">${esc(t.repository)}</span>` : '<span class="muted">—</span>') },
   ];
   const { sorted, head, body } = sortable(list, cols, p, { sort: "created", dir: "desc" });
   const pages = Math.max(1, Math.ceil(sorted.length / PAGE));
   const page = Math.min(pages, Math.max(1, Number(p.page) || 1));
   const from = (page - 1) * PAGE;
-  const rows = body.slice(from, from + PAGE).map((cells, i) => `<tr onclick="location.hash='#/tasks/${sorted[from + i].id}'">${cells}</tr>`).join("");
+  const rows = body.slice(from, from + PAGE).map((cells, i) => `<tr data-href="#/tasks/${sorted[from + i].id}">${cells}</tr>`).join("");
 
   view.innerHTML = `
     <header class="page"><h1>Tasks</h1><a class="btn" href="#/submit">Submit a task</a></header>
@@ -329,16 +329,17 @@ function taskScreen(id) {
       <section class="card">
         <h2>Inputs</h2>
         <dl>
-          <dt>queue</dt><dd>${queueLink(t.queue)}</dd>
-          <dt>repository</dt><dd class="mono">${esc(t.repository)}</dd>
-          <dt>base branch</dt><dd class="mono">${esc(t.baseBranch)}</dd>
+          <dt>queue</dt><dd>${t.queue ? queueLink(t.queue) : "—"}</dd>
+          ${t.payload ? "" : `<dt>repository</dt><dd class="mono">${esc(t.repository)}</dd>
+          <dt>base branch</dt><dd class="mono">${esc(t.baseBranch)}</dd>`}
           <dt>created at</dt><dd>${clock(created(t))}</dd>
           <dt>deadline</dt><dd>${t.deadline ? `${clock(t.deadline)} <span class="muted" data-ago="${t.deadline}">(${ago(t.deadline)})</span>` : "—"}</dd>
           ${t.after.length ? `<dt>after</dt><dd>${t.after.map(taskLink).join(" ")}</dd>` : ""}
           ${dependents.length ? `<dt>before</dt><dd>${dependents.map((d) => taskLink(d.id)).join(" ")}</dd>` : ""}
         </dl>
-        <h3>Prompt</h3>
-        <pre class="prompt-box">${esc(t.prompt)}</pre>
+        ${t.payload
+          ? `<h3>Payload</h3><pre class="prompt-box">${esc(JSON.stringify(t.payload, null, 2))}</pre>`
+          : `<h3>Prompt</h3><pre class="prompt-box">${esc(t.prompt)}</pre>`}
       </section>
 
       <section class="card">
@@ -383,94 +384,125 @@ function taskScreen(id) {
 
 // ---------- submit a task ----------
 
-const DEADLINES = [["30", "30 minutes"], ["60", "1 hour"], ["120", "2 hours"], ["240", "4 hours"]];
-const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+// The console's own API, next to the UI: /ui/ serves the page, ../api/ resolves to /api/, and both
+// keep working under a path prefix.
+const API = new URL("../api/", location.href);
+
+async function api(path, init) {
+  let res;
+  try {
+    res = await fetch(new URL(path, API), { headers: { "content-type": "application/json" }, ...init });
+  } catch (e) {
+    throw new Error("The console's API is not reachable.");
+  }
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : `The console answered ${res.status}.`);
+  return body;
+}
+
+// A task's fields are not settled yet, so Submit task takes any JSON object and the console
+// forwards it to the task queue as it is.
+const EXAMPLE = { repository: "acme/web", base_branch: "main", prompt: "Add a health endpoint at /healthz, with a test." };
 
 function submitScreen() {
   const p = params();
   const from = byId[p.from];
-  const v = {
-    queue: from?.queue ?? "default",
-    repository: from?.repository ?? "",
-    baseBranch: from?.baseBranch ?? "main",
-    prompt: from?.prompt ?? "",
-    deadline: "60",
-  };
+  const start = from
+    ? from.payload ?? { repository: from.repository, base_branch: from.baseBranch, prompt: from.prompt }
+    : EXAMPLE;
 
   view.innerHTML = `
     <header class="page"><h1>Submit a task</h1></header>
     ${from ? `<p class="muted">The inputs of ${taskLink(from.id)}, ready to run again.</p>` : ""}
+    <p class="conn muted small" id="conn">Checking the task queue…</p>
     <div class="grid2 submit">
       <form class="card form" novalidate>
-        <label>Queue
-          <select name="queue">${[...queues].sort((a, b) => a.name.localeCompare(b.name)).map((q) => `<option ${q.name === v.queue ? "selected" : ""}>${esc(q.name)}</option>`).join("")}</select>
-        </label>
-        <label>Repository
-          <input name="repository" placeholder="owner/name" value="${esc(v.repository)}" autocomplete="off" spellcheck="false">
-          <span class="hint">The GitHub repository the agent clones and pushes to.</span>
-          <span class="error" data-for="repository"></span>
-        </label>
-        <label>Base branch
-          <input name="baseBranch" value="${esc(v.baseBranch)}" spellcheck="false">
-          <span class="error" data-for="baseBranch"></span>
-        </label>
-        <label>Prompt
-          <textarea name="prompt" rows="7" placeholder="What the agent should do, and how to tell it is done.">${esc(v.prompt)}</textarea>
-          <span class="error" data-for="prompt"></span>
-        </label>
-        <label>Deadline
-          <select name="deadline">${DEADLINES.map(([m, l]) => `<option value="${m}" ${m === v.deadline ? "selected" : ""}>${l}</option>`).join("")}</select>
-          <span class="hint">A task past its deadline finishes with the error <span class="mono">deadline</span>.</span>
-        </label>
-        <div class="formbar"><a class="btn ghost" href="#/tasks">Cancel</a><button class="btn" type="submit">Submit task</button></div>
+        <label for="task-json">Task, as JSON</label>
+        <div class="editor">
+          <textarea id="task-json" name="task" rows="16" spellcheck="false" autocomplete="off"
+            aria-describedby="task-hint task-error">${esc(JSON.stringify(start, null, 2))}</textarea>
+        </div>
+        <span class="hint" id="task-hint">Any JSON object. The console sends it to the task queue as it is: a task's fields are not settled yet.</span>
+        <span class="error" id="task-error" role="alert"></span>
+        <div class="formbar">
+          <button class="btn ghost" type="button" id="format">Format</button>
+          <span class="spacer"></span>
+          <a class="btn ghost" href="#/tasks">Cancel</a>
+          <button class="btn" type="submit" id="send">Submit task</button>
+        </div>
       </form>
       <section class="card">
         <h2>Request</h2>
-        <p class="muted small">The console sends this to the task queue, with the user's token.</p>
+        <p class="muted small">The console's server sends this to the task queue, with the console's admin key.</p>
         <pre class="prompt-box" id="req"></pre>
       </section>
     </div>`;
 
   const form = view.querySelector("form");
-  const body = () => {
-    const f = Object.fromEntries(new FormData(form));
-    return {
-      queue: f.queue,
-      repository: f.repository.trim(),
-      base_branch: f.baseBranch.trim(),
-      prompt: f.prompt.trim(),
-      deadline: new Date(Date.now() + Number(f.deadline) * 60000).toISOString().slice(0, 19) + "Z",
-    };
+  const ta = form.elements.task;
+  const err = view.querySelector("#task-error");
+  const parse = () => {
+    let v;
+    try {
+      v = JSON.parse(ta.value);
+    } catch (e) {
+      return { error: `Not valid JSON: ${e.message}` };
+    }
+    if (v === null || typeof v !== "object" || Array.isArray(v)) return { error: "A task is a JSON object, between { and }." };
+    return { value: v };
   };
-  const show = () => (view.querySelector("#req").textContent = `POST /tasks\n\n${JSON.stringify(body(), null, 2)}`);
-  form.addEventListener("input", show);
+  const show = () => {
+    const { value, error } = parse();
+    view.querySelector("#req").textContent = `POST /tasks\n\n${value ? JSON.stringify(value, null, 2) : "…"}`;
+    if (!error) { err.textContent = ""; ta.setAttribute("aria-invalid", "false"); }
+    return { value, error };
+  };
+  ta.addEventListener("input", show);
   show();
 
-  form.onsubmit = (e) => {
-    e.preventDefault();
-    const b = body();
-    const errs = {
-      repository: !b.repository ? "A repository is needed." : !REPO.test(b.repository) ? "Write the repository as owner/name." : "",
-      baseBranch: b.base_branch ? "" : "A base branch is needed.",
-      prompt: b.prompt ? "" : "A prompt is needed.",
-    };
-    form.querySelectorAll(".error").forEach((el) => {
-      el.textContent = errs[el.dataset.for] || "";
-      form.elements[el.dataset.for].setAttribute("aria-invalid", errs[el.dataset.for] ? "true" : "false");
-    });
-    const first = Object.keys(errs).find((k) => errs[k]);
-    if (first) return form.elements[first].focus();
+  view.querySelector("#format").onclick = () => {
+    const { value, error } = parse();
+    if (error) { err.textContent = error; ta.setAttribute("aria-invalid", "true"); return; }
+    ta.value = JSON.stringify(value, null, 2);
+  };
 
-    // The mock adds the task here; the real console posts it, and reads back its id.
-    const t = {
-      id: Math.floor(Math.random() * 0xffffffff).toString(16).padStart(8, "0"),
-      queue: b.queue, flow: null, after: [], repository: b.repository, baseBranch: b.base_branch, prompt: b.prompt,
-      state: "queued", published: new Date().toISOString(), deadline: b.deadline, attempts: 0, result: null,
-    };
-    tasks.unshift(t);
-    byId[t.id] = t;
-    toast(`Task ${t.id} submitted to ${t.queue}.`);
-    location.hash = `#/tasks/${t.id}`;
+  api("config").then(
+    (c) => {
+      const el = view.querySelector("#conn");
+      if (!el) return;
+      el.textContent = c.queue_configured ? "Connected to the task queue." : "No task queue is configured: Submit task will fail until M3_QUEUE_URL is set.";
+      el.classList.toggle("st-warn", !c.queue_configured);
+    },
+    (e) => {
+      const el = view.querySelector("#conn");
+      if (el) { el.textContent = e.message; el.classList.add("st-warn"); }
+    }
+  );
+
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const { value, error } = parse();
+    if (error) { err.textContent = error; ta.setAttribute("aria-invalid", "true"); ta.focus(); return; }
+    const send = view.querySelector("#send");
+    send.disabled = true;
+    send.textContent = "Submitting…";
+    try {
+      const { id } = await api("tasks", { method: "POST", body: JSON.stringify(value) });
+      // The task queue has no read endpoints yet, so the mock lists the new task itself.
+      const t = {
+        id, queue: typeof value.queue === "string" ? value.queue : null, flow: null, after: [], payload: value,
+        repository: value.repository, baseBranch: value.base_branch, prompt: value.prompt,
+        state: "queued", published: new Date().toISOString(), deadline: value.deadline ?? null, attempts: 0, result: null,
+      };
+      tasks.unshift(t);
+      byId[t.id] = t;
+      toast(`Task ${id} submitted.`);
+      location.hash = `#/tasks/${id}`;
+    } catch (x) {
+      err.textContent = x.message;
+      send.disabled = false;
+      send.textContent = "Submit task";
+    }
   };
 }
 
@@ -537,9 +569,9 @@ function preferencesScreen() {
           <div class="tp-rail"><i></i><i></i><i></i></div>
           <div class="tp-main">
             <div class="tp-card">
-              <b style="width:60%"></b><b style="width:85%"></b><b style="width:35%"></b><b style="width:70%"></b>
+              <b></b><b></b><b></b><b></b>
             </div>
-            <div class="tp-row"><span class="tp-btn"></span>${["queued", "leased", "finished", "error"].map((s) => `<span class="tp-dot" style="background:var(--${s})"></span>`).join("")}</div>
+            <div class="tp-row"><span class="tp-btn"></span>${["queued", "leased", "finished", "error"].map((s) => `<span class="tp-dot d-${s}"></span>`).join("")}</div>
           </div>
         </div>
         <span class="tname">${t.label}${id === DEFAULT_THEME ? ' <span class="muted small">default</span>' : ""}</span>
@@ -610,6 +642,7 @@ function route() {
   else if (top === "workers") workersScreen();
   else if (top === "preferences") preferencesScreen();
   else queuesScreen();
+  view.querySelectorAll("[data-w]").forEach((el) => (el.style.width = `${el.dataset.w}%`));
   view.focus({ preventScroll: true });
 }
 
@@ -636,6 +669,12 @@ setInterval(() => {
     bar.style.width = `${(left / 60) * 100}%`;
   }
 }, 1000);
+
+// A row with data-href opens it, unless the click was on a link or a button inside the row.
+view.addEventListener("click", (e) => {
+  const row = e.target.closest("tr[data-href]");
+  if (row && !e.target.closest("a, button")) location.hash = row.dataset.href;
+});
 
 profileMenu();
 window.addEventListener("hashchange", route);

@@ -1,0 +1,41 @@
+# The console: lint, types and tests of its service, and the build of its image.
+name: console
+
+on:
+  pull_request:
+    paths:
+      - components/console/**
+      - .github/workflows/console.yml
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: components/console
+
+jobs:
+  test:
+    name: lint, types and tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.32"
+      - run: uv sync --frozen
+      - run: uv run ruff check src tests
+      - run: uv run ruff format --check src tests
+      - run: uv run mypy
+      - run: uv run pytest
+
+  image:
+    name: image
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: docker build -t m3-console:ci .
