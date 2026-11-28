@@ -1,4 +1,5 @@
-# CONTRIBUTING.md, "Tests": the checks of the Python packages, and a task through the images.
+# CONTRIBUTING.md, "Tests": the checks of the Python packages, a task through the images, and
+# a person in the console.
 name: tests
 
 on:
@@ -56,3 +57,15 @@ jobs:
         with:
           persist-credentials: false
       - run: tests/proxy/run.sh
+
+  browser:
+    name: a person in the console, in a browser
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v4
+      - run: uv sync --locked
+      - run: uv run playwright install --with-deps chromium
+      - run: tests/browser/run.sh

@@ -125,6 +125,8 @@ start the task queue alone, then the console:
   against a stand-in task queue, and against the real one (`tests/test_console_with_queue.py`).
 - `tests/e2e/run.sh` publishes a task through the console's image, sees the worker receive it, and
   reads its result through the console.
+- `tests/browser/run.sh` submits a task on the Submit task screen, in Chromium, and sees its
+  result on the task's page.
 
 ## Screens
 

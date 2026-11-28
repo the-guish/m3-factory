@@ -556,8 +556,8 @@ docs/
   architecture/
   deployment/aws/
 tests/          the tests of the worker with the task queue and with cred-authz, e2e/: a task
-                through the images, and proxy/: a task's credentials through cred-proxy and
-                cred-authz
+                through the images, proxy/: a task's credentials through cred-proxy and
+                cred-authz, and browser/: a person in the console, in a browser
 pyproject.toml  the uv workspace of the Python packages, with uv.lock
 ```
 
