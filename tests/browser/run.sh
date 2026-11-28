@@ -1,7 +1,8 @@
 #!/bin/sh
 # A person's journey in the console, in a real browser: the person submits a task on the Submit
-# task screen, and sees its result on the task's page. It runs the local Compose project: the
-# task queue, its PostgreSQL, a worker and the console.
+# task screen, and sees its result on the task's page. It runs four services of the local
+# Compose project: the task queue, its PostgreSQL, the console, and a worker with the receipt
+# runner (tests/e2e/compose.yaml).
 #
 #     tests/browser/run.sh
 #
@@ -24,9 +25,14 @@ export M3_QUEUE_PORT="${M3_QUEUE_PORT:-28080}"
 export M3_CONSOLE_PORT="${M3_CONSOLE_PORT:-28081}"
 console="http://127.0.0.1:$M3_CONSOLE_PORT"
 
+# The Compose project, with the worker of tests/e2e/compose.yaml: the receipt runner.
 compose() {
-    docker compose --project-name m3-factory-browser --project-directory deploy/compose "$@"
+    docker compose --project-name m3-factory-browser --project-directory deploy/compose \
+        --file deploy/compose/compose.yaml --file tests/e2e/compose.yaml "$@"
 }
+
+# The services of these journeys. The project's others serve an agent's task.
+services='postgres task-queue worker console'
 
 step() {
     printf '\n== %s\n' "$1"
@@ -56,7 +62,8 @@ docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f components/console/Dockerfile -t 
 
 step 'start the task queue, its PostgreSQL, a worker and the console'
 deploy/compose/make-secrets.sh
-compose up --detach --no-build --wait
+# shellcheck disable=SC2086  # the services split on purpose
+compose up --detach --no-build --wait $services
 
 step 'a person submits a task in the browser, and sees its result'
 uv run pytest tests/browser/browser_journey.py --base-url "$console" "$@"

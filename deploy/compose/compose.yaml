@@ -1,11 +1,17 @@
-# m3-factory on one host: the task queue, its PostgreSQL, a worker and the console.
+# m3-factory on one host: the task queue, its PostgreSQL, the console, and a worker that runs
+# an agent's tasks in an OpenShell sandbox, behind cred-proxy.
 #
 #     ./make-secrets.sh
+#     ./make-certs.sh
+#     M3_REPOSITORIES=owner/name ./make-sandbox.sh
 #     docker compose up --build
 #
 # The task queue then answers on http://127.0.0.1:8080, with the admin's token of
 # secrets/admin-token. The console serves on http://127.0.0.1:8081, and calls the task queue
 # with that same token.
+#
+# cred-authz reads the keys of the models and of the GitHub App from secrets/keys/, and the
+# App's id from M3_GITHUB_APP_ID (README.md, "Run it locally").
 
 name: m3-factory
 
@@ -57,14 +63,105 @@ services:
     depends_on:
       task-queue:
         condition: service_healthy
+      # The worker ends its sandbox as it stops, so it stops before the gateway.
+      openshell-gateway:
+        condition: service_started
+      # The worker makes its sandbox at its first task: the gateway holds the profile by then.
+      openshell-profile:
+        condition: service_completed_successfully
+      cred-proxy:
+        condition: service_started
     environment:
       M3_FACTORY_WORKER_QUEUE_URL: http://task-queue:8080
       M3_FACTORY_WORKER_TOKEN_FILE: /run/m3/worker-token
       M3_FACTORY_WORKER_MAX_CONCURRENCY: ${M3_FACTORY_WORKER_MAX_CONCURRENCY:-1}
-      # The stand-in runner, until the OpenShell gateway joins this project.
-      M3_RUNNER: receipt
+      M3_FABRIC_OPENSHELL_SETTINGS_FILE: /etc/m3/worker/settings.toml
     volumes:
       - ./secrets/worker-token:/run/m3/worker-token:ro
+      # make-sandbox.sh writes the settings, which name the three files below.
+      - ${M3_WORKER_DIR:-./worker}:/etc/m3/worker:ro
+      - ../openshell/sandbox-policy.yaml:/etc/m3/openshell/sandbox-policy.yaml:ro
+      - ./certs/cred-authz/ca.crt:/etc/m3/tls/ca.crt:ro
+
+  # The gateway's keys, made once in its volume: they sign the token of each sandbox.
+  openshell-keys:
+    image: ghcr.io/nvidia/openshell/gateway:0.1.2
+    user: "0"
+    command: ["generate-certs", "--output-dir", "/var/lib/openshell/tls"]
+    volumes:
+      - openshell:/var/lib/openshell
+
+  # The OpenShell gateway, with its `docker` compute driver: a sandbox is a container of this
+  # host. The Docker socket gives the gateway root on the host.
+  openshell-gateway:
+    image: ghcr.io/nvidia/openshell/gateway:0.1.2
+    depends_on:
+      openshell-keys:
+        condition: service_completed_successfully
+    user: "0"
+    # The image's own command names a port, which goes over the configuration's.
+    command: ["--bind-address", "0.0.0.0", "--port", "${M3_GATEWAY_PORT:-17670}"]
+    environment:
+      OPENSHELL_GATEWAY_CONFIG: /etc/openshell/gateway.toml
+      OPENSHELL_DB_URL: sqlite:/var/lib/openshell/gateway.db?mode=rwc
+      OPENSHELL_LOCAL_TLS_DIR: /var/lib/openshell/tls
+      XDG_DATA_HOME: /var/lib/openshell
+      XDG_STATE_HOME: /var/lib/openshell/state
+      HOME: /var/lib/openshell
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - openshell:/var/lib/openshell
+      - ${M3_GATEWAY_CONFIG:-./openshell/gateway.toml}:/etc/openshell/gateway.toml:ro
+    ports:
+      # A sandbox's supervisor runs on the host's network, and calls the gateway on this port
+      # of the host's loopback. So the port is the same on both sides.
+      - "127.0.0.1:${M3_GATEWAY_PORT:-17670}:${M3_GATEWAY_PORT:-17670}"
+
+  # Imports the provider profile of a sandbox's token into the gateway, with OpenShell's own
+  # command line. The gateway loads no profile by itself.
+  openshell-profile:
+    image: m3-openshell-cli
+    build:
+      context: ./openshell
+      dockerfile: cli.Dockerfile
+    depends_on:
+      - openshell-gateway
+    environment:
+      M3_GATEWAY_URL: http://openshell-gateway:${M3_GATEWAY_PORT:-17670}
+      M3_PROFILE: /etc/m3/openshell/m3-cred-proxy.yaml
+      M3_CRED_PROXY_HOST: host.openshell.internal
+      M3_CRED_PROXY_PORT: ${M3_CRED_PROXY_PORT:-8443}
+    volumes:
+      - ../openshell/m3-cred-proxy.yaml:/etc/m3/openshell/m3-cred-proxy.yaml:ro
+
+  cred-authz:
+    image: m3-cred-authz
+    build:
+      context: ../..
+      dockerfile: components/cred-authz/Dockerfile
+    environment:
+      # The worker's token, among the hashes that the task queue reads too.
+      M3_AUTHZ_TOKENS_FILE: /run/m3/queue-tokens
+      # Without the App's id, the two GitHub routes answer 503, and the others work.
+      M3_GITHUB_APP_ID: ${M3_GITHUB_APP_ID:-}
+    volumes:
+      - ./secrets/queue-tokens:/run/m3/queue-tokens:ro
+      - ./certs/cred-authz:/etc/m3/tls:ro
+      # anthropic-api-key, openai-api-key and github-app-private-key, one file each.
+      - ${M3_KEYS_DIR:-./secrets/keys}:/run/secrets:ro
+
+  cred-proxy:
+    image: m3-cred-proxy
+    build:
+      context: ../../components/cred-proxy
+    depends_on:
+      - cred-authz
+    volumes:
+      - ./certs/cred-proxy:/etc/m3/tls:ro
+    ports:
+      # A sandbox reaches cred-proxy here, as host.openshell.internal: OpenShell's `docker`
+      # driver gives a sandbox no network of its own, and its supervisor the host's.
+      - "127.0.0.1:${M3_CRED_PROXY_PORT:-8443}:8443"
 
   console:
     image: m3-console
@@ -89,3 +186,4 @@ services:
 
 volumes:
   postgres:
+  openshell:

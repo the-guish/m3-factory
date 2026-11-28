@@ -1,8 +1,8 @@
 #!/bin/sh
 # The journey of a task through the images: an admin publishes tasks, the worker receives them,
 # and the admin claims their results. A person publishes one more through the console, and reads
-# its result there. It runs the local Compose project: the task queue, its PostgreSQL, a worker
-# and the console.
+# its result there. It runs four services of the local Compose project: the task queue, its
+# PostgreSQL, the console, and a worker with the receipt runner (tests/e2e/compose.yaml).
 #
 #     tests/e2e/run.sh
 #
@@ -22,9 +22,14 @@ console="http://127.0.0.1:$M3_CONSOLE_PORT"
 export M3_FACTORY_WORKER_MAX_CONCURRENCY=2
 url="http://127.0.0.1:$M3_QUEUE_PORT"
 
+# The Compose project, with the worker of tests/e2e/compose.yaml: the receipt runner.
 compose() {
-    docker compose --project-name m3-factory-e2e --project-directory deploy/compose "$@"
+    docker compose --project-name m3-factory-e2e --project-directory deploy/compose \
+        --file deploy/compose/compose.yaml --file tests/e2e/compose.yaml "$@"
 }
+
+# The services of these journeys. The project's others serve an agent's task.
+services='postgres task-queue worker console'
 
 step() {
     printf '\n== %s\n' "$1"
@@ -132,7 +137,8 @@ step 'start the task queue, its PostgreSQL, a worker and the console'
 deploy/compose/make-secrets.sh
 admin=$(cat deploy/compose/secrets/admin-token)
 worker=$(cat deploy/compose/secrets/worker-token)
-compose up --detach --no-build --wait
+# shellcheck disable=SC2086  # the services split on purpose
+compose up --detach --no-build --wait $services
 
 step 'the spec is served'
 curl --silent --show-error --fail "$url/openapi.json" | grep -q '"/tasks/claim"' ||
@@ -196,7 +202,8 @@ task=$(publish '{"inputs": {"kind": "kept"}, "deadline": "2100-01-01T00:00:00Z"}
 published="$published $task"
 printf 'published %s, with no worker\n' "$task"
 compose restart task-queue >/dev/null 2>&1
-compose up --detach --no-build --wait >/dev/null 2>&1
+# shellcheck disable=SC2086
+compose up --detach --no-build --wait $services >/dev/null 2>&1
 printf 'restarted the task queue, and started the worker\n'
 claim_result
 worker_received "$task"

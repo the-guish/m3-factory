@@ -1,0 +1,14 @@
+# The worker of the journeys that run no agent, over deploy/compose/compose.yaml. It has the
+# receipt runner, which prints `task received`, and needs no gateway, no cred-proxy and no
+# sandbox behind it. tests/e2e/run.sh and tests/browser/run.sh start it with the task queue, its
+# PostgreSQL and the console alone.
+
+services:
+  worker:
+    depends_on: !override
+      task-queue:
+        condition: service_healthy
+    environment:
+      M3_RUNNER: receipt
+    volumes: !override
+      - ./secrets/worker-token:/run/m3/worker-token:ro

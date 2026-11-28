@@ -4,12 +4,33 @@ Contributions follow [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Run it locally
 
-The task queue, its PostgreSQL, a worker and the console run in Docker Compose:
+Every component runs in Docker Compose: the task queue, its PostgreSQL, the console, and a
+worker that runs an agent's tasks in an OpenShell sandbox, behind `cred-proxy`.
 
     deploy/compose/make-secrets.sh
+    deploy/compose/make-certs.sh
+    M3_REPOSITORIES=owner/name deploy/compose/make-sandbox.sh
     docker compose --project-directory deploy/compose up --build
 
-An admin publishes a task, and the worker prints `task received` with its id:
+- `make-secrets.sh` makes the tokens and the database's password. `make-certs.sh` makes a local
+  CA with the certificates of `cred-proxy` and `cred-authz`.
+- `make-sandbox.sh` builds the sandbox image, and writes the worker's settings for the
+  repositories of `M3_REPOSITORIES`. Run it again after a change to the image.
+- `cred-authz` reads its keys from `deploy/compose/secrets/keys/`, one file each:
+  `anthropic-api-key`, `openai-api-key` and `github-app-private-key`. `M3_GITHUB_APP_ID` holds the
+  GitHub App's id, in `deploy/compose/.env`.
+- The OpenShell gateway mounts the Docker socket, and starts each sandbox as a container of this
+  host. `cred-proxy` and the gateway answer on the host's loopback, where a sandbox reaches them.
+
+The task queue, its PostgreSQL, the console and a worker run alone too, with the `receipt` runner
+in the place of an agent:
+
+    deploy/compose/make-secrets.sh
+    docker compose --project-directory deploy/compose \
+        --file deploy/compose/compose.yaml --file tests/e2e/compose.yaml \
+        up --build postgres task-queue worker console
+
+An admin publishes a task, and that worker prints `task received` with its id:
 
     curl -X POST http://127.0.0.1:8080/tasks \
         -H "Authorization: Bearer $(cat deploy/compose/secrets/admin-token)" \

@@ -7,6 +7,9 @@
 #     openshell provider profile lint   -f m3-cred-proxy.yaml
 #     openshell provider profile import -f m3-cred-proxy.yaml --global
 #
+# The local Compose project imports the file by itself, with cred-proxy under the name that a
+# sandbox calls it by there (deploy/compose/compose.yaml, `openshell-profile`).
+#
 # The worker's settings name this profile's id in `credentials.provider_type`, and its two
 # variables in `credentials.token_env` and `credentials.api_key_env`.
 

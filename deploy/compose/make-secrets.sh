@@ -4,6 +4,7 @@
 #     secrets/admin-token    the admin's token, for the requests of a person
 #     secrets/worker-token   the worker's token
 #     secrets/queue-tokens   the SHA-256 of both, with their roles, for the task queue
+#     secrets/keys/          the folder of the keys that cred-authz reads, which a person fills
 #     .env                   the database's password, which Compose reads
 #
 # The script keeps the secrets it finds. Delete secrets/ and .env to make new ones, then
@@ -38,6 +39,8 @@ mkdir -m 700 secrets
 printf '%s\n' "$admin" >secrets/admin-token
 printf '%s\n' "$worker" >secrets/worker-token
 printf 'admin  %s\nworker %s\n' "$(sha256 "$admin")" "$(sha256 "$worker")" >secrets/queue-tokens
+# anthropic-api-key, openai-api-key and github-app-private-key go here, one file each.
+mkdir secrets/keys
 
 (umask 077 && printf 'M3_POSTGRES_PASSWORD=%s\n' "$(random)" >.env)
 

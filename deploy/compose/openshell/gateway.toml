@@ -1,0 +1,26 @@
+# The OpenShell gateway of the local Compose project. It starts each sandbox as a container of
+# this host, through the Docker socket.
+#
+# The gateway's port comes from compose.yaml, on its command line. A sandbox's supervisor runs on
+# the host's network, and calls the gateway on that port of the host's loopback.
+[openshell]
+version = 2
+
+[openshell.gateway]
+name = "m3-factory"
+compute_driver = "docker"
+# The gateway answers its Compose network and the host's loopback alone.
+disable_tls = true
+
+[openshell.gateway.auth]
+# Nobody signs in to the local project. A deployment names its sign-in here.
+allow_unauthenticated_users = true
+
+[openshell.drivers.docker]
+sandbox_label = "m3-factory"
+# The sandbox image is built on this host, and named by its id: nothing is there to pull.
+image_pull_policy = "if_not_present"
+sandbox_runtime_image = "ghcr.io/nvidia/openshell/sandbox:0.1.2"
+# OpenShell's supervisor, with the local CA among its roots. make-certs.sh builds it.
+supervisor_image = "m3-openshell-supervisor"
+app_armor_profile = "Unconfined"

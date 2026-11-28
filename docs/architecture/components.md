@@ -135,8 +135,8 @@ The `Runner` runs a task. `M3_RUNNER` names the runner.
 
 - The `Runner` is a library function, apart from the loop. A neorc handler calls it too
   ([ports-and-adapters.md](ports-and-adapters.md), "The neorc worker").
-- The `receipt` runner stands in for a run where no OpenShell gateway is. The Compose project
-  names it.
+- The `receipt` runner stands in for a run where no OpenShell gateway is. The journeys that run
+  no agent name it (`tests/e2e/compose.yaml`).
 - The worker closes its runner as it stops. The `fabric-openshell` runner then ends its sandbox.
 
 The `fabric-openshell` runner takes seven steps for a task.
@@ -568,8 +568,9 @@ components/
   cred-authz/   Dockerfile, pyproject.toml, src/
   console/      Dockerfile, pyproject.toml, src/: the console, with its UI in src/m3_console/static/
 deploy/
-  compose/      compose.yaml, a script for the local secrets, the OpenShell gateway's
-                configuration, a script for a local CA
+  compose/      compose.yaml, and a script each for the local secrets, the local CA and the
+                sandbox; openshell/: the gateway's configuration, and the images of
+                OpenShell's command line and of its supervisor
   aws/          the EKS manifests, and images/: the AWS images of the task queue, the worker
                 and cred-authz
   openshell/    the provider profile of a sandbox's token and the sandbox's policy, for the
@@ -579,34 +580,55 @@ docs/
   deployment/aws/
 tests/          the tests of the worker with the task queue and with cred-authz, e2e/: a task
                 through the images, proxy/: a task's credentials through cred-proxy and
-                cred-authz, and browser/: a person in the console, in a browser
+                cred-authz, browser/: a person in the console, in a browser, and agent/: an
+                agent's task from the console to a sandbox and back
 pyproject.toml  the uv workspace of the Python packages, with uv.lock
 ```
 
 ## Local Docker Compose
 
-`deploy/compose/compose.yaml` runs every component on one host. The OpenShell gateway runs there
-with its `docker` compute driver, and starts each sandbox as a container.
+`deploy/compose/compose.yaml` runs every component on one host: the task queue, its PostgreSQL,
+the console, the worker with its `fabric-openshell` runner, the OpenShell gateway, `cred-authz`
+and `cred-proxy`. The tools server joins as it is built.
+
+Three scripts make what the project needs of the host. Their files stay next to `compose.yaml`,
+out of git.
+
+- `make-secrets.sh` makes the admin's and the worker's tokens and the database's password.
+- `make-certs.sh` makes a local CA, and the certificates of `cred-proxy` and `cred-authz`.
+- `make-sandbox.sh` builds the sandbox image, and writes the worker's settings. The settings name
+  the image by its id, so a changed image needs the script again.
+
+The gateway runs with OpenShell's `docker` compute driver, and starts each sandbox as a container
+of the host.
 
 - The gateway mounts the Docker socket. The socket gives the gateway root on the host.
-- A script in `deploy/compose/` makes a local CA and the certificates of `cred-proxy`,
-  `cred-authz` and the tools server.
-- `make-secrets.sh` makes the admin's and the worker's tokens and the database's password. The
-  files stay next to `compose.yaml`, out of git.
-- The Compose project runs the task queue, its PostgreSQL and a worker for now. The worker has
-  the `receipt` runner there. The other components join as they are built.
+- The gateway makes its own keys at its first start, in its volume. It runs without TLS and
+  without a sign-in, on the Compose network and the host's loopback alone.
+- The driver gives a sandbox no network. The sandbox's supervisor runs on the host's network, and
+  makes the sandbox's calls there.
+- So the gateway and `cred-proxy` each publish a port on the host's loopback. A sandbox calls
+  `cred-proxy` as `host.openshell.internal`, the name that OpenShell gives the gateway's host.
+- The certificate of `cred-proxy` carries that name. The provider profile and the worker's
+  settings name it too.
+- The supervisor ends the sandbox's TLS, and trusts the roots of its own image alone. So
+  `make-certs.sh` builds the supervisor's image again, with the local CA among its roots.
+- The gateway holds the provider profiles that it was given alone. The service
+  `openshell-profile` gives it `deploy/openshell/m3-cred-proxy.yaml`, with OpenShell's own
+  command line.
+- OpenShell publishes no image of its command line. `deploy/compose/openshell/cli.Dockerfile`
+  holds the release's binary, checked by its SHA-256.
+- A second start finds the profile in the gateway's volume. The service then updates it, at the
+  version that the gateway holds.
+
+`cred-authz` reads its keys from `deploy/compose/secrets/keys/`: `anthropic-api-key`,
+`openai-api-key` and `github-app-private-key`. `M3_GITHUB_APP_ID` holds the GitHub App's id.
 
 ## Open
 
-- **The sandbox's network in Compose.** OpenShell's `docker` driver runs the workload with no
-  network, through the supervisor. The way the supervisor reaches the Compose network needs a
-  first run.
 - **Results' lifetime.** The task queue keeps a delivered result. A cleanup comes later.
 - **Effort on OpenCode.** OpenCode sets its reasoning through a model's variant. Fabric's
   OpenCode adapter exposes no variant yet.
-- **A first task on a gateway.** No task has run on an OpenShell gateway yet. A first run
-  settles what the tests stand in for: several runs attached to one sandbox, each in its own
-  folder; OpenShell's SDK for the worker's commands; and the profile `m3-cred-proxy`.
 - **A sandbox per workspace.** The tasks of a worker share one sandbox. A setting for a sandbox
   per workspace comes later, for tasks that must not see each other.
 - **A review's agent and the pull request's code.** A review's agent may run the pull request's
@@ -617,8 +639,8 @@ with its `docker` compute driver, and starts each sandbox as a container.
   gateway. A sweep of the gateway comes later.
 - **A sandbox's token in the access log.** The access log of `cred-proxy` names a sandbox, since
   the token is the sandbox's. A request's task is yet to be named there.
-- **The gateway in Compose.** The Compose project has no OpenShell gateway, so its worker has
-  the `receipt` runner. The gateway joins with `cred-proxy` and `cred-authz`.
+- **The gateway's own door in Compose.** The Compose gateway runs without TLS and without a
+  sign-in, since it answers the host alone. A deployment gives it both.
 - **The task tokens of two replicas.** `cred-authz` keeps the task tokens in memory, so a restart
   forgets the tokens of the tasks in hand. Two replicas need a store they share.
 - **git's own credential.** git sends its Basic after a `401` that asks for one, and `cred-proxy`
