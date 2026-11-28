@@ -6,7 +6,7 @@ uses Python 3.12 and `uv`.
 | component | folder | language | role |
 |---|---|---|---|
 | task queue | `components/task-queue/` | Python, FastAPI | holds the tasks and their results |
-| worker | `components/worker/` | Python | runs one task at a time with NeMo Fabric and OpenShell |
+| worker | `components/worker/` | Python | runs up to `M3_FACTORY_WORKER_MAX_CONCURRENCY` tasks in parallel with NeMo Fabric and OpenShell |
 | sandbox | `components/sandbox/` | a Dockerfile alone | the image of the workload inside an OpenShell sandbox |
 | tools | `components/tools/` | Python, FastAPI and MCP | serves operations to the agent, as MCP tools and as an HTTP API |
 | reverse proxy | `components/cred-proxy/`, `components/cred-authz/` | Envoy with Lua; Python for `cred-authz` | adds the credentials to the agent's requests |
@@ -31,7 +31,10 @@ admin ──publish──► task queue ◄──claim / heartbeat / result─�
 
 The task queue is a FastAPI server. It holds the least code that the worker's loop needs.
 
-- The task queue keeps its tasks in a `TaskStore`. The base store is SQLite.
+- The task queue keeps its tasks in PostgreSQL. `M3_QUEUE_DATABASE_URL` holds the database's URL.
+- The task queue reads libpq's variables without that URL. `PGHOST` and `PGPASSFILE` are two of
+  them.
+- The task queue creates its table as it starts. Replicas of the task queue share the database.
 - The task queue announces each queued task through a `Delivery`. The base delivery wakes the
   long polls of `POST /tasks/claim`.
 
@@ -42,31 +45,43 @@ The task queue is a FastAPI server. It holds the least code that the worker's lo
 | `POST /tasks` | `admin` | publishes a task, and returns its id |
 | `POST /tasks/claim?wait=<seconds>` | `worker` | waits up to `wait` seconds for a task, and leases it; `204` when the wait ends empty |
 | `POST /tasks/{id}/claim` | `worker` | leases the task with this id; `409` when another worker holds it, or it has ended |
-| `POST /tasks/{id}/heartbeat` | `worker` | extends the task's lease |
-| `POST /tasks/{id}/result` | `worker` | reports the task's result or its error |
-| `POST /results/claim?wait=<seconds>` | `admin` | waits up to `wait` seconds for a finished task, and hands over its result once; `204` when the wait ends empty |
+| `POST /tasks/{id}/heartbeat?lease=<lease>` | `worker` | extends the lease; `409` when the task is no longer under it |
+| `POST /tasks/{id}/result?lease=<lease>` | `worker` | reports the result or the error of the task's run; `409` when the task is no longer under the lease |
+| `POST /results/claim?wait=<seconds>` | `admin` | waits up to `wait` seconds for a finished task, and hands over its result; `204` when the wait ends empty |
+| `POST /results/{id}/ack` | `admin` | acknowledges the task's result, which is handed over no more |
 
 - The server serves its OpenAPI spec at `/openapi.json`.
 - A task's id is a random UUID. The server makes the id when the task is published.
-- Both claims return the task's id, its inputs and the lease's end.
+- Both claims return the lease's id and its end, with the task's id, its inputs and its deadline.
+- A `wait` lasts 60 seconds at most. A claim without `wait` answers at once.
 - `POST /tasks/{id}/claim` serves the task sources that learn of a task elsewhere, such as SQS.
 
 ### A task
 
-A task holds a repository, a base branch, a prompt and a deadline. The result holds Fabric's
-status and output, the pushed branch, or an error.
+A task holds inputs and a deadline. The inputs are a JSON object, and each kind of task defines
+its own.
+
+A result holds a JSON value or an error, and one alone. The task queue stores the inputs and the
+result unread.
 
 | state | next |
 |---|---|
 | `queued` | `leased`, when a worker claims it |
 | `leased` | `finished`, when the worker reports a result; `queued`, when the lease lapses |
-| `finished` | `delivered`, when an admin claims the result |
+| `finished` | `delivered`, when an admin acknowledges the result |
 
 - A lease lasts 60 seconds. The worker sends a heartbeat every 20 seconds.
 - A lapsed lease returns the task to the queue, and the delivery announces it again. Delivery is
   at least once, so a task is safe to run twice.
-- The first result of a task wins. A later result gets `409`.
-- A task past its deadline finishes with the error `deadline`.
+- A lease has an id of its own. A heartbeat and a result name their lease, and get `409` once the
+  lease has lapsed or another worker holds the task.
+- A task takes one result, from the worker that holds its lease. A task that no worker holds
+  takes none.
+- A task past its deadline finishes with the error `deadline`. A result that comes after the
+  deadline gets `409`.
+- A claimed result stays in the admin's hands for 60 seconds. The task queue hands it over again
+  after that, unless the admin acknowledged it, so an admin may get a result twice.
+- The server looks for lapsed leases and passed deadlines every second.
 
 ### Roles
 
@@ -75,6 +90,8 @@ table alone.
 
 - A request carries a bearer token. The server reads the SHA-256 of each token, with its role,
   from a file named by `M3_QUEUE_TOKENS_FILE`.
+- Each line of the file holds a role and a hash in hex. A role may have many tokens.
+- A hash appears once in the file. A hash on two lines stops the server at start.
 - A token without a known hash gets `401`. A token on another role's endpoint gets `403`.
 
 ## Worker
@@ -85,19 +102,26 @@ loop has four steps.
 1. The worker takes a lease from its `TaskSource`. The base source long-polls `POST /tasks/claim`,
    30 seconds at a time.
 2. The worker runs the task, and sends a heartbeat every third of the lease.
-3. The worker reports the result to `POST /tasks/{id}/result`, on the same host.
-4. The worker polls again.
+3. The worker reports the result to `POST /tasks/{id}/result`, on the same host, under its lease.
+4. The worker polls again, while it holds fewer than `M3_FACTORY_WORKER_MAX_CONCURRENCY` tasks.
 
-- The worker runs one task at a time. More tasks need more workers.
-- A `401` or `403` stops the worker. A refused heartbeat also ends the task in hand.
-- Another error is logged, and the worker polls again after one second.
-- A stop finishes the task in hand, and cuts an idle poll short.
+- The worker runs up to `M3_FACTORY_WORKER_MAX_CONCURRENCY` tasks in parallel. The variable
+  defaults to 1.
+- A `401` or `403` stops the worker. A refused heartbeat also ends the tasks in hand.
+- A `409` or `404` on a heartbeat means a lost lease. The worker ends that task's run, reports
+  nothing for it, and frees its place.
+- Another error is logged. A failed poll is tried again after one second.
+- A stop finishes the tasks in hand, and cuts an idle poll short. The task queue queues again at
+  once a task that it leased as the poll's client left.
 - An error message is cut to 64 KiB before the worker reports it.
 
 ### A run
 
 The `Runner` runs a task. The `Runner` is a library function, apart from the loop, so a neorc
 handler calls it too ([ports-and-adapters.md](ports-and-adapters.md), "The neorc worker").
+
+The run with Fabric and OpenShell is yet to come. The `Runner` prints `task received` with the
+task's id for now, and reports the result `received`.
 
 1. The worker asks `cred-authz` for a task token, bound to the task and its repository.
 2. The worker creates an OpenShell provider holding the task token.
@@ -107,8 +131,15 @@ handler calls it too ([ports-and-adapters.md](ports-and-adapters.md), "The neorc
 4. The worker ends the run at the task's deadline.
 5. The worker revokes the task token and deletes the provider.
 
-The worker reads its settings from variables: the task queue's address, its token's file, the
-gateway's address, and the address of `cred-authz`.
+The worker reads its settings from variables:
+
+| variable | holds |
+|---|---|
+| `M3_FACTORY_WORKER_QUEUE_URL` | the task queue's address |
+| `M3_FACTORY_WORKER_TOKEN_FILE` | the file with the worker's token |
+| `M3_FACTORY_WORKER_MAX_CONCURRENCY` | the most tasks in parallel, 1 by default |
+
+The gateway's address and the address of `cred-authz` come with the run.
 
 ## Sandbox
 
@@ -169,12 +200,15 @@ components/
   cred-proxy/   Dockerfile, envoy.yaml, lua/
   cred-authz/   Dockerfile, pyproject.toml, src/
 deploy/
-  compose/      compose.yaml, the OpenShell gateway's configuration, a script for a local CA
+  compose/      compose.yaml, a script for the local secrets, the OpenShell gateway's
+                configuration, a script for a local CA
   aws/          the EKS manifests, and images/: the AWS images of the task queue, the worker
                 and cred-authz
 docs/
   architecture/
   deployment/aws/
+tests/          the tests of the worker with the task queue, and e2e/: a task through the images
+pyproject.toml  the uv workspace of the Python packages, with uv.lock
 ```
 
 ## Local Docker Compose
@@ -185,7 +219,10 @@ with its `docker` compute driver, and starts each sandbox as a container.
 - The gateway mounts the Docker socket. The socket gives the gateway root on the host.
 - A script in `deploy/compose/` makes a local CA and the certificates of `cred-proxy`,
   `cred-authz` and the tools server.
-- The admin's and the worker's tokens come from a file next to `compose.yaml`, kept out of git.
+- `make-secrets.sh` makes the admin's and the worker's tokens and the database's password. The
+  files stay next to `compose.yaml`, out of git.
+- The Compose project runs the task queue, its PostgreSQL and a worker for now. The other
+  components join as they are built.
 
 ## Open
 

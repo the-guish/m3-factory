@@ -40,6 +40,23 @@ line. The author is the developer, who signs off and answers for the change.
 A pull request names the tools instead. Its description ends with a line holding `---`, then
 `Generated with <tools>`, with no link.
 
+## Tests
+
+The Python packages share one uv workspace, on Python 3.12.
+
+    uv sync
+    uv run ruff format --check . && uv run ruff check . && uv run mypy
+    uv run pytest
+    tests/e2e/run.sh
+
+- `uv run pytest` runs the tests of every package, and of the worker with the task queue. The
+  task queue's tests need PostgreSQL: `pgserver` starts one for the session, or
+  `M3_TEST_DATABASE_URL` names a server of your own.
+- `tests/e2e/run.sh` builds the images and sends tasks through the local Compose project. A
+  change to a Dockerfile, to `deploy/compose/` or to an endpoint runs it before it is done.
+
+CI runs both on every pull request.
+
 ## Licence
 
 The repository is "all rights reserved" (LICENSE), and Luis Castro is its only author. The

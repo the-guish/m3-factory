@@ -1,6 +1,6 @@
 # Ports and adapters
 
-The task queue and the worker reach queues, stores and secrets through ports. A port is an
+The task queue and the worker reach queues, runs and secrets through ports. A port is an
 abstract base class of `m3-core`, and an adapter implements it.
 
 - The base images hold the adapters that name no cloud. A cloud's adapters live in packages of
@@ -9,7 +9,8 @@ abstract base class of `m3-core`, and an adapter implements it.
 
 ## The lock and the doorbell
 
-The task queue's API is the lock. The API holds each task's state, lease and result.
+The task queue's API is the lock. The API holds each task's state, lease and result. A lease has
+an id, and the API takes a heartbeat or a result from the lease's holder alone.
 
 A delivery is a doorbell. A delivery tells workers that a task may be free, and every worker then
 claims the task through the API. A duplicate or a lost message changes no task.
@@ -32,9 +33,12 @@ then `report`.
 | port | methods | base adapter |
 |---|---|---|
 | `Delivery` | `announce(task_id)` | `inprocess`: wakes the long polls of `POST /tasks/claim` |
-| `TaskStore` | the tasks, their leases and their results | `sqlite` |
 
-A task queue with more than one replica needs a store they share. A PostgreSQL adapter serves it.
+The task queue keeps its tasks, their leases and their results in PostgreSQL, with no port.
+Replicas of the task queue share the database.
+
+- The `inprocess` delivery wakes the long polls of its own replica. A long poll of another
+  replica finds the task within a second, as it looks at the database again.
 
 ### In `cred-authz`
 
@@ -66,7 +70,7 @@ The message's format then lives in one place.
 | package | holds | folder |
 |---|---|---|
 | `m3-core` | the models (`Task`, `Lease`, `Outcome`), the ports, the adapter loader | `components/core/` |
-| `m3-task-queue` | the task queue, with `inprocess` and `sqlite` | `components/task-queue/` |
+| `m3-task-queue` | the task queue, with `inprocess` and its PostgreSQL store | `components/task-queue/` |
 | `m3-worker` | the worker, with `http`, `m3` and the `Runner` | `components/worker/` |
 | `m3-redis` | `RedisDelivery`, `RedisTaskSource` | `components/adapters/redis/` |
 | `m3-sqs` | `SqsDelivery`, `SqsTaskSource` | `components/adapters/sqs/` |
@@ -83,7 +87,6 @@ Each adapter registers under an entry-point group of its port:
 |---|---|---|
 | `TaskSource` | `m3.task_sources` | `M3_TASK_SOURCE`, `http` by default |
 | `Delivery` | `m3.deliveries` | `M3_DELIVERY`, `inprocess` by default |
-| `TaskStore` | `m3.task_stores` | `M3_TASK_STORE`, `sqlite` by default |
 | `SecretSource` | `m3.secret_sources` | `M3_SECRET_SOURCE`, `file` by default |
 
 - An adapter reads its own settings from variables, such as `M3_SQS_QUEUE_URL`.
@@ -132,12 +135,12 @@ async def code_task(repository, base_branch, prompt, deadline):
 | port | base | AWS | GCP | Azure |
 |---|---|---|---|---|
 | `TaskSource` and `Delivery` | `http` and `inprocess`; Redis | SQS | Pub/Sub | Service Bus |
-| `TaskStore` | SQLite; PostgreSQL | PostgreSQL on RDS | PostgreSQL on Cloud SQL | PostgreSQL on Azure Database |
+| the task queue's database | PostgreSQL | PostgreSQL on RDS | PostgreSQL on Cloud SQL | PostgreSQL on Azure Database |
 | `SecretSource` | files; Vault | Secrets Manager | Secret Manager | Key Vault |
 | the model's route in `cred-proxy` | the Anthropic API | Bedrock, with Envoy's AWS request signing | Vertex AI | Microsoft Foundry |
 | OpenShell's compute driver | `docker`, `kubernetes`, `vm` | EKS | GKE | AKS |
 
-- PostgreSQL needs one adapter on every cloud.
+- PostgreSQL is configuration: the database's URL. A cloud needs no code for it.
 - OpenShell's compute driver is configuration. A cloud needs no code for it.
 - A route of `cred-proxy` is Envoy configuration. Bedrock's signing is a filter of Envoy.
 

@@ -1,0 +1,21 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "m3-worker"
+version = "0.1.0"
+description = "m3-factory's worker: takes tasks from the task queue and runs them"
+requires-python = ">=3.12"
+classifiers = ["Private :: Do Not Upload"]
+dependencies = ["httpx>=0.28", "m3-core"]
+
+[project.scripts]
+m3-worker = "m3_worker.__main__:main"
+
+# The base adapter of the worker's task source (docs/architecture/ports-and-adapters.md).
+[project.entry-points."m3.task_sources"]
+http = "m3_worker.sources:HttpTaskSource"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/m3_worker"]
