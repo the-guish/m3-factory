@@ -3,6 +3,7 @@
 
 [tool.uv.workspace]
 members = [
+    "components/console",
     "components/core",
     "components/cred-authz",
     "components/task-queue",
@@ -10,6 +11,7 @@ members = [
 ]
 
 [tool.uv.sources]
+m3-console = { workspace = true }
 m3-core = { workspace = true }
 m3-cred-authz = { workspace = true }
 m3-task-queue = { workspace = true }
@@ -17,6 +19,7 @@ m3-worker = { workspace = true }
 
 [dependency-groups]
 dev = [
+    "m3-console",
     "m3-core",
     "m3-cred-authz",
     "m3-task-queue",
@@ -51,6 +54,7 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = [
+    "components/console/tests",
     "components/core/tests",
     "components/cred-authz/tests",
     "components/task-queue/tests",
