@@ -1,0 +1,14 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "m3-core"
+version = "0.1.0"
+description = "m3-factory's models, ports and adapter loader"
+requires-python = ">=3.12"
+classifiers = ["Private :: Do Not Upload"]
+dependencies = ["pydantic>=2.9"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/m3_core"]

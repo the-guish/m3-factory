@@ -19,7 +19,7 @@ Each part is its own pod, so each runs in its own VM.
 
 | part | kind | what it runs | what it holds |
 |---|---|---|---|
-| `task-queue` | Deployment | the task queue ([components.md](../../architecture/components.md)) | the tasks, their results, the hashes of the admin's and the workers' tokens |
+| `task-queue` | Deployment | the task queue ([components.md](../../architecture/components.md)) | the hashes of the admin's and the workers' tokens |
 | `worker` | Deployment | the task loop and NeMo Fabric's SDK | its token for the task queue |
 | `openshell-gateway` | Deployment, from OpenShell's Helm chart | the OpenShell gateway, with the `kubernetes` compute driver | the sandbox policies, and a provider per task |
 | `sandbox-<task>` | one pod per task, created by the gateway | the OpenShell supervisor and the workload: Fabric's runtime, the adapter `nvidia.fabric.claude`, Claude Code | placeholders |
@@ -29,6 +29,7 @@ Each part is its own pod, so each runs in its own VM.
 - The Agent Sandbox controller (kubernetes-sigs/agent-sandbox) runs beside the gateway. The
   gateway's `kubernetes` driver needs it.
 - A Fargate profile selects every namespace of m3-factory.
+- The task queue keeps its tasks and their results in PostgreSQL, on Amazon RDS.
 - `cred-authz` reads its secrets from AWS Secrets Manager, through its `SecretSource` adapter for
   AWS and EKS Pod Identity ([ports-and-adapters.md](../../architecture/ports-and-adapters.md)).
 
@@ -45,8 +46,7 @@ Each part is its own pod, so each runs in its own VM.
 
 ## A task
 
-1. The worker claims a task from the task queue. A task names a repository, a base branch, a
-   prompt and a deadline.
+1. The worker claims a task from the task queue.
 2. The worker asks `cred-authz` for a task token. The token names the task and its repository, and
    expires at the deadline.
 3. The worker creates an OpenShell provider for the task, with the task token as its credential.
@@ -147,6 +147,8 @@ the fence between the pods.
   Kubernetes over TCP. The pod layout of the supervisor and the workload comes from the driver.
 - **NeMo Relay.** Relay sets `ANTHROPIC_BASE_URL` for its own gateway. Enabling Relay chains it
   before `cred-proxy`.
+- **The task queue's database.** The task queue needs PostgreSQL on Amazon RDS. The instance, its
+  security group and the task queue's credentials for it are yet to be described.
 
 ## Sources
 
