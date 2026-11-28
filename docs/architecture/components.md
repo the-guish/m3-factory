@@ -1,6 +1,6 @@
 # Components
 
-m3-factory has five components, each built from a Dockerfile of its own. A component in Python
+m3-factory has six components, each built from a Dockerfile of its own. A component in Python
 uses Python 3.12 and `uv`.
 
 | component | folder | language | role |
@@ -10,6 +10,7 @@ uses Python 3.12 and `uv`.
 | sandbox | `components/sandbox/` | a Dockerfile alone | the image of the workload inside an OpenShell sandbox |
 | tools | `components/tools/` | Python, FastAPI and MCP | serves operations to the agent, as MCP tools and as an HTTP API |
 | reverse proxy | `components/cred-proxy/`, `components/cred-authz/` | Envoy with Lua; Python for `cred-authz` | adds the credentials to the agent's requests |
+| console | `components/console/` | Python, FastAPI; HTML, CSS and JavaScript | submits tasks, and shows the queues, workers, tasks, results and logs to people |
 
 The components share the library `m3-core`, with the models and the ports. Each port has adapters,
 in packages of their own ([ports-and-adapters.md](ports-and-adapters.md)).
@@ -253,6 +254,21 @@ worker alone reach `cred-authz`.
 - `cred-proxy` listens on 8443. It reads `tls.crt`, `tls.key` and the private CA's `ca.crt` from
   `/etc/m3/tls/`.
 
+## Console
+
+The console is the interface for people. It submits tasks, and shows the queues, the workers, the
+tasks, and each task's result and logs.
+
+- The console is a FastAPI service that serves the UI under `/ui/`, as neorc's manager does.
+- The console calls the task queue with one token, of the `admin` role. People sign in nowhere
+  yet.
+- Submit task takes a task's inputs, any JSON object, and a deadline, and publishes them with
+  `POST /tasks`.
+- `M3_FACTORY_CONSOLE_QUEUE_URL` holds the task queue's address, and
+  `M3_FACTORY_CONSOLE_TOKEN_FILE` names the file with the admin's token.
+- The other screens show fixed data, until the task queue has endpoints to read.
+  [components/console/README.md](../../components/console/README.md) lists them.
+
 ## Folders
 
 ```
@@ -269,6 +285,7 @@ components/
   tools/        Dockerfile, pyproject.toml, src/
   cred-proxy/   Dockerfile, envoy.yaml, lua/
   cred-authz/   Dockerfile, pyproject.toml, src/
+  console/      Dockerfile, pyproject.toml, src/: the console, with its UI in src/m3_console/static/
 deploy/
   compose/      compose.yaml, a script for the local secrets, the OpenShell gateway's
                 configuration, a script for a local CA

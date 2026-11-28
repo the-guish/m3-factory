@@ -9,13 +9,16 @@ from __future__ import annotations
 
 import os
 from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
 
 import asyncpg
 import httpx
 import pytest
+from console_testing import QUEUE_URL, TOKEN, FakeQueue, client_for
 from fastapi import FastAPI
 from queue_testing import ADMIN_TOKEN, WORKER_TOKEN, Clock, client, make_app
 
+from m3_console import Settings, create_app
 from m3_task_queue.queue import TaskQueue
 
 DATABASE_URL_ENV = "M3_TEST_DATABASE_URL"
@@ -82,3 +85,33 @@ async def admin(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
 async def worker(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
     async with client(app, WORKER_TOKEN) as worker:
         yield worker
+
+
+# The console's: a stand-in UI folder, and the console before a stand-in task queue.
+
+
+@pytest.fixture
+def static(tmp_path: Path) -> Path:
+    """What a UI folder holds: an index.html naming a script."""
+    (tmp_path / "index.html").write_text(
+        '<!doctype html><script type="module" src="app.js"></script><main id="view"></main>'
+    )
+    (tmp_path / "app.js").write_text("console.log('ui')")
+    return tmp_path
+
+
+@pytest.fixture
+def fake_queue() -> FakeQueue:
+    return FakeQueue()
+
+
+@pytest.fixture
+async def console(fake_queue: FakeQueue, static: Path) -> AsyncIterator[httpx.AsyncClient]:
+    """The console, configured with the stand-in task queue, serving the stand-in UI."""
+    app = create_app(
+        Settings(queue_url=QUEUE_URL, queue_token=TOKEN),
+        ui=static,
+        transport=httpx.MockTransport(fake_queue.handle),
+    )
+    async for c in client_for(app):
+        yield c

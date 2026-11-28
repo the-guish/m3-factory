@@ -1,13 +1,14 @@
 #!/bin/sh
 # The journey of a task through the images: an admin publishes tasks, the worker receives them,
-# and the admin claims their results. It runs the local Compose project: the task queue, its
-# PostgreSQL and a worker.
+# and the admin claims their results. A person publishes one more through the console. It runs
+# the local Compose project: the task queue, its PostgreSQL, a worker and the console.
 #
 #     tests/e2e/run.sh
 #
 # It needs Docker with Compose, and curl. Two variables change the run:
 #
 #     M3_QUEUE_PORT        the host's port for the task queue, 18080 by default
+#     M3_CONSOLE_PORT      the host's port for the console, 18081 by default
 #     M3_E2E_BUILD_ARGS    more arguments for `docker build`, such as --build-context
 set -eu
 
@@ -15,6 +16,8 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$root"
 
 export M3_QUEUE_PORT="${M3_QUEUE_PORT:-18080}"
+export M3_CONSOLE_PORT="${M3_CONSOLE_PORT:-18081}"
+console="http://127.0.0.1:$M3_CONSOLE_PORT"
 export M3_FACTORY_WORKER_MAX_CONCURRENCY=2
 url="http://127.0.0.1:$M3_QUEUE_PORT"
 
@@ -39,7 +42,7 @@ finish() {
     fi
     compose down --volumes --timeout 10 >/dev/null 2>&1 || true
     if [ "$status" -eq 0 ]; then
-        printf '\nPASS the journey of a task through the task queue and the worker\n'
+        printf '\nPASS the journey of a task through the console, the task queue and the worker\n'
     fi
     exit "$status"
 }
@@ -99,8 +102,10 @@ step 'build the images'
 docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f components/task-queue/Dockerfile -t m3-task-queue .
 # shellcheck disable=SC2086
 docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f components/worker/Dockerfile -t m3-worker .
+# shellcheck disable=SC2086
+docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f components/console/Dockerfile -t m3-console .
 
-step 'start the task queue, its PostgreSQL and a worker'
+step 'start the task queue, its PostgreSQL, a worker and the console'
 deploy/compose/make-secrets.sh
 admin=$(cat deploy/compose/secrets/admin-token)
 worker=$(cat deploy/compose/secrets/worker-token)
@@ -137,6 +142,22 @@ done
 answer=$(post "$admin" /results/claim)
 [ "$(status_of "$answer")" = 204 ] || fail "an acknowledged result came again: $answer"
 printf 'an acknowledged result is handed over no more\n'
+
+step 'a person publishes a task through the console'
+headers=$(curl --silent --show-error --fail --location --dump-header - --output /dev/null "$console/")
+printf '%s' "$headers" | grep -qi '^content-security-policy: default-src .self.' ||
+    fail "the console's UI came without its Content-Security-Policy"
+printf 'GET /: the UI, under its Content-Security-Policy\n'
+answer=$(curl --silent --show-error --max-time 30 --request POST "$console/api/tasks" \
+    --header 'Content-Type: application/json' --write-out '\n%{http_code}' \
+    --data '{"inputs": {"kind": "from the console", "nested": {"n": 1}}, "deadline": "2100-01-01T00:00:00Z"}')
+[ "$(status_of "$answer")" = 201 ] || fail "the console's POST /api/tasks answered $answer"
+task=$(body_of "$answer" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+[ -n "$task" ] || fail 'the console returned no id'
+printf 'published %s through the console\n' "$task"
+published="$published $task"
+claim_result
+worker_received "$task"
 
 step 'a task outlives the task queue: PostgreSQL holds it'
 compose stop worker >/dev/null 2>&1
