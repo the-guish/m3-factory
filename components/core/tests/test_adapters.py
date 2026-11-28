@@ -6,15 +6,23 @@ from importlib.metadata import EntryPoint
 
 import pytest
 
-from m3_core import AdapterNotFoundError, Delivery, Runner, TaskSource, adapters
+from m3_core import (
+    AdapterNotFoundError,
+    Delivery,
+    Runner,
+    SecretSource,
+    TaskSource,
+    adapters,
+)
 
 
 @pytest.fixture(autouse=True)
 def installed(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Two deliveries are installed, and no task source."""
+    """Two deliveries and a secret source are installed, and no task source."""
     entries = [
         EntryPoint("inprocess", "collections:OrderedDict", "m3.deliveries"),
         EntryPoint("redis", "collections:ChainMap", "m3.deliveries"),
+        EntryPoint("file", "collections:Counter", "m3.secret_sources"),
     ]
 
     def entry_points(*, group: str) -> list[EntryPoint]:
@@ -50,3 +58,9 @@ def test_the_runner_is_fabric_on_openshell_unless_the_variable_names_another() -
         adapters.load(Runner, {})
     with pytest.raises(AdapterNotFoundError, match=r"M3_RUNNER=receipt: no Runner adapter"):
         adapters.load(Runner, {"M3_RUNNER": "receipt"})
+
+
+def test_each_port_has_a_group_and_a_variable_of_its_own() -> None:
+    assert adapters.load(SecretSource, {"M3_DELIVERY": "redis"}).__name__ == "Counter"
+    with pytest.raises(AdapterNotFoundError, match=r"M3_SECRET_SOURCE=vault.*Installed: file\."):
+        adapters.load(SecretSource, {"M3_SECRET_SOURCE": "vault"})

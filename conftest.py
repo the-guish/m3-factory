@@ -20,6 +20,9 @@ from m3_task_queue.queue import TaskQueue
 
 DATABASE_URL_ENV = "M3_TEST_DATABASE_URL"
 
+# The fixtures of cred-authz's tests live with their helpers, in tests/support/.
+pytest_plugins = ["authz_testing"]
+
 
 @pytest.fixture(scope="session")
 def database_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:

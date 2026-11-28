@@ -8,7 +8,7 @@ from m3_core.errors import (
     TaskStateError,
 )
 from m3_core.models import DEADLINE_ERROR, LEASE_SECONDS, Lease, Outcome, Result, Task
-from m3_core.ports import Delivery, Runner, TaskApi, TaskSource
+from m3_core.ports import Delivery, Runner, SecretSource, TaskApi, TaskSource
 
 __all__ = [
     "DEADLINE_ERROR",
@@ -21,6 +21,7 @@ __all__ = [
     "Outcome",
     "Result",
     "Runner",
+    "SecretSource",
     "Task",
     "TaskApi",
     "TaskNotFoundError",

@@ -72,6 +72,7 @@ The message's format then lives in one place.
 | `m3-core` | the models (`Task`, `Lease`, `Outcome`), the ports, the adapter loader | `components/core/` |
 | `m3-task-queue` | the task queue, with `inprocess` and its PostgreSQL store | `components/task-queue/` |
 | `m3-worker` | the worker, with `http`, `m3` and the runners `fabric-openshell` and `receipt` | `components/worker/` |
+| `m3-cred-authz` | `cred-authz`, with `file` | `components/cred-authz/` |
 | `m3-redis` | `RedisDelivery`, `RedisTaskSource` | `components/adapters/redis/` |
 | `m3-sqs` | `SqsDelivery`, `SqsTaskSource` | `components/adapters/sqs/` |
 | `m3-aws-secrets` | `SecretSource` on AWS Secrets Manager | `components/adapters/aws-secrets/` |
@@ -103,6 +104,8 @@ Each adapter registers under an entry-point group of its port:
 | `m3-task-queue` | a Python base image | `m3-core`, `m3-task-queue` |
 | `m3-worker` | a Python base image | `m3-core`, `m3-worker`, NeMo Fabric's SDK, OpenShell's SDK |
 | `m3-worker-neorc` | `m3-worker` | `neorc-core`, and the code location of the neorc handlers |
+| `m3-cred-authz` | a Python base image | `m3-core`, `m3-cred-authz` |
+| `m3-cred-proxy` | Envoy's image | `envoy.yaml` and its Lua filter |
 | `m3-task-queue-aws`, `m3-worker-aws`, `m3-cred-authz-aws` | the base image of each | `m3-sqs`, `m3-aws-secrets` |
 
 The Dockerfiles of the base images are in `components/`. The Dockerfiles of a cloud's images are
