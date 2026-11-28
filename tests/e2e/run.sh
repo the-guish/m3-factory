@@ -1,7 +1,8 @@
 #!/bin/sh
 # The journey of a task through the images: an admin publishes tasks, the worker receives them,
-# and the admin claims their results. A person publishes one more through the console. It runs
-# the local Compose project: the task queue, its PostgreSQL, a worker and the console.
+# and the admin claims their results. A person publishes one more through the console, and reads
+# its result there. It runs the local Compose project: the task queue, its PostgreSQL, a worker
+# and the console.
 #
 #     tests/e2e/run.sh
 #
@@ -91,6 +92,28 @@ claim_result() {
     printf 'result of %s: received, and acknowledged\n' "$task"
 }
 
+# Reads the task through the console until it is in the state given, up to 30 seconds, and
+# checks that it holds the worker's result.
+read_through_console() {
+    tries=0
+    while :; do
+        answer=$(curl --silent --show-error --max-time 30 "$console/api/tasks/$1" \
+            --write-out '\n%{http_code}')
+        [ "$(status_of "$answer")" = 200 ] || fail "the console's GET /api/tasks/$1 answered $answer"
+        case $(body_of "$answer") in
+        *"\"state\":\"$2\""*) break ;;
+        esac
+        tries=$((tries + 1))
+        [ "$tries" -lt 30 ] || fail "the task $1 is not $2 after 30 seconds: $answer"
+        sleep 1
+    done
+    case $(body_of "$answer") in
+    *'"outcome":{"result":"received","error":null}'*) ;;
+    *) fail "the console read $answer, without the worker's result" ;;
+    esac
+    printf 'the console reads %s: %s, with the result received\n' "$1" "$2"
+}
+
 worker_received() {
     compose logs --no-color worker 2>&1 | grep -q "task received $1" ||
         fail "the worker printed no 'task received $1'"
@@ -143,7 +166,7 @@ answer=$(post "$admin" /results/claim)
 [ "$(status_of "$answer")" = 204 ] || fail "an acknowledged result came again: $answer"
 printf 'an acknowledged result is handed over no more\n'
 
-step 'a person publishes a task through the console'
+step 'a person publishes a task through the console, and reads its result there'
 headers=$(curl --silent --show-error --fail --location --dump-header - --output /dev/null "$console/")
 printf '%s' "$headers" | grep -qi '^content-security-policy: default-src .self.' ||
     fail "the console's UI came without its Content-Security-Policy"
@@ -156,8 +179,13 @@ task=$(body_of "$answer" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
 [ -n "$task" ] || fail 'the console returned no id'
 printf 'published %s through the console\n' "$task"
 published="$published $task"
+read_through_console "$task" finished
 claim_result
 worker_received "$task"
+read_through_console "$task" delivered
+answer=$(curl --silent --show-error --max-time 30 "$console/api/tasks/claim" --write-out '\n%{http_code}')
+[ "$(status_of "$answer")" = 404 ] || fail "the console read an id that is no UUID: $answer"
+printf 'GET /api/tasks/claim: 404, since a task id is a UUID\n'
 
 step 'a task outlives the task queue: PostgreSQL holds it'
 compose stop worker >/dev/null 2>&1

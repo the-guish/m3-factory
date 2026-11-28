@@ -28,6 +28,7 @@ from m3_core import (
     Result,
     Task,
     TaskNotFoundError,
+    TaskRecord,
     TaskStateError,
     adapters,
 )
@@ -110,6 +111,18 @@ async def publish_task(task: Task, queue: Queue) -> Published:
     if task.id is not None:
         raise HTTPException(422, "the task queue makes a task's id")
     return Published(id=await queue.publish(task))
+
+
+@router.get(
+    "/tasks/{task_id}",
+    responses={404: {"model": Problem, "description": "No task has this id."}},
+    dependencies=[allow(Role.ADMIN)],
+)
+async def read_task(task_id: str, queue: Queue) -> TaskRecord:
+    """Read the task: its inputs, its deadline, its state, and its outcome once its run has
+    ended. Reading changes nothing: it takes no lease, and neither hands over nor
+    acknowledges the result."""
+    return await queue.read(task_id)
 
 
 @router.post(

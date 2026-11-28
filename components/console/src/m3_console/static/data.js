@@ -1,5 +1,5 @@
-// Mock data for the console. Nothing here comes from a server: the task queue has no read
-// endpoints yet (components/console/README.md, "Open"). Times are relative to page load, so
+// Mock data for the console. Nothing here comes from a server: the task queue reads one task,
+// and lists none yet (components/console/README.md, "Open"). Times are relative to page load, so
 // leases and heartbeats look alive.
 
 const now = Date.now();

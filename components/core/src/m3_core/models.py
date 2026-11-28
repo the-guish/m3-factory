@@ -7,7 +7,7 @@ defines its own inputs, and the code that runs the task reads them.
 from __future__ import annotations
 
 import json
-from typing import Annotated, Any, Self
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
     AfterValidator,
@@ -84,3 +84,25 @@ class Result(_Model):
 
     task_id: str
     outcome: Outcome
+
+
+TaskState = Literal["queued", "leased", "finished", "delivered"]
+"""Where a task stands: ``queued``, then ``leased``, then ``finished``, then ``delivered``."""
+
+_ENDED: frozenset[TaskState] = frozenset({"finished", "delivered"})
+"""The states of a task whose run has ended, with an outcome."""
+
+
+class TaskRecord(_Model):
+    """A task as the task queue holds it, as an admin reads it: its state, and its outcome
+    once its run has ended."""
+
+    task: Task
+    state: TaskState
+    outcome: Outcome | None = None
+
+    @model_validator(mode="after")
+    def _outcome_once_ended(self) -> Self:
+        if (self.state in _ENDED) != (self.outcome is not None):
+            raise ValueError("a task holds an outcome once finished, and not before")
+        return self

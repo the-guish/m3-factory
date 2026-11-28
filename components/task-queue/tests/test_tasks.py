@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import httpx
 import pytest
@@ -358,6 +358,78 @@ async def test_an_acknowledgement_needs_a_result(
     assert (await admin.post(f"/results/{task_id}/ack")).status_code == 204
     assert (await admin.post(f"/results/{task_id}/ack")).status_code == 204
     assert (await admin.post("/results/claim")).status_code == 204
+
+
+# Reading.
+
+
+async def read(admin: httpx.AsyncClient, task_id: str) -> Any:
+    response = await admin.get(f"/tasks/{task_id}")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def test_a_task_reads_the_same_through_each_state(
+    admin: httpx.AsyncClient, worker: httpx.AsyncClient
+) -> None:
+    inputs = {"kind": "review", "big": 123456789012345678901234567890, "one": 1.0}
+    task_id = await publish(admin, **inputs)
+    task = {"id": task_id, "inputs": inputs, "deadline": DEADLINE}
+    assert await read(admin, task_id) == {"task": task, "state": "queued", "outcome": None}
+
+    held = await take(worker)
+    assert await read(admin, task_id) == {"task": task, "state": "leased", "outcome": None}
+
+    await report(worker, held, result={"Anthropic API": "ok"})
+    outcome = {"result": {"Anthropic API": "ok"}, "error": None}
+    finished = {"task": task, "state": "finished", "outcome": outcome}
+    assert await read(admin, task_id) == finished
+
+    assert (await admin.post(f"/results/{task_id}/ack")).status_code == 204
+    assert await read(admin, task_id) == {**finished, "state": "delivered"}
+
+
+async def test_a_task_reads_its_error(
+    admin: httpx.AsyncClient, worker: httpx.AsyncClient, clock: Clock, queue: TaskQueue
+) -> None:
+    failed, late = await publish(admin, n=1), await publish(admin, n=2)
+    await report(worker, await take(worker), error="RuntimeError: no sandbox")
+    clock.advance(3600)
+    await queue.sweep()
+
+    assert (await read(admin, failed))["outcome"] == {
+        "result": None,
+        "error": "RuntimeError: no sandbox",
+    }
+    assert (await read(admin, late))["outcome"] == {"result": None, "error": "deadline"}
+
+
+async def test_reading_changes_nothing(
+    admin: httpx.AsyncClient, worker: httpx.AsyncClient, clock: Clock
+) -> None:
+    task_id = await publish(admin)
+    await read(admin, task_id)
+    # No lease: a worker still leases the task.
+    held = await take(worker)
+    assert held.task == task_id
+    await read(admin, task_id)
+    # The lease stays the worker's: its heartbeat and its result pass.
+    assert (await beat(worker, held)).status_code == 200
+    assert (await report(worker, held, result=1)).status_code == 204
+
+    # No hold: the result is handed over after a read.
+    await read(admin, task_id)
+    assert (await admin.post("/results/claim")).json()["task_id"] == task_id
+    # No acknowledgement: the result is handed over again once its hold ends.
+    assert (await read(admin, task_id))["state"] == "finished"
+    clock.advance(60)
+    assert (await admin.post("/results/claim")).json()["task_id"] == task_id
+
+
+async def test_an_unknown_task_reads_as_not_found(admin: httpx.AsyncClient) -> None:
+    response = await admin.get("/tasks/no-such-task")
+    assert response.status_code == 404
+    assert response.json() == {"detail": "no task has the id no-such-task"}
 
 
 # Deadlines.
