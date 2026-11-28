@@ -1,0 +1,35 @@
+# The stand-ins of the agent's journey, over deploy/compose/compose.yaml. tests/agent/run.sh
+# starts both files as one project, from deploy/compose: a path here starts at that folder.
+#
+# Anthropic, OpenAI and GitHub are one stand-in, tests/proxy/upstream.py. It answers on a network
+# with no way out, under the names that cred-proxy and cred-authz call.
+
+services:
+  upstream:
+    image: ${M3_TOOLS_IMAGE:-python:3.12-trixie}
+    command: ["python", "/upstream.py"]
+    volumes:
+      - ../../tests/proxy/upstream.py:/upstream.py:ro
+      - ${M3_AGENT_WORK:?tests/agent/run.sh sets it}/upstream:/etc/m3/tls:ro
+    networks:
+      upstreams:
+        aliases: [api.anthropic.com, api.openai.com, github.com, api.github.com]
+
+  cred-authz:
+    depends_on:
+      - upstream
+    environment:
+      M3_GITHUB_APP_ID: "1234"
+      # The local CA is the root that cred-authz trusts for GitHub's API.
+      SSL_CERT_FILE: /etc/m3/tls/ca.crt
+    networks: [default, upstreams]
+
+  cred-proxy:
+    volumes:
+      # The local CA takes the place of the public roots in Envoy.
+      - ./certs/ca.crt:/etc/ssl/certs/ca-certificates.crt:ro
+    networks: [default, upstreams]
+
+networks:
+  upstreams:
+    internal: true

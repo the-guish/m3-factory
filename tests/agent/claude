@@ -1,0 +1,109 @@
+#!/opt/fabric/bin/python
+"""A stand-in for Claude Code, for the test of an agent's environment.
+
+It speaks the Claude Agent SDK's control protocol on its standard streams, as the SDK's own
+bundled `claude` does. For each message of the user, it calls the Messages API the way Claude
+Code does, at ANTHROPIC_BASE_URL with ANTHROPIC_API_KEY in x-api-key, and answers with what it
+found, as JSON: {"summary": "...", "Anthropic API": "ok"}.
+"""
+
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+import uuid
+
+SESSION = str(uuid.uuid4())
+MODEL = "claude-stand-in"
+
+
+def anthropic() -> str:
+    """ "ok" when the Messages API answers 200 to this harness's own key, or what went wrong."""
+    base = os.environ.get("ANTHROPIC_BASE_URL", "").rstrip("/")
+    if not base:
+        return "failed: ANTHROPIC_BASE_URL is not set"
+    body = {"model": MODEL, "max_tokens": 1, "messages": [{"role": "user", "content": "ping"}]}
+    request = urllib.request.Request(
+        f"{base}/v1/messages",
+        data=json.dumps(body).encode(),
+        headers={
+            "x-api-key": os.environ.get("ANTHROPIC_API_KEY", ""),
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as answer:
+            return "ok" if answer.status == 200 else f"failed: status {answer.status}"
+    except urllib.error.HTTPError as error:
+        return f"failed: status {error.code}"
+    except OSError as error:
+        return f"failed: {error}"
+
+
+def say(message: dict[str, object]) -> None:
+    print(json.dumps(message), flush=True)
+
+
+def main() -> None:
+    if any(argument in ("-v", "--version") for argument in sys.argv[1:]):
+        print("0.0.0 (a stand-in for Claude Code)")
+        return
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        message = json.loads(line)
+        if message.get("type") == "control_request":
+            asked = message.get("request", {}).get("subtype")
+            answer = (
+                {"mcpServers": []}
+                if asked == "mcp_status"
+                else {"commands": [], "output_style": "default"}
+            )
+            say(
+                {
+                    "type": "control_response",
+                    "response": {
+                        "subtype": "success",
+                        "request_id": message["request_id"],
+                        "response": answer,
+                    },
+                }
+            )
+        elif message.get("type") == "user":
+            text = json.dumps(
+                {
+                    "summary": "The health check of the agent's environment.",
+                    "Anthropic API": anthropic(),
+                }
+            )
+            say(
+                {
+                    "type": "assistant",
+                    "session_id": SESSION,
+                    "message": {
+                        "role": "assistant",
+                        "model": MODEL,
+                        "content": [{"type": "text", "text": text}],
+                    },
+                }
+            )
+            say(
+                {
+                    "type": "result",
+                    "subtype": "success",
+                    "is_error": False,
+                    "session_id": SESSION,
+                    "duration_ms": 1,
+                    "duration_api_ms": 1,
+                    "num_turns": 1,
+                    "result": text,
+                    "usage": {"input_tokens": 1, "output_tokens": 1},
+                    "total_cost_usd": 0.0,
+                }
+            )
+
+
+if __name__ == "__main__":
+    main()

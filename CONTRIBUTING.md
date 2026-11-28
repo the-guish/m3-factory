@@ -50,6 +50,7 @@ The Python packages share one uv workspace, on Python 3.12.
     tests/e2e/run.sh
     tests/proxy/run.sh
     uv run playwright install chromium && tests/browser/run.sh
+    tests/agent/run.sh
 
 - `uv run pytest` runs the tests of every package, and of the worker with the task queue. The
   task queue's tests need PostgreSQL: `pgserver` starts one for the session, or
@@ -62,6 +63,10 @@ The Python packages share one uv workspace, on Python 3.12.
 - `tests/browser/run.sh` opens the console of the local Compose project in Chromium, submits a
   task there, and sees its result on the task's page. A change to the console's UI runs it
   before it is done.
+- `tests/agent/run.sh` runs the whole Compose project, with stand-ins for Anthropic, GitHub and
+  Claude Code. It submits a code task in the console, in Chromium, and sees the result of the
+  agent's run in a sandbox. A change to the worker's runner, to the sandbox image, to
+  `deploy/compose/` or to `deploy/openshell/` runs it before it is done.
 
 CI runs them on every pull request.
 

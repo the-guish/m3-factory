@@ -1,5 +1,5 @@
-# CONTRIBUTING.md, "Tests": the checks of the Python packages, a task through the images, and
-# a person in the console.
+# CONTRIBUTING.md, "Tests": the checks of the Python packages, a task through the images, a
+# person in the console, and an agent's task in a sandbox.
 name: tests
 
 on:
@@ -69,3 +69,15 @@ jobs:
       - run: uv sync --locked
       - run: uv run playwright install --with-deps chromium
       - run: tests/browser/run.sh
+
+  agent:
+    name: an agent's task, from the console to a sandbox
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v4
+      - run: uv sync --locked
+      - run: uv run playwright install --with-deps chromium
+      - run: tests/agent/run.sh
