@@ -23,10 +23,12 @@ claims the task through the API. A duplicate or a lost message changes no task.
 |---|---|---|
 | `TaskSource` | `next(wait) -> Lease \| None` | `http`: long-polls `POST /tasks/claim`, which finds a task and leases it in one call |
 | `TaskApi` | `claim(task_id) -> Lease \| None`, `heartbeat(lease)`, `report(lease, outcome)` | `m3`: the task queue's HTTP API |
-| `Runner` | `run(task, deadline) -> Outcome` | `fabric-openshell`: NeMo Fabric, in an OpenShell sandbox |
+| `Runner` | `run(task, deadline) -> Outcome`, `close()` | `fabric-openshell`: NeMo Fabric, in the worker's OpenShell sandbox |
 
 The worker's loop is the same for every source: `next`, then the heartbeats, then `Runner.run`,
 then `report`.
+
+- The worker closes its `Runner` as it stops. The `fabric-openshell` runner then ends its sandbox.
 
 ### In the task queue
 
@@ -102,7 +104,8 @@ Each adapter registers under an entry-point group of its port:
 | image | from | adds |
 |---|---|---|
 | `m3-task-queue` | a Python base image | `m3-core`, `m3-task-queue` |
-| `m3-worker` | a Python base image | `m3-core`, `m3-worker`, NeMo Fabric's SDK, OpenShell's SDK |
+| `m3-worker` | a Python base image | `m3-core`, `m3-worker`, NeMo Fabric's SDK with its OpenShell provider, OpenShell's SDK |
+| `m3-sandbox` | a Python base image | Fabric's runtime server, the three harnesses with their Fabric adapters, git and curl |
 | `m3-worker-neorc` | `m3-worker` | `neorc-core`, and the code location of the neorc handlers |
 | `m3-cred-authz` | a Python base image | `m3-core`, `m3-cred-authz` |
 | `m3-cred-proxy` | Envoy's image | `envoy.yaml` and its Lua filter |
@@ -121,29 +124,32 @@ The image `m3-worker-neorc` holds a code location with one module:
 ```python
 # neorc-code/m3_tasks.py
 from m3_worker.fabric import FabricOpenShellRunner
-from m3_worker.tasks import CodeTask
+from m3_worker.tasks import from_inputs
 
 runner = FabricOpenShellRunner.from_env()
 
 
-async def code_task(repository, base_branch, prompt, harness, model, deadline):
-    task = CodeTask(
-        kind="code",
-        repository=repository,
-        base_branch=base_branch,
-        prompt=prompt,
-        harness=harness,
-        model=model,
+async def code_task(repositories, prompt, harness, model, deadline):
+    task = from_inputs(
+        {
+            "kind": "code",
+            "repositories": repositories,
+            "prompt": prompt,
+            "harness": harness,
+            "model": model,
+        }
     )
-    outcome = await runner.run_code(task, deadline)
+    outcome = await runner.run_task(task, deadline)
     return outcome.to_json()
 ```
 
 - A neorc flow names the handler `m3_tasks:code_task`.
 - neorc accepts a handler defined in its code location alone. `code_task` is defined there, and
   calls the `Runner` inside its body.
-- The `Runner` depends on `m3-core` and on Fabric's SDK alone. The worker's loop and the task
-  queue's client stay out of it.
+- The `Runner` depends on `m3-core` and on the SDKs of Fabric and OpenShell alone. The worker's
+  loop and the task queue's client stay out of it.
+- The `Runner` keeps the worker's sandbox between two tasks. So the module makes one `Runner`, and
+  every handler calls it.
 
 ## Adapters per cloud
 
