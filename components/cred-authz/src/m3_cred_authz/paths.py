@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass
 
 ANTHROPIC = "anthropic"
+OPENAI = "openai"
 GIT = "git"
 GITHUB_API = "github-api"
 TOOLS = "tools"
@@ -42,6 +43,8 @@ def parse(path: str) -> Target | None:
     match segments:
         case ["anthropic", _, *_]:
             return Target(ANTHROPIC)
+        case ["openai", _, *_]:
+            return Target(OPENAI)
         case ["tools", _, *_]:
             return Target(TOOLS)
         case ["git", "github.com", owner, name, _, *_]:

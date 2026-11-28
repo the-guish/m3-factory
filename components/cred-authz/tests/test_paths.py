@@ -12,6 +12,9 @@ from m3_cred_authz.paths import Target, parse, repository_name
     [
         ("/anthropic/v1/messages", Target("anthropic")),
         ("/anthropic/", Target("anthropic")),
+        ("/openai/v1/responses", Target("openai")),
+        ("/openai/v1/chat/completions?stream=true", Target("openai")),
+        ("/openai/", Target("openai")),
         ("/tools/mcp", Target("tools")),
         ("/tools/api/pulls/7/comments", Target("tools")),
         ("/git/github.com/acme/widgets.git/info/refs", Target("git", "acme/widgets")),
@@ -36,6 +39,10 @@ def test_a_path_of_a_route_names_its_target(path: str, target: Target) -> None:
         "/",
         "/anthropic",
         "/Anthropic/v1/messages",
+        "/openai",
+        "/OpenAI/v1/responses",
+        "/openai/../github-api/repos/other/secret",
+        "/openai/v1/%2e%2e/files",
         "/unknown/v1/messages",
         "/check/anthropic/v1/messages",
         # A route to GitHub accepts the paths of a repository alone.

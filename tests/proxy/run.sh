@@ -2,8 +2,9 @@
 # The journey of a task's credentials, on the real images of cred-proxy and cred-authz.
 #
 # The script builds both images and starts them on a Docker network without a way out. On that
-# network, upstream.py answers to the names of Anthropic, GitHub and the tools server, with
-# certificates from a CA made here. journey.py then makes the worker's and the agent's requests.
+# network, upstream.py answers to the names of Anthropic, OpenAI, GitHub and the tools server,
+# with certificates from a CA made here. journey.py then makes the worker's and the agent's
+# requests.
 #
 # Needs Docker alone. One variable changes the run, as in tests/e2e/run.sh:
 #
@@ -59,10 +60,12 @@ docker run --rm --user "$(id -u):$(id -g)" --volume "$work:/work" --workdir /wor
     certificate proxy DNS:cred-proxy
     certificate authz DNS:cred-authz
     # GitHub serves its API under a wildcard name.
-    certificate upstream "DNS:api.anthropic.com,DNS:github.com,DNS:*.github.com,DNS:tools"
+    certificate upstream \
+        "DNS:api.anthropic.com,DNS:api.openai.com,DNS:github.com,DNS:*.github.com,DNS:tools"
 
     mkdir secrets client
     printf "sk-ant-stand-in-key\n" > secrets/anthropic-api-key
+    printf "sk-openai-stand-in-key\n" > secrets/openai-api-key
     openssl genrsa -out secrets/github-app-private-key 2048 2>/dev/null
     openssl rand -hex 32 > client/worker-token
     printf "worker %s\n" "$(printf %s "$(cat client/worker-token)" | sha256sum | cut -d" " -f1)" \
@@ -73,12 +76,12 @@ docker run --rm --user "$(id -u):$(id -g)" --volume "$work:/work" --workdir /wor
 '
 
 echo "Starting the servers."
-# An internal network has no way out: the names of Anthropic and GitHub resolve to the stand-in
-# alone.
+# An internal network has no way out: the names of Anthropic, OpenAI and GitHub resolve to the
+# stand-in alone.
 docker network create --internal "$name" >/dev/null
 docker run --detach --name "$name-upstream" --network "$name" \
-    --network-alias api.anthropic.com --network-alias github.com \
-    --network-alias api.github.com --network-alias tools \
+    --network-alias api.anthropic.com --network-alias api.openai.com \
+    --network-alias github.com --network-alias api.github.com --network-alias tools \
     --volume "$here/upstream.py:/upstream.py:ro" --volume "$work/upstream:/etc/m3/tls:ro" \
     "$tools" python /upstream.py >/dev/null
 # SSL_CERT_FILE makes the test's CA the root that cred-authz trusts for GitHub's API.
@@ -130,6 +133,8 @@ logged() {
 }
 logged "a request to Anthropic" '"task":"task-1"' '"route":"anthropic"' '"method":"POST"' \
     '"path":"/anthropic/v1/messages?beta=true"' '"status":200'
+logged "a request to OpenAI" '"task":"task-1"' '"route":"openai"' '"method":"POST"' \
+    '"path":"/openai/v1/responses"' '"status":200'
 logged "a push" '"task":"task-1"' '"route":"git"' '"method":"POST"' \
     '"path":"/git/github.com/acme/widgets.git/git-receive-pack"' '"status":200'
 logged "a refusal, with its task" '"task":"task-1"' '"route":"github-api"' \

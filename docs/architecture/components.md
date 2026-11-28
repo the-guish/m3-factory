@@ -24,7 +24,7 @@ admin ──publish──► task queue ◄──claim / heartbeat / result─�
                                                                  └──────► sandbox-<task>
                                                                            │ the harness
                                                     tools ◄──cred-proxy ◄──┘
-                                                      └────►cred-proxy ──► Anthropic, GitHub
+                                                      └────►cred-proxy ──► Anthropic, OpenAI, GitHub
 ```
 
 ## Task queue
@@ -248,30 +248,48 @@ The reverse proxy adds the credentials to the agent's requests, as
 [docs/deployment/aws/overview.md](../deployment/aws/overview.md) describes.
 
 - **`cred-proxy`** is Envoy. It serves HTTPS with a certificate from the private CA, and routes
-  `/anthropic/`, `/git/github.com/`, `/github-api/` and `/tools/`.
+  `/anthropic/`, `/openai/`, `/git/github.com/`, `/github-api/` and `/tools/`.
 - **`cred-authz`** is Envoy's authorization service, over HTTP, in Python. It checks the task
   token, and returns the headers that Envoy adds.
 - Small changes to headers stay in Envoy, in Lua.
 
-`cred-authz` also mints the task tokens. The worker asks for a token as a run starts, and
-revokes the token as the run ends.
+`cred-authz` also mints the task tokens. The worker asks for a token, moves the token's
+deadline while it needs the token, and revokes the token at the end.
 
 ### A request
 
-1. Envoy's Lua filter drops the credentials that the agent wrote itself: `authorization`,
-   `proxy-authorization`, `x-api-key` and `cookie`.
-2. Envoy sends the request's method, path and `x-task-token` header to `cred-authz`, under
-   `/check`.
-3. `cred-authz` finds the grant of the task token, and checks the path against it.
-4. `cred-authz` answers `200` with the route's credential. Envoy adds that header, removes
-   `x-task-token`, and sends the request to the route's upstream.
+1. Envoy's Lua filter drops the client's headers that no route reads: `proxy-authorization` and
+   `cookie`.
+2. Envoy sends the request's method and path to `cred-authz`, under `/check`, with the three
+   headers that may hold the task token: `x-task-token`, `authorization` and `x-api-key`.
+3. `cred-authz` finds the task token and its grant, and checks the path against the grant.
+4. `cred-authz` answers `200` with the route's credential in one of the three headers, and with
+   the names of the two others. Envoy sets the first, removes the others, and sends the request
+   to the route's upstream.
 
-| route | paths accepted | header added |
+A client writes the task token where it writes a credential of its own:
+
+| header | holds |
+|---|---|
+| `x-task-token` | the task token |
+| `Authorization` | `Bearer <token>`, `token <token>`, or Basic with the token as its password |
+| `x-api-key` | the task token |
+
+- A stock client sends a credential in its own header alone. OpenShell swaps the placeholder
+  for the task token there, and adds no header of its own.
+- `cred-authz` reads the three headers in the table's order. The first header present holds the
+  token, whatever a later header holds.
+- A Basic value holds the token as its password. The user's name is the client's own.
+- An upstream gets none of the three headers as the client wrote it. Envoy sets a header from
+  the answer of `cred-authz`, or removes it.
+
+| route | paths accepted | header set |
 |---|---|---|
 | `/anthropic/` | every path | `x-api-key` |
-| `/git/github.com/` | `<owner>/<name>/` and `<owner>/<name>.git/` of the task's repository | `Authorization`, as Basic |
-| `/github-api/` | `repos/<owner>/<name>` of the task's repository, and the paths under it | `Authorization`, as Bearer |
-| `/tools/` | every path | none; the route keeps `x-task-token` |
+| `/openai/` | every path | `Authorization`, as Bearer |
+| `/git/github.com/` | `<owner>/<name>/` and `<owner>/<name>.git/` of a repository of the token | `Authorization`, as Basic |
+| `/github-api/` | `repos/<owner>/<name>` of a repository of the token, and the paths under it | `Authorization`, as Bearer |
+| `/tools/` | every path | `x-task-token`, with the task token |
 
 - Envoy normalizes a path before the check, and refuses an encoded slash with `400`.
   `cred-authz` refuses a dot segment, and an encoded slash, backslash, dot or percent sign.
@@ -289,21 +307,28 @@ worker alone reach `cred-authz`.
 
 | method and path | does |
 |---|---|
-| `POST /tokens` | mints a token for a `task`, a `repository` and a `deadline`; returns its `id`, the `token` and its `expires` |
+| `POST /tokens` | mints a token for a `task`, its `repositories` and a `deadline`; returns its `id`, the `token`, its `repositories` and its `expires` |
+| `PUT /tokens/{id}` | moves the token's end to a `deadline`; returns its `id` and its `expires`; `404` for a token that is gone or has ended |
 | `DELETE /tokens/{id}` | revokes the token of this id; `204`, also for a token already gone |
 
 - The token API takes the worker's bearer token. `cred-authz` reads the SHA-256 of each token,
   with its role, from the file named by `M3_AUTHZ_TOKENS_FILE`.
 - The file has the format of the task queue's, so one file serves both. A token without a known
   hash gets `401`, and a token of another role gets `403`.
-- A `repository` is `owner/name` on github.com, without `.git`. A `deadline` is an RFC 3339 time
-  with its offset.
+- `repositories` lists one repository or more. A repository is `owner/name` on github.com,
+  without `.git`.
+- A `task` is a label for the logs, of 128 letters, digits, `.`, `_` and `-` at most. A worker
+  with one sandbox for many tasks mints one token for the sandbox, and names the sandbox there.
+- A `deadline` is an RFC 3339 time with its offset. A deadline that has passed gets `422`.
 - A token ends at its deadline, or when the worker revokes it. A token lives
-  `M3_AUTHZ_TOKEN_MAX_HOURS` at most, whatever its deadline, and `expires` holds its true end.
+  `M3_AUTHZ_TOKEN_MAX_HOURS` at most from its mint or its last `PUT`, whatever its deadline,
+  and `expires` holds its true end.
+- A sandbox outlives that longest life. Its worker moves the deadline every hour or so, and a
+  dead worker's token lapses on its own.
 - `cred-authz` keeps the grants in memory, under the SHA-256 of their tokens.
-- `cred-authz` mints the GitHub App token of a task at the first request that needs it. A token
-  within five minutes of its end is replaced.
-- The GitHub App token of a task holds three permissions on its repository: `contents: write`,
+- `cred-authz` mints a GitHub App token per repository of a task token, at the first request
+  that needs the repository. An App token within five minutes of its end is replaced.
+- A GitHub App token holds three permissions on its one repository: `contents: write`,
   `pull_requests: write` and `metadata: read`. The App holds these at least, and a wider App
   widens no task.
 
@@ -312,7 +337,7 @@ worker alone reach `cred-authz`.
 | variable of `cred-authz` | default | holds |
 |---|---|---|
 | `M3_AUTHZ_TOKENS_FILE` | none | the file of the worker's token hashes |
-| `M3_AUTHZ_TOKEN_MAX_HOURS` | `6` | the longest life of a task token, in hours |
+| `M3_AUTHZ_TOKEN_MAX_HOURS` | `6` | the longest life of a task token from its mint or its last `PUT`, in hours |
 | `M3_GITHUB_APP_ID` | none | the id, or the client id, of the GitHub App |
 | `M3_GITHUB_API_URL` | `https://api.github.com` | the address of GitHub's API |
 | `M3_SECRET_SOURCE` | `file` | the adapter of `SecretSource` |
@@ -320,7 +345,9 @@ worker alone reach `cred-authz`.
 | `M3_AUTHZ_PORT` | `8443` | the port |
 | `M3_AUTHZ_TLS_CERT`, `M3_AUTHZ_TLS_KEY` | `/etc/m3/tls/tls.crt`, `/etc/m3/tls/tls.key` | the certificate of `cred-authz` |
 
-- `cred-authz` reads two secrets: `anthropic-api-key` and `github-app-private-key`.
+- `cred-authz` reads three secrets: `anthropic-api-key`, `openai-api-key` and
+  `github-app-private-key`. A secret is read at the request that needs it, so a missing secret
+  stops its own route alone.
 - `cred-proxy` has no variable. Its `envoy.yaml` names its upstreams `cred-authz` and `tools`,
   on port 8443, and their certificates carry those names.
 - `cred-proxy` listens on 8443. It reads `tls.crt`, `tls.key` and the private CA's `ca.crt` from
@@ -382,6 +409,9 @@ with its `docker` compute driver, and starts each sandbox as a container.
   OpenShell needs the image of its harness.
 - **The task tokens of two replicas.** `cred-authz` keeps the task tokens in memory, so a restart
   forgets the tokens of the tasks in hand. Two replicas need a store they share.
+- **git's own credential.** git sends its Basic after a `401` that asks for one, and `cred-proxy`
+  answers `403`. The sandbox's git needs `http.proactiveAuth` of git 2.46, or an
+  `http.extraHeader` that holds the token as a Bearer.
 - **A second fence around `cred-authz`.** A check answers with the credential itself, and the
   network alone keeps others from asking. A client certificate on `cred-authz` would let
   `cred-proxy` and the worker alone ask, whoever else holds a task token.

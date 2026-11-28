@@ -3,8 +3,8 @@
 m3-factory runs coding agents as batch tasks on Amazon EKS. A task runs the harness it names:
 Claude Code, Codex or OpenCode. A task ends with a result and a branch.
 
-The steps and the routes below name Claude Code. Codex and OpenCode follow the same steps, and
-their routes on `cred-proxy` are yet to be described.
+The steps below name Claude Code. Codex and OpenCode follow the same steps, and reach OpenAI
+through the route `/openai/` of `cred-proxy`.
 
 ## Goals
 
@@ -27,7 +27,7 @@ Each part is its own pod, so each runs in its own VM.
 | `openshell-gateway` | Deployment, from OpenShell's Helm chart | the OpenShell gateway, with the `kubernetes` compute driver | the sandbox policies, and a provider per task |
 | `sandbox-<task>` | one pod per task, created by the gateway | the OpenShell supervisor and the workload: Fabric's runtime, the adapter `nvidia.fabric.claude`, Claude Code | placeholders |
 | `cred-proxy` | Deployment, 2 replicas or more | Envoy, as a reverse proxy | the TLS certificate of `cred-proxy` |
-| `cred-authz` | Deployment, 2 replicas or more | the authorization service of Envoy (`ext_authz`) | the Anthropic API key, the GitHub App's private key, the task tokens |
+| `cred-authz` | Deployment, 2 replicas or more | the authorization service of Envoy (`ext_authz`) | the Anthropic API key, the OpenAI API key, the GitHub App's private key, the task tokens |
 
 - The Agent Sandbox controller (kubernetes-sigs/agent-sandbox) runs beside the gateway. The
   gateway's `kubernetes` driver needs it.
@@ -44,7 +44,8 @@ Each part is its own pod, so each runs in its own VM.
           ▼                    │ ext_authz                      │
    task-queue (results)    cred-proxy (Envoy) ◄─────HTTPS───────┘
                                │
-                               └──HTTPS──► api.anthropic.com, github.com, api.github.com
+                               └──HTTPS──► api.anthropic.com, api.openai.com, github.com,
+                                           api.github.com
 ```
 
 ## A task
@@ -66,23 +67,40 @@ ends.
 
 ## Credentials
 
-The agent sees only the task token's placeholder, such as `openshell:resolve:env:TASK_TOKEN`. The
-supervisor puts the real task token in the request's `x-task-token` header, on requests to
-`cred-proxy` alone.
+The agent sees only the task token's placeholder, such as `openshell:resolve:env:TASK_TOKEN`. A
+client sends the placeholder where it sends a credential of its own. The supervisor swaps the
+placeholder for the real task token there, on requests to `cred-proxy` alone.
 
-`cred-proxy` checks each request with `cred-authz`. `cred-authz` reads the task token, picks the
-route's credential, and returns the header that Envoy adds to the request.
+| client | where it sends the task token |
+|---|---|
+| Claude Code | `x-api-key` |
+| Codex, OpenCode | `Authorization`, as Bearer |
+| git | `Authorization`, as Basic, with the token as the password |
+| GitHub's REST API | `Authorization`, as Bearer or as `token` |
+| a client that writes its own headers | `x-task-token` |
+
+- The supervisor swaps a placeholder that the client itself sent, in `Authorization` or in one
+  declared header such as `x-api-key`. The supervisor adds no header, so `cred-authz` reads the
+  token in the client's own header.
+- `x-task-token` goes before the two other headers. A request carries the token in one header
+  alone.
+
+`cred-proxy` checks each request with `cred-authz`. `cred-authz` finds the task token, picks the
+route's credential, and returns the header that Envoy sets in the place of the client's own.
 
 | route on `cred-proxy` | upstream | credential added |
 |---|---|---|
 | `/anthropic/` | `https://api.anthropic.com` | the Anthropic API key, in `x-api-key` |
-| `/git/github.com/` | `https://github.com` | a GitHub App token for the task's repository, in `Authorization` as Basic `x-access-token:<token>` |
+| `/openai/` | `https://api.openai.com` | the OpenAI API key, in `Authorization` as Bearer |
+| `/git/github.com/` | `https://github.com` | a GitHub App token for the path's repository, in `Authorization` as Basic `x-access-token:<token>` |
 | `/github-api/` | `https://api.github.com` | the same GitHub App token, in `Authorization` as Bearer |
 
-- `cred-authz` mints a GitHub App installation token per task. The token reaches the task's
-  repository alone, and expires within an hour.
-- A route accepts only its task's paths. `/git/github.com/` and `/github-api/` accept only the
-  repository the task token names.
+- A task token names a list of repositories. `/git/github.com/` and `/github-api/` accept only
+  the repositories that the token names.
+- `cred-authz` mints a GitHub App installation token per repository of a task token. The App
+  token reaches that repository alone, and expires within an hour.
+- An upstream gets the route's credential alone. Envoy removes the task token, whichever header
+  the client sent it in.
 - `cred-authz` refuses a request without a valid task token. Envoy answers it with 403.
 - Envoy logs each request with its task, route, method, path and status.
 
@@ -91,6 +109,7 @@ The workload points each client at `cred-proxy`:
 | client | setting |
 |---|---|
 | Claude Code | `ANTHROPIC_BASE_URL=https://cred-proxy.m3.internal/anthropic` |
+| Codex, OpenCode | base URL `https://cred-proxy.m3.internal/openai/v1` |
 | git | `url."https://cred-proxy.m3.internal/git/github.com/".insteadOf https://github.com/` |
 | GitHub's REST API | base URL `https://cred-proxy.m3.internal/github-api` |
 
