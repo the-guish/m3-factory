@@ -203,7 +203,7 @@ class Workspaces:
                 workspace.folder,
                 github.url,
                 github.auth_header,
-                github.token_env,
+                self._settings.credentials.token_env,
                 git.user_name,
                 git.user_email,
                 *self._settings.repositories,
@@ -278,7 +278,7 @@ class Workspaces:
             _PUSH,
             self._worktree(workspace, repository.name),
             github.auth_header,
-            github.token_env,
+            self._settings.credentials.token_env,
             branch,
         )
         pulls = f"{github.api_url}/repos/{repository.name}/pulls"
@@ -330,7 +330,7 @@ class Workspaces:
                 _FETCH,
                 f"{self._sandbox.home}/repos/{repository}",
                 github.auth_header,
-                github.token_env,
+                self._settings.credentials.token_env,
                 "" if pull_request is None else str(pull_request),
             )
 
@@ -341,7 +341,7 @@ class Workspaces:
             f"{method} {url}",
             _API,
             github.auth_header,
-            github.token_env,
+            self._settings.credentials.token_env,
             method,
             url,
             stdin=None if body is None else json.dumps(body).encode(),

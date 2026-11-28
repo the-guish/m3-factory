@@ -163,10 +163,12 @@ def test_the_settings_name_the_repositories_and_the_routes_to_github(tmp_path: P
     assert read.repositories == ("the-guish/m3-factory", "the-guish/fa1")
     assert read.github.url == "https://cred-proxy:8443/git/github.com"
     assert read.github.api_url == "https://cred-proxy:8443/github-api"
-    assert (read.github.auth_header, read.github.token_env) == (
+    assert (read.github.auth_header, read.credentials.token_env) == (
         "Authorization: Bearer",
         "TASK_TOKEN",
     )
+    # A relative path of the settings starts at the settings file.
+    assert read.credentials.token_file == tmp_path / "worker-token"
 
 
 def test_the_policy_is_read_next_to_the_settings_file(tmp_path: Path) -> None:

@@ -58,8 +58,24 @@ class GitHubAccess(_Frozen):
     """The route of ``cred-proxy`` to GitHub's API, such as ``https://cred-proxy/github-api``."""
     auth_header: str = "Authorization: Bearer"
     """The header that carries the token: its name, and what comes before the token."""
+
+
+class Credentials(_Frozen):
+    """Where the sandbox's token for ``cred-proxy`` comes from, and how the sandbox gets it."""
+
+    url: str
+    """The address of ``cred-authz``."""
+    token_file: Path
+    """The file with the worker's own token for ``cred-authz``."""
+    ca_file: Path | None = None
+    """The private CA that signed the certificate of ``cred-authz``."""
+    provider_type: str = "m3-cred-proxy"
+    """The provider profile on the gateway that swaps the placeholder on its way to
+    ``cred-proxy``."""
     token_env: str = "TASK_TOKEN"
-    """The sandbox's variable with the placeholder of the token for ``cred-proxy``."""
+    """The sandbox's variable with the token's placeholder."""
+    token_hours: float = 6.0
+    """The life the worker asks for the token. The worker extends it four times in that time."""
 
 
 class GitIdentity(_Frozen):
@@ -93,6 +109,7 @@ class Settings(_Frozen):
     repositories: tuple[Annotated[str, StringConstraints(pattern=_REPOSITORY)], ...]
     """The repositories that the sandbox keeps a clone of, as ``owner/name``."""
     sandbox: SandboxSetup
+    credentials: Credentials
     github: GitHubAccess
     git: GitIdentity = GitIdentity()
     harnesses: dict[str, HarnessSetup]
@@ -120,9 +137,16 @@ class Settings(_Frozen):
         if twice:
             # A workspace holds each repository in a folder of the repository's own name.
             raise SystemExit(f"{path}: repositories holds two of the name {twice[0]}")
-        if settings.policy_file is None:
-            return settings
-        return settings.model_copy(update={"policy_file": path.parent / settings.policy_file})
+        # A relative path starts at the settings file.
+        access = settings.credentials
+        placed = access.model_copy(
+            update={
+                "token_file": path.parent / access.token_file,
+                "ca_file": None if access.ca_file is None else path.parent / access.ca_file,
+            }
+        )
+        policy = None if settings.policy_file is None else path.parent / settings.policy_file
+        return settings.model_copy(update={"credentials": placed, "policy_file": policy})
 
     def policy_yaml(self) -> str | None:
         return None if self.policy_file is None else self.policy_file.read_text()

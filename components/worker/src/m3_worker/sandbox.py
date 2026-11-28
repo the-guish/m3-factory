@@ -35,6 +35,7 @@ from nemo_fabric import (
 )
 from openshell import GatewayError, SandboxClient, SandboxError, TlsConfig
 
+from m3_worker.credentials import SandboxToken, create_provider, delete_provider
 from m3_worker.settings import Settings
 from m3_worker.tasks import TaskFailedError
 
@@ -112,11 +113,13 @@ class OpenShellSandbox(Sandbox):
         *,
         fabric: Fabric | None = None,
         client: SandboxClient | None = None,
+        token: SandboxToken | None = None,
     ) -> None:
         self._settings = settings
         self._descriptors = descriptors
         self._fabric = Fabric() if fabric is None else fabric
         self._client = client
+        self._token = SandboxToken(settings) if token is None else token
         self._owned: EnvironmentHandle | None = None
         self._name = ""
         self._id = ""
@@ -127,12 +130,19 @@ class OpenShellSandbox(Sandbox):
 
     async def start(self) -> None:
         async with self._starting:
-            if self._owned is not None and await self._is_there():
+            kept = self._owned is not None and not self._token.lost.is_set()
+            if kept and await self._is_there():
                 return
-            self._owned = None
+            # The sandbox is gone, or its token is: what is left of the last one ends first.
+            await self._end()
             name = f"m3-{uuid.uuid4().hex[:12]}"
+            token = await self._token.mint(name)
+            self._name = name
+            await asyncio.to_thread(
+                create_provider, self._gateway(), self._workspace, name, self._settings, token
+            )
             environment = await self._fabric.prepare_environment(self._config(name))
-            self._owned, self._name = environment, name
+            self._owned = environment
             self._id = str(environment.connection.get("sandbox_id") or "")
             _log.info("the sandbox %s is made", name)
 
@@ -146,8 +156,7 @@ class OpenShellSandbox(Sandbox):
 
     def _config(self, name: str) -> FabricConfig:
         """The config that makes the sandbox. Its harness is any one that the worker runs."""
-        sandbox = environment_settings(self._settings)
-        sandbox["sandbox_name"] = name
+        sandbox = self._environment_settings(name)
         return FabricConfig(
             metadata=MetadataConfig(name="m3-worker"),
             harness=HarnessConfig(adapter_id=next(iter(self._settings.harnesses))),
@@ -162,6 +171,13 @@ class OpenShellSandbox(Sandbox):
                 settings=sandbox,
             ),
         )
+
+    def _environment_settings(self, name: str) -> dict[str, Any]:
+        """The sandbox of this name, with its token's provider beside the settings' own."""
+        sandbox = environment_settings(self._settings)
+        sandbox["sandbox_name"] = name
+        sandbox["providers"] = [*sandbox["providers"], name]
+        return sandbox
 
     def _gateway(self) -> SandboxClient:
         if self._client is None:
@@ -212,7 +228,7 @@ class OpenShellSandbox(Sandbox):
         """
         assert config.environment is not None
         config.environment.connection["sandbox_id"] = self._id
-        config.environment.settings["sandbox_name"] = self._name
+        config.environment.settings.update(self._environment_settings(self._name))
         reference = EnvironmentReference.from_mapping(
             {
                 "provider": "openshell",
@@ -244,14 +260,22 @@ class OpenShellSandbox(Sandbox):
             _log.warning("the run did not detach from the sandbox: %s", error)
 
     async def close(self) -> None:
-        owned, self._owned = self._owned, None
-        if owned is None:
-            return
-        try:
-            await self._fabric.release_environment(owned)
-        except Exception as error:
-            _log.warning(
-                "the sandbox %s was not ended, and may be left behind: %s", self._name, error
-            )
+        await self._end()
+        await self._token.close()
         if self._client is not None:
             self._client.close()
+
+    async def _end(self) -> None:
+        """End the sandbox, its token and its token's provider. Each step is tried."""
+        owned, self._owned = self._owned, None
+        name, self._name = self._name, ""
+        if owned is not None:
+            try:
+                await self._fabric.release_environment(owned)
+            except Exception as error:
+                _log.warning(
+                    "the sandbox %s was not ended, and may be left behind: %s", name, error
+                )
+        await self._token.revoke()
+        if name:
+            await asyncio.to_thread(delete_provider, self._gateway(), self._workspace, name)

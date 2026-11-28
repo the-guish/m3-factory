@@ -292,6 +292,10 @@ image = "sha256:{"a" * 64}"
 providers = ["m3-cred-proxy"]
 task_discovery_paths = ["/opt/opencode/node_modules/nemo-fabric-adapters-opencode"]
 
+[credentials]
+url = "https://cred-authz:8443"
+token_file = "worker-token"
+
 [github]
 url = "{url}"
 api_url = "{api_url}"
@@ -325,6 +329,7 @@ def settings_file(
 ) -> Path:
     """A settings file with the three harnesses, and the sandbox's policy next to it."""
     (folder / "sandbox-policy.yaml").write_text(POLICY)
+    (folder / "worker-token").write_text("the-worker-token\n")
     file = folder / "fabric-openshell.toml"
     file.write_text(settings_text(github, repositories))
     return file
