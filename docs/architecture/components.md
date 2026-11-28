@@ -341,6 +341,9 @@ base_url = "https://cred-proxy.m3.internal:8443/openai/v1"
 - A harness's `settings` holds the worker's own settings of it. A task's effort goes over them.
 - A harness's `models` holds the route and the variable for each model provider. A task that
   names another provider is refused.
+- Codex reaches its model over plain HTTP under a provider's own name, such as `m3-openai`. Under
+  the name `openai`, Codex first asks for a WebSocket, which `cred-proxy` has no route for, and
+  then falls back to HTTP.
 
 ## Sandbox
 
@@ -548,8 +551,6 @@ with its `docker` compute driver, and starts each sandbox as a container.
   gateway. A sweep of the gateway comes later.
 - **A sandbox's token in the access log.** The access log of `cred-proxy` names a sandbox, since
   the token is the sandbox's. A request's task is yet to be named there.
-- **Codex's transport.** No route of `cred-proxy` allows a WebSocket upgrade. A first Codex task
-  tells whether Codex needs one.
 - **The gateway in Compose.** The Compose project has no OpenShell gateway, so its worker has
   the `receipt` runner. The gateway joins with `cred-proxy` and `cred-authz`.
 - **The task tokens of two replicas.** `cred-authz` keeps the task tokens in memory, so a restart
