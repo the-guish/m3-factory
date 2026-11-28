@@ -1,23 +1,54 @@
-"""A code task: what an admin asks of a coding agent, as the task's inputs hold it.
+"""The tasks of a coding agent, as a task's inputs hold them: a code task and a review task.
 
 The harness and the model keep NeMo Fabric's own names. ``harness.adapter_id`` names the
 harness, and ``harness.settings.reasoning_effort`` its effort
-(docs/architecture/components.md, "A code task").
+(docs/architecture/components.md, "The tasks").
 """
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    TypeAdapter,
+    ValidationError,
+)
 
 from m3_core import M3Error
 
 _Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
+# What a shell and git take as one plain word: a repository, a branch, a path.
+_REPOSITORY = r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+_BRANCH = r"^[A-Za-z0-9_][A-Za-z0-9_./-]*$"
+_PULL_REQUEST = re.compile(
+    r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([0-9]+)/?$"
+)
+
 
 class TaskRefusedError(M3Error):
     """The task cannot run as it is asked. The message becomes the task's error."""
+
+
+class TaskFailedError(M3Error):
+    """A step of the task's run failed. The message becomes the task's error."""
+
+
+def _inside_the_workspace(path: str) -> str:
+    parts = path.split("/")
+    if path.startswith("/") or ".." in parts or "" in parts or path.startswith("-"):
+        raise ValueError("expected a path inside the workspace, such as repo/scripts/test.sh")
+    return path
+
+
+Executable = Annotated[str, StringConstraints(min_length=1), AfterValidator(_inside_the_workspace)]
+"""The path of an executable, from the workspace's folder."""
 
 
 class _Frozen(BaseModel):
@@ -42,24 +73,75 @@ class Model(_Frozen):
     model: _Name
 
 
-class CodeTask(_Frozen):
-    """The inputs of a task of the kind ``code``."""
+class Repository(_Frozen):
+    """A repository that the agent works on, from one of its branches."""
 
-    kind: Literal["code"]
-    repository: _Name
+    name: Annotated[str, StringConstraints(pattern=_REPOSITORY)]
     """The repository on GitHub, as ``owner/name``."""
-    base_branch: _Name
-    prompt: Annotated[str, StringConstraints(min_length=1)]
+    base_branch: Annotated[str, StringConstraints(pattern=_BRANCH)]
+
+    @property
+    def folder(self) -> str:
+        """The folder of the repository's worktree, in a workspace."""
+        return folder_of(self.name)
+
+
+class _Agent(_Frozen):
+    """What every task of an agent holds: its harness, its model and its two executables."""
+
     harness: Harness
     model: Model
+    prepare_env_exec: Executable | None = None
+    """Sets the workspace up, before the tests and the agent. What it makes stays there."""
+    run_tests_exec: Executable | None = None
+    """Runs the tests, before the agent. A failure ends the task."""
 
-    @classmethod
-    def from_inputs(cls, inputs: object) -> CodeTask:
-        """The code task these inputs hold. A wrong field raises ``TaskRefusedError``."""
-        try:
-            return cls.model_validate(inputs)
-        except ValidationError as error:
-            raise TaskRefusedError(f"the task's inputs are refused: {issues(error)}") from None
+
+class CodeTask(_Agent):
+    """The inputs of a task of the kind ``code``. It ends in a draft pull request."""
+
+    kind: Literal["code"]
+    repositories: Annotated[tuple[Repository, ...], Field(min_length=1)]
+    prompt: Annotated[str, StringConstraints(min_length=1)]
+
+
+class ReviewTask(_Agent):
+    """The inputs of a task of the kind ``review``. Its result holds the review."""
+
+    kind: Literal["review"]
+    pull_request: Annotated[str, StringConstraints(pattern=_PULL_REQUEST.pattern)]
+    """The pull request's link, as ``https://github.com/owner/name/pull/12``."""
+
+    @property
+    def repository(self) -> str:
+        return self._parts()[0]
+
+    @property
+    def number(self) -> int:
+        return int(self._parts()[1])
+
+    def _parts(self) -> tuple[str, str]:
+        match = _PULL_REQUEST.match(self.pull_request)
+        assert match is not None
+        return match.group(1), match.group(2)
+
+
+AgentTask = Annotated[CodeTask | ReviewTask, Field(discriminator="kind")]
+
+_TASKS: TypeAdapter[CodeTask | ReviewTask] = TypeAdapter(AgentTask)
+
+
+def folder_of(repository: str) -> str:
+    """The folder of a repository's worktree, in a workspace: the repository's own name."""
+    return repository.split("/", 1)[1]
+
+
+def from_inputs(inputs: object) -> CodeTask | ReviewTask:
+    """The task these inputs hold. A wrong field raises ``TaskRefusedError``."""
+    try:
+        return _TASKS.validate_python(inputs)
+    except ValidationError as error:
+        raise TaskRefusedError(f"the task's inputs are refused: {issues(error)}") from None
 
 
 def issues(error: ValidationError) -> str:

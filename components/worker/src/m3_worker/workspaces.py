@@ -1,0 +1,357 @@
+"""The workspaces of a worker: one folder per task in hand, with a worktree of every repository.
+
+The sandbox keeps one clone of each repository, under ``repos/``. A workspace is a folder under
+``workspaces/``, with a worktree of each clone. What a task leaves in a workspace stays for the
+next task there, so a virtual environment is made once
+(docs/architecture/components.md, "The workspaces").
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from typing import Any, NamedTuple
+
+from m3_worker.sandbox import Sandbox
+from m3_worker.settings import Settings
+from m3_worker.tasks import Repository, TaskFailedError, folder_of
+
+COMMAND_SECONDS = 900.0
+"""How long one of the worker's own git commands has: a first clone is the longest."""
+
+MAX_OUTPUT = 4000
+"""The most of a failed command's output that the task's error holds."""
+
+_TOKEN = """
+token=$(printenv "$token_env") || { echo "the sandbox holds no variable $token_env" >&2; exit 97; }
+"""
+
+# Each script takes its values as arguments, so no value is read as shell.
+
+_SETUP = (
+    """
+set -eu
+home=$1 workspace=$2 url=$3 header=$4 token_env=$5 user_name=$6 user_email=$7
+shift 7
+"""
+    + _TOKEN
+    + """
+mkdir -p "$workspace"
+for repository in "$@"; do
+    clone="$home/repos/$repository"
+    worktree="$workspace/${repository#*/}"
+    if [ ! -d "$clone/.git" ]; then
+        mkdir -p "$(dirname "$clone")"
+        git -c "http.extraHeader=$header $token" clone --quiet --no-checkout \\
+            "$url/$repository.git" "$clone"
+    fi
+    [ -z "$user_name" ] || git -C "$clone" config user.name "$user_name"
+    [ -z "$user_email" ] || git -C "$clone" config user.email "$user_email"
+    [ -e "$worktree/.git" ] || git -C "$clone" worktree add --quiet --detach "$worktree"
+done
+"""
+)
+
+_FETCH = (
+    """
+set -eu
+clone=$1 header=$2 token_env=$3 pull_request=$4
+"""
+    + _TOKEN
+    + """
+git -C "$clone" -c "http.extraHeader=$header $token" fetch --quiet --prune origin
+[ -z "$pull_request" ] || git -C "$clone" -c "http.extraHeader=$header $token" fetch --quiet \\
+    origin "+refs/pull/$pull_request/head:refs/m3/pull/$pull_request"
+"""
+)
+
+# A checkout drops what the last task changed in the tracked files, and its untracked files.
+# The ignored files stay: a virtual environment is one of them.
+_CHECKOUT = """
+set -eu
+worktree=$1 start=$2 branch=$3
+if [ -n "$branch" ]; then
+    git -C "$worktree" checkout --quiet --force -B "$branch" "$start"
+else
+    git -C "$worktree" checkout --quiet --force --detach "$start"
+fi
+git -C "$worktree" clean --quiet -fd
+"""
+
+_LEAVE = """
+clone=$1 worktree=$2 branch=$3
+git -C "$worktree" checkout --quiet --force --detach 2>/dev/null
+[ -z "$branch" ] || git -C "$clone" branch --quiet -D "$branch" 2>/dev/null
+exit 0
+"""
+
+_STATE = """
+set -eu
+worktree=$1 base=$2
+git -C "$worktree" rev-list --count "origin/$base..HEAD"
+git -C "$worktree" status --porcelain | wc -l
+git -C "$worktree" log -1 --format=%s
+"""
+
+_PUSH = (
+    """
+set -eu
+worktree=$1 header=$2 token_env=$3 branch=$4
+"""
+    + _TOKEN
+    + """
+git -C "$worktree" -c "http.extraHeader=$header $token" push --quiet --force \\
+    origin "HEAD:refs/heads/$branch"
+"""
+)
+
+_API = (
+    """
+set -eu
+header=$1 token_env=$2 method=$3 url=$4
+"""
+    + _TOKEN
+    + """
+if [ "$method" = GET ]; then
+    exec curl --silent --show-error --fail-with-body --header "$header $token" \\
+        --header "Accept: application/vnd.github+json" "$url"
+fi
+exec curl --silent --show-error --fail-with-body --request "$method" \\
+    --header "$header $token" --header "Accept: application/vnd.github+json" \\
+    --header "Content-Type: application/json" --data-binary @- "$url"
+"""
+)
+
+_log = logging.getLogger(__name__)
+
+
+class Workspace(NamedTuple):
+    number: int
+    folder: str
+    """The workspace's folder in the sandbox, where the agent starts."""
+
+
+class Change(NamedTuple):
+    """What a code task left in one repository's worktree."""
+
+    commits: int
+    uncommitted: bool
+    title: str
+    """The subject of the last commit."""
+
+
+class PullRequest(NamedTuple):
+    title: str
+    base_branch: str
+
+
+class Workspaces:
+    """Hands a free workspace to each task, and runs the task's git steps in it."""
+
+    def __init__(self, sandbox: Sandbox, settings: Settings, size: int) -> None:
+        self._sandbox = sandbox
+        self._settings = settings
+        self._free = sorted(range(1, size + 1), reverse=True)
+        self._freed = asyncio.Condition()
+        self._setting_up = asyncio.Lock()
+        self._fetching = {repository: asyncio.Lock() for repository in settings.repositories}
+
+    # The workspaces.
+
+    async def reserve(self) -> Workspace:
+        """A free workspace, with a worktree of every repository. Waits while none is free.
+
+        The lowest number goes first, so a second workspace is made only when two tasks run at
+        once.
+        """
+        async with self._freed:
+            await self._freed.wait_for(lambda: bool(self._free))
+            number = self._free.pop()
+        workspace = Workspace(number, f"{self._sandbox.home}/workspaces/workspace-{number}")
+        try:
+            await self._set_up(workspace)
+        except BaseException:
+            await self.free(workspace)
+            raise
+        return workspace
+
+    async def free(self, workspace: Workspace) -> None:
+        async with self._freed:
+            self._free.append(workspace.number)
+            self._free.sort(reverse=True)
+            self._freed.notify()
+
+    async def _set_up(self, workspace: Workspace) -> None:
+        """Make the sandbox, the clones and this workspace's worktrees, where they are missing."""
+        github, git = self._settings.github, self._settings.git
+        # Two workspaces must not clone the same repository at once.
+        async with self._setting_up:
+            await self._sandbox.start()
+            await self._script(
+                "set the workspace up",
+                _SETUP,
+                self._sandbox.home,
+                workspace.folder,
+                github.url,
+                github.auth_header,
+                github.token_env,
+                git.user_name,
+                git.user_email,
+                *self._settings.repositories,
+            )
+
+    # A task's steps.
+
+    async def check_out(self, workspace: Workspace, repository: Repository, branch: str) -> None:
+        """Bring the repository to its base branch as GitHub has it, on the task's own branch."""
+        await self._fetch(repository.name)
+        await self._script(
+            f"check {repository.name} out",
+            _CHECKOUT,
+            self._worktree(workspace, repository.name),
+            f"origin/{repository.base_branch}",
+            branch,
+        )
+
+    async def check_out_pull_request(
+        self, workspace: Workspace, repository: str, number: int
+    ) -> PullRequest:
+        """Bring the repository to the head of a pull request, and say what the request is."""
+        url = f"{self._settings.github.api_url}/repos/{repository}/pulls/{number}"
+        found = await self._api("GET", url)
+        try:
+            pull_request = PullRequest(str(found["title"]), str(found["base"]["ref"]))
+        except (KeyError, TypeError):
+            raise TaskFailedError(f"GitHub's answer on {url} holds no title and base") from None
+        await self._fetch(repository, pull_request=number)
+        await self._script(
+            f"check the pull request {number} of {repository} out",
+            _CHECKOUT,
+            self._worktree(workspace, repository),
+            f"refs/m3/pull/{number}",
+            "",
+        )
+        return pull_request
+
+    async def execute(self, workspace: Workspace, field: str, path: str, seconds: float) -> None:
+        """Run an executable of the task from the workspace's folder. A failure ends the task."""
+        done = await self._sandbox.exec(
+            [f"{workspace.folder}/{path}"], cwd=workspace.folder, timeout=seconds
+        )
+        if done.exit_code != 0:
+            raise TaskFailedError(
+                f"{field} ended with {done.exit_code}: {_tail(done.stdout + done.stderr)}"
+            )
+
+    async def change(self, workspace: Workspace, repository: Repository) -> Change:
+        """What the agent left in the repository's worktree."""
+        said = await self._script(
+            f"read the changes of {repository.name}",
+            _STATE,
+            self._worktree(workspace, repository.name),
+            repository.base_branch,
+        )
+        commits, uncommitted, *title = said.splitlines()
+        return Change(int(commits), int(uncommitted) > 0, title[0] if title else "")
+
+    async def open_draft(
+        self, workspace: Workspace, repository: Repository, branch: str, title: str, body: str
+    ) -> str:
+        """Push the task's branch, and open its draft pull request. Returns the request's link."""
+        github = self._settings.github
+        await self._script(
+            f"push {branch} to {repository.name}",
+            _PUSH,
+            self._worktree(workspace, repository.name),
+            github.auth_header,
+            github.token_env,
+            branch,
+        )
+        pulls = f"{github.api_url}/repos/{repository.name}/pulls"
+        asked = {
+            "title": title,
+            "head": branch,
+            "base": repository.base_branch,
+            "body": body,
+            "draft": True,
+        }
+        try:
+            opened = await self._api("POST", pulls, asked)
+        except TaskFailedError:
+            # A task that runs twice finds the request of its first run.
+            owner = repository.name.split("/", 1)[0]
+            found = await self._api("GET", f"{pulls}?head={owner}:{branch}&state=open")
+            if not isinstance(found, list) or not found:
+                raise
+            opened = found[0]
+        try:
+            return str(opened["html_url"])
+        except (KeyError, TypeError):
+            raise TaskFailedError(f"GitHub's answer on {pulls} holds no link") from None
+
+    async def leave(self, workspace: Workspace, repository: str, branch: str) -> None:
+        """Take the worktree off the task's branch, so the next task finds no branch in use."""
+        try:
+            await self._script(
+                f"leave {repository}",
+                _LEAVE,
+                f"{self._sandbox.home}/repos/{repository}",
+                self._worktree(workspace, repository),
+                branch,
+            )
+        except TaskFailedError as failed:
+            _log.warning("%s", failed)
+
+    # The commands.
+
+    def _worktree(self, workspace: Workspace, repository: str) -> str:
+        return f"{workspace.folder}/{folder_of(repository)}"
+
+    async def _fetch(self, repository: str, pull_request: int | None = None) -> None:
+        github = self._settings.github
+        # Two fetches of one clone would fight over its refs.
+        async with self._fetching[repository]:
+            await self._script(
+                f"fetch {repository}",
+                _FETCH,
+                f"{self._sandbox.home}/repos/{repository}",
+                github.auth_header,
+                github.token_env,
+                "" if pull_request is None else str(pull_request),
+            )
+
+    async def _api(self, method: str, url: str, body: dict[str, Any] | None = None) -> Any:
+        """Call GitHub's API from the sandbox, where the token's placeholder is."""
+        github = self._settings.github
+        said = await self._script(
+            f"{method} {url}",
+            _API,
+            github.auth_header,
+            github.token_env,
+            method,
+            url,
+            stdin=None if body is None else json.dumps(body).encode(),
+        )
+        try:
+            return json.loads(said)
+        except ValueError:
+            raise TaskFailedError(f"{method} {url} answered no JSON") from None
+
+    async def _script(
+        self, what: str, script: str, *values: str, stdin: bytes | None = None
+    ) -> str:
+        """Run one of the worker's scripts in the sandbox. A failure names what it was doing."""
+        done = await self._sandbox.exec(
+            ["sh", "-c", script, "m3", *values], timeout=COMMAND_SECONDS, stdin=stdin
+        )
+        if done.exit_code != 0:
+            raise TaskFailedError(
+                f"the worker could not {what}: {_tail(done.stderr + done.stdout)}"
+            )
+        return done.stdout
+
+
+def _tail(output: str) -> str:
+    output = output.strip()
+    return output if len(output) <= MAX_OUTPUT else "..." + output[-MAX_OUTPUT:]

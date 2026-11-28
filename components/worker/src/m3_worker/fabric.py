@@ -1,11 +1,8 @@
-"""The ``fabric-openshell`` runner: a code task on NeMo Fabric, in an OpenShell sandbox.
+"""The ``fabric-openshell`` runner: an agent's task on NeMo Fabric, in the worker's sandbox.
 
-``M3_FABRIC_OPENSHELL_SETTINGS_FILE`` names the runner's settings, a TOML file. The file holds
-the gateway's connection, and one table per harness that this worker runs
-(docs/architecture/components.md, "A run").
-
-Fabric starts its OpenShell provider, ``fabric-environment-openshell``, from ``PATH`` or from
-``NEMO_FABRIC_OPEN_SHELL_PROVIDER``.
+The runner keeps one OpenShell sandbox, with a clone of every repository and a workspace per
+task in hand. A task takes a free workspace, runs its two executables there, and then its
+agent (docs/architecture/components.md, "A run").
 """
 
 from __future__ import annotations
@@ -15,7 +12,7 @@ import json
 import logging
 import os
 import tempfile
-import tomllib
+import uuid
 from collections.abc import Coroutine, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,8 +21,6 @@ from typing import Any
 from nemo_fabric import (
     DiscoveryConfig,
     EnvironmentConfig,
-    EnvironmentHandle,
-    Fabric,
     FabricConfig,
     FabricConfigError,
     FabricError,
@@ -33,99 +28,40 @@ from nemo_fabric import (
     MetadataConfig,
     ModelConfig,
     RunResult,
-    Runtime,
     RuntimeConfig,
     inspect_adapter,
 )
 from nemo_fabric_adapter_catalog import get_adapter_descriptor
-from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
 from m3_core import DEADLINE_ERROR, Outcome, Runner, Task
-from m3_worker.tasks import CodeTask, TaskRefusedError, issues
+from m3_worker.sandbox import HOME, OpenShellSandbox, Sandbox, environment_settings
+from m3_worker.settings import SETTINGS_VARIABLE, Settings
+from m3_worker.tasks import (
+    CodeTask,
+    ReviewTask,
+    TaskFailedError,
+    TaskRefusedError,
+    from_inputs,
+)
+from m3_worker.workspaces import PullRequest, Workspace, Workspaces
 
-SETTINGS_VARIABLE = "M3_FABRIC_OPENSHELL_SETTINGS_FILE"
-
-WORKSPACE = "/sandbox/workspace"
-"""Where the agent works, in the images of ``components/sandbox/``."""
-
-ARTIFACTS = "/sandbox/artifacts"
-
-SERVER = ("fabric-agent-ctl", "serve")
-"""The sandbox's command: Fabric's runtime server, which starts the harness."""
+MAX_BODY = 60_000
+"""The most of the agent's response that a pull request's description holds."""
 
 _log = logging.getLogger(__name__)
 
 
-class _Frozen(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-
-class ModelAccess(_Frozen):
-    """How a harness reaches the models of one provider from the sandbox."""
-
-    api_key_env: str
-    """The variable the harness reads its key from. The sandbox holds a placeholder there."""
-    base_url: str | None = None
-    openshell_providers: tuple[str, ...] = ()
-    """The gateway's providers that the sandbox gets. They swap the placeholder for the key."""
-
-
-class HarnessSetup(_Frozen):
-    """One harness that this worker runs."""
-
-    image: str
-    """The sandbox image, as a digest or a local image id. OpenShell takes no moving tag."""
-    settings: dict[str, JsonValue] = {}
-    """The worker's own settings of the harness. A task's settings go over them."""
-    task_discovery_paths: tuple[str, ...] = ()
-    """Where the image keeps an adapter's descriptor, when no Python package installs it."""
-    models: dict[str, ModelAccess]
-    """The access to each model provider, by the provider's name."""
-
-
-class Settings(_Frozen):
-    """The runner's settings, as the file of ``M3_FABRIC_OPENSHELL_SETTINGS_FILE`` holds them."""
-
-    connection: dict[str, JsonValue]
-    """The gateway's connection, as Fabric's OpenShell provider reads it. ``gateway`` is its
-    address."""
-    policy_file: Path | None = None
-    """The sandbox's OpenShell policy, in YAML. A relative path starts at the settings file."""
-    harnesses: dict[str, HarnessSetup]
-    """The harnesses, by the id of their Fabric adapter."""
-
-    @classmethod
-    def from_file(cls, path: Path) -> Settings:
-        """The settings of this file. A wrong file stops the start."""
-        try:
-            settings = cls.model_validate(tomllib.loads(path.read_text()))
-        except OSError as error:
-            raise SystemExit(f"{SETTINGS_VARIABLE}={path}: {error.strerror}") from None
-        except tomllib.TOMLDecodeError as error:
-            raise SystemExit(f"{path}: not TOML: {error}") from None
-        except ValidationError as error:
-            raise SystemExit(f"{path}: {issues(error)}") from None
-        if not settings.connection.get("gateway"):
-            raise SystemExit(f"{path}: connection.gateway holds no address of the gateway")
-        if not settings.harnesses:
-            raise SystemExit(f"{path}: harnesses names no harness")
-        if settings.policy_file is None:
-            return settings
-        return settings.model_copy(update={"policy_file": path.parent / settings.policy_file})
-
-    def policy_yaml(self) -> str | None:
-        return None if self.policy_file is None else self.policy_file.read_text()
-
-
 def fabric_config(
-    task: CodeTask,
+    task: CodeTask | ReviewTask,
     settings: Settings,
     *,
     name: str,
+    workspace: str,
     timeout_seconds: float,
     descriptors: Path,
+    home: str = HOME,
 ) -> FabricConfig:
-    """Fabric's config of this task's run: its harness, its model and its sandbox.
+    """Fabric's config of this task's agent: its harness, its model and its workspace.
 
     The harness and the model's provider come from the task, and their setup from the settings.
     A harness or a provider outside the settings raises ``TaskRefusedError``.
@@ -144,16 +80,6 @@ def fabric_config(
             f"model.provider={provider}: {adapter_id} reaches no such provider here. "
             f"It reaches: {_listed(setup.models)}."
         )
-    sandbox: dict[str, Any] = {
-        "image": setup.image,
-        "command": list(SERVER),
-        "providers": list(access.openshell_providers),
-    }
-    policy = settings.policy_yaml()
-    if policy is not None:
-        sandbox["policy_yaml"] = policy
-    if setup.task_discovery_paths:
-        sandbox["task_discovery_paths"] = list(setup.task_discovery_paths)
     return FabricConfig(
         metadata=MetadataConfig(name=name),
         harness=HarnessConfig(
@@ -171,14 +97,15 @@ def fabric_config(
             )
         },
         runtime=RuntimeConfig(timeout_seconds=timeout_seconds),
+        # The worker owns the sandbox. A run attaches to it, with its own workspace's folder.
         environment=EnvironmentConfig(
             provider="openshell",
-            ownership="fabric_owned",
+            ownership="caller_owned",
             control_location="in_env_control",
-            workspace=WORKSPACE,
-            artifacts=ARTIFACTS,
+            workspace=workspace,
+            artifacts=f"{home}/artifacts",
             connection=dict(settings.connection),
-            settings=sandbox,
+            settings=environment_settings(settings),
         ),
     )
 
@@ -200,7 +127,7 @@ def write_descriptors(settings: Settings, folder: Path) -> None:
 
 
 def check(config: FabricConfig) -> None:
-    """Ask Fabric whether the harness takes this config, before a sandbox is made for it.
+    """Ask Fabric whether the harness takes this config, before a workspace is taken for it.
 
     Each harness has its own settings and its own effort values. Fabric's descriptor of the
     adapter holds them, so the worker keeps no list of its own.
@@ -215,12 +142,41 @@ def check(config: FabricConfig) -> None:
         raise TaskRefusedError(f"the harness refuses the task: {refused}")
 
 
-def agent_input(task: CodeTask) -> str:
-    """What the agent reads: the repository and its base branch, then the task's prompt."""
+def code_input(task: CodeTask, workspace: Workspace, branch: str) -> str:
+    """What the agent of a code task reads: where its repositories are, then the prompt."""
+    repositories = "\n".join(
+        f"- {repository.name}: the folder {repository.folder}, on the branch {branch}, "
+        f"from {repository.base_branch}"
+        for repository in task.repositories
+    )
     return (
-        f"Repository: https://github.com/{task.repository}\n"
-        f"Base branch: {task.base_branch}\n\n"
+        f"You work in the folder {workspace.folder}. Each repository below is a folder there, "
+        f"on a branch of this task.\n\n{repositories}\n\n"
+        f"{_tests(task, workspace)}"
+        "Commit your work on those branches. Do not push: the worker pushes each branch and "
+        "opens its draft pull request.\n\n"
         f"{task.prompt}"
+    )
+
+
+def review_input(task: ReviewTask, workspace: Workspace, pull_request: PullRequest) -> str:
+    """What the agent of a review task reads: the pull request, and where its head is."""
+    folder = task.repository.split("/", 1)[1]
+    return (
+        f"Review the pull request {task.pull_request}: {pull_request.title}\n\n"
+        f"Its head is checked out in the folder {folder}, in {workspace.folder}. "
+        f"Its base is the branch origin/{pull_request.base_branch}.\n\n"
+        f"{_tests(task, workspace)}"
+        "Change no file. Your answer is the review."
+    )
+
+
+def _tests(task: CodeTask | ReviewTask, workspace: Workspace) -> str:
+    if task.run_tests_exec is None:
+        return ""
+    return (
+        f"The tests passed before you started. {task.run_tests_exec} runs them, "
+        f"from {workspace.folder}.\n\n"
     )
 
 
@@ -239,87 +195,167 @@ def outcome_of(result: RunResult) -> Outcome:
 
 
 class FabricOpenShellRunner(Runner):
-    """Runs a code task with the harness that the task names, in a sandbox of its own."""
+    """Runs an agent's task with the harness that the task names, in a workspace of its own."""
 
-    def __init__(self, settings: Settings, *, fabric: Fabric | None = None) -> None:
+    def __init__(
+        self, settings: Settings, *, workspaces: int = 1, sandbox: Sandbox | None = None
+    ) -> None:
         self._settings = settings
-        self._fabric = Fabric() if fabric is None else fabric
-        self._cleanups: set[asyncio.Task[None]] = set()
         self._descriptors = tempfile.TemporaryDirectory(prefix="m3-fabric-descriptors-")
         write_descriptors(settings, Path(self._descriptors.name))
+        self._sandbox = (
+            OpenShellSandbox(settings, Path(self._descriptors.name)) if sandbox is None else sandbox
+        )
+        self._workspaces = Workspaces(self._sandbox, settings, workspaces)
+        self._leaving: set[asyncio.Task[None]] = set()
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] = os.environ) -> FabricOpenShellRunner:
+        from m3_worker.__main__ import max_concurrency
+
         path = environ.get(SETTINGS_VARIABLE)
         if not path:
             raise SystemExit(f"{SETTINGS_VARIABLE} names no file with the runner's settings")
-        return cls(Settings.from_file(Path(path)))
+        # A workspace per task in hand: as many as the worker's loop runs at once.
+        return cls(Settings.from_file(Path(path)), workspaces=max_concurrency(environ))
 
     async def run(self, task: Task, deadline: datetime) -> Outcome:
         try:
-            code = CodeTask.from_inputs(task.inputs)
+            asked = from_inputs(task.inputs)
         except TaskRefusedError as refused:
             return Outcome(error=str(refused))
-        return await self.run_code(code, deadline, task_id=task.id)
+        return await self.run_task(asked, deadline, task_id=task.id)
 
-    async def run_code(
-        self, task: CodeTask, deadline: datetime, *, task_id: str | None = None
+    async def run_task(
+        self, task: CodeTask | ReviewTask, deadline: datetime, *, task_id: str | None = None
     ) -> Outcome:
-        """Run the code task, and end the run at ``deadline``."""
-        seconds = (deadline - datetime.now(UTC)).total_seconds()
+        """Run the task in a free workspace, and end the run at ``deadline``."""
+        seconds = _left(deadline)
         if seconds <= 0:
             return Outcome(error=DEADLINE_ERROR)
+        job = task_id or uuid.uuid4().hex[:12]
         try:
-            config = fabric_config(
-                task,
-                self._settings,
-                name="m3-task" if task_id is None else f"m3-task-{task_id}",
-                timeout_seconds=seconds,
-                descriptors=Path(self._descriptors.name),
-            )
-            check(config)
+            self._refuse_what_cannot_run(task)
         except TaskRefusedError as refused:
             return Outcome(error=str(refused))
-        _log.info("task %s runs on %s", task_id, task.harness.adapter_id)
+        _log.info("task %s runs on %s", job, task.harness.adapter_id)
         try:
             async with asyncio.timeout(seconds) as limit:
-                result = await self._invoke(config, agent_input(task))
+                return await self._run(task, deadline, job)
         except TimeoutError:
             if not limit.expired():
                 raise
             return Outcome(error=DEADLINE_ERROR)
+        except TaskFailedError as failed:
+            return Outcome(error=str(failed))
         except FabricError as error:
             return Outcome(error=f"fabric, at {error.stage or 'an unknown stage'}: {error}")
-        return outcome_of(result)
 
-    async def _invoke(self, config: FabricConfig, text: str) -> RunResult:
-        """One sandbox, one runtime and one invocation. The sandbox ends with the run."""
-        environment = await self._fabric.prepare_environment(config)
-        runtime: Runtime | None = None
+    async def close(self) -> None:
+        await self._sandbox.close()
+
+    def _refuse_what_cannot_run(self, task: CodeTask | ReviewTask) -> None:
+        """Refuse a repository, a harness, a provider or a setting that this worker lacks."""
+        named = (
+            [repository.name for repository in task.repositories]
+            if isinstance(task, CodeTask)
+            else [task.repository]
+        )
+        for repository in named:
+            if repository not in self._settings.repositories:
+                raise TaskRefusedError(
+                    f"{repository}: this worker keeps no clone of this repository. "
+                    f"It keeps: {', '.join(sorted(self._settings.repositories))}."
+                )
+        if len(set(named)) < len(named):
+            raise TaskRefusedError("repositories names a repository twice")
+        check(self._config(task, "m3-task", f"{self._sandbox.home}/workspaces", 1.0))
+
+    def _config(
+        self, task: CodeTask | ReviewTask, name: str, workspace: str, seconds: float
+    ) -> FabricConfig:
+        return fabric_config(
+            task,
+            self._settings,
+            name=name,
+            workspace=workspace,
+            timeout_seconds=seconds,
+            descriptors=Path(self._descriptors.name),
+            home=self._sandbox.home,
+        )
+
+    async def _run(self, task: CodeTask | ReviewTask, deadline: datetime, job: str) -> Outcome:
+        workspace = await self._workspaces.reserve()
+        branch = f"m3/task-{job}" if isinstance(task, CodeTask) else ""
         try:
-            runtime = await self._fabric.start_runtime_in(config, environment)
-            return await runtime.invoke(input=text)
+            if isinstance(task, CodeTask):
+                for repository in task.repositories:
+                    await self._workspaces.check_out(workspace, repository, branch)
+                text = code_input(task, workspace, branch)
+            else:
+                pull_request = await self._workspaces.check_out_pull_request(
+                    workspace, task.repository, task.number
+                )
+                text = review_input(task, workspace, pull_request)
+            # The workspace is set up and its tests pass before the agent starts.
+            for field in ("prepare_env_exec", "run_tests_exec"):
+                path = getattr(task, field)
+                if path is not None:
+                    await self._workspaces.execute(workspace, field, path, _left(deadline))
+            config = self._config(task, f"m3-task-{job}", workspace.folder, _left(deadline))
+            outcome = outcome_of(await self._sandbox.run_agent(config, text))
+            if outcome.error is not None or not isinstance(task, CodeTask):
+                return outcome
+            return await self._open_drafts(task, workspace, branch, outcome)
         finally:
-            await self._finish(self._close(runtime, environment))
+            await self._finish(self._leave(task, workspace, branch))
 
-    async def _close(self, runtime: Runtime | None, environment: EnvironmentHandle) -> None:
-        """Stop the runtime, then release the sandbox. A failure of one step is logged."""
-        if runtime is not None:
-            try:
-                await runtime.stop()
-            except Exception as error:
-                _log.warning("the runtime did not stop: %s", error)
+    async def _open_drafts(
+        self, task: CodeTask, workspace: Workspace, branch: str, outcome: Outcome
+    ) -> Outcome:
+        """Open a draft pull request for each repository that the agent committed to."""
+        assert isinstance(outcome.result, dict)
+        response = outcome.result.get("response")
+        body = response[:MAX_BODY] if isinstance(response, str) else ""
+        pull_requests: list[dict[str, str]] = []
+        uncommitted: list[str] = []
+        for repository in task.repositories:
+            change = await self._workspaces.change(workspace, repository)
+            if change.uncommitted:
+                uncommitted.append(repository.name)
+            if change.commits == 0:
+                continue
+            link = await self._workspaces.open_draft(
+                workspace, repository, branch, change.title, body
+            )
+            pull_requests.append({"repository": repository.name, "branch": branch, "url": link})
+        return Outcome(
+            result={**outcome.result, "pull_requests": pull_requests, "uncommitted": uncommitted}
+        )
+
+    async def _leave(self, task: CodeTask | ReviewTask, workspace: Workspace, branch: str) -> None:
+        """Take the worktrees off the task's branch, and free the workspace for the next task."""
+        named = (
+            [repository.name for repository in task.repositories]
+            if isinstance(task, CodeTask)
+            else [task.repository]
+        )
         try:
-            await self._fabric.release_environment(environment)
-        except Exception as error:
-            _log.warning("the sandbox was not released, and may be left behind: %s", error)
+            for repository in named:
+                await self._workspaces.leave(workspace, repository, branch)
+        finally:
+            await self._workspaces.free(workspace)
 
-    async def _finish(self, closing: Coroutine[Any, Any, None]) -> None:
-        """Carry the closing through, even when the run is cancelled while it goes on."""
-        cleanup = asyncio.create_task(closing)
-        self._cleanups.add(cleanup)
-        cleanup.add_done_callback(self._cleanups.discard)
-        await asyncio.shield(cleanup)
+    async def _finish(self, leaving: Coroutine[Any, Any, None]) -> None:
+        """Carry the leaving through, even when the run is cancelled while it goes on."""
+        left = asyncio.create_task(leaving)
+        self._leaving.add(left)
+        left.add_done_callback(self._leaving.discard)
+        await asyncio.shield(left)
+
+
+def _left(deadline: datetime) -> float:
+    return (deadline - datetime.now(UTC)).total_seconds()
 
 
 def _listed(names: Mapping[str, object]) -> str:
