@@ -1,0 +1,117 @@
+/* Alternative themes of the console. A theme is a set of tokens on <html data-theme="...">;
+   the base theme "studio" lives in style.css and follows the system's light or dark mode.
+   Each theme here draws on one family of styles seen among node-based tools, and copies no
+   product's branding. A theme applies to any element with data-theme, so Preferences previews each one in place. */
+
+/* Studio: the base tokens of style.css, again here so a preview can show it inside another theme. */
+[data-theme="studio"] {
+  --bg: #f6f7f9; --panel: #fff; --ink: #1b1f24; --muted: #667080; --line: #e3e6ea; --accent: #3b5bdb;
+  --waiting: #a3abb6; --queued: #3b82c4; --leased: #d08a12; --finished: #2f9e5a; --delivered: #6b5bd6; --error: #d6453d;
+  --code: #f1f3f5;
+}
+@media (prefers-color-scheme: dark) {
+  [data-theme="studio"] {
+    --bg: #111418; --panel: #191d23; --ink: #e4e7eb; --muted: #8a94a3; --line: #2a3039; --accent: #7c95ff;
+    --waiting: #6b7380; --queued: #5aa2e0; --leased: #e7a73a; --finished: #4cc27a; --delivered: #9a8cf0; --error: #f0675f;
+    --code: #12161b;
+  }
+}
+
+/* Telemetry: deep navy, cyan signal, monospace labels. */
+[data-theme="telemetry"] {
+  --bar: #0ea5e9; /* the chart's bars: a darker step of queued, inside the dark lightness band */
+  color-scheme: dark;
+  --bg: #070b16; --panel: #0d1424; --ink: #d7e3f4; --muted: #6f84a3; --line: #1c2a44; --accent: #22d3ee;
+  --waiting: #475569; --queued: #38bdf8; --leased: #facc15; --finished: #34d399; --delivered: #a78bfa; --error: #fb7185;
+  --code: #060a13;
+  --font: "Inter", system-ui, sans-serif;
+  --mono: "JetBrains Mono", "IBM Plex Mono", ui-monospace, monospace;
+  --radius: 6px; --radius-sm: 4px; --pill: 4px;
+  --card-shadow: 0 0 0 1px #0f1a30, 0 8px 30px -12px #000;
+  --btn-bg: linear-gradient(180deg, #22d3ee, #0ea5c6); --btn-ink: #04121a;
+  --head-case: uppercase; --head-track: .08em;
+}
+[data-theme="telemetry"] h1 { font-family: var(--mono); font-size: 17px; }
+[data-theme="telemetry"] .badge { color: #04121a; }
+
+/* Ember: charcoal with a coral glow, rounded and warm. */
+[data-theme="ember"] {
+  --bar: #d97a3e; /* the chart's bars: a darker step of queued, inside the dark lightness band */
+  color-scheme: dark;
+  --bg: #141010; --panel: #1d1716; --ink: #f3e9e6; --muted: #a08f8a; --accent: #ff6b57;
+  --line: #352b28;
+  --waiting: #6e5f5b; --queued: #f5a35c; --leased: #ffcf5c; --finished: #7bd88f; --delivered: #c79bff; --error: #ff4d4f;
+  --code: #120e0d;
+  --radius: 14px; --radius-sm: 10px;
+  --card-shadow: 0 1px 0 #2a211f inset, 0 20px 40px -24px rgb(255 107 87 / .25);
+  --btn-bg: #ff6b57; --btn-ink: #1a0b08;
+}
+[data-theme="ember"] .rail { background: linear-gradient(180deg, #1d1716, #160f0e); }
+[data-theme="ember"] .badge { color: #1a0b08; }
+
+/* Neon: near-black glass panels, violet handles, teal call to action. */
+[data-theme="neon"] {
+  --bar: #3b82f6; /* the chart's bars: a darker step of queued, inside the dark lightness band */
+  color-scheme: dark;
+  --bg: #07070b; --panel: rgb(22 22 32 / .72); --ink: #ececf4; --muted: #8d8da6; --line: #2a2a3d; --accent: #a78bfa;
+  --waiting: #4b4b63; --queued: #60a5fa; --leased: #e879f9; --finished: #2dd4bf; --delivered: #a78bfa; --error: #f87171;
+  --code: rgb(10 10 16 / .8);
+  --radius: 16px; --radius-sm: 10px;
+  --card-shadow: 0 0 0 1px rgb(167 139 250 / .08), 0 30px 60px -30px rgb(167 139 250 / .35);
+  --btn-bg: linear-gradient(90deg, #5eead4, #a7f3d0); --btn-ink: #062b26;
+}
+[data-theme="neon"] body {
+  background: radial-gradient(circle at 70% -10%, rgb(124 58 237 / .25), transparent 40%), var(--bg);
+}
+[data-theme="neon"] .card, [data-theme="neon"] .rail { backdrop-filter: blur(12px); }
+[data-theme="neon"] .badge { color: #0b0b12; }
+
+/* Schematic: paper and ink, square corners, thick rules, hard offset shadows. */
+[data-theme="schematic"] {
+  color-scheme: light;
+  --bg: #f2f1ea; --panel: #fffefa; --ink: #111111; --muted: #5b5b55; --line: #111111; --accent: #1f4fff;
+  --waiting: #bdbdb4; --queued: #1f4fff; --leased: #ffb000; --finished: #00a86b; --delivered: #7a3cff; --error: #ff2e2e;
+  --code: #f7f6ef;
+  --font: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+  --mono: "IBM Plex Mono", "Courier New", ui-monospace, monospace;
+  --radius: 0; --radius-sm: 0; --pill: 0; --border: 2px;
+  --card-shadow: 5px 5px 0 #111;
+  --btn-bg: #111; --btn-ink: #fffefa;
+  --head-case: uppercase; --head-track: .18em; --head-weight: 700;
+}
+[data-theme="schematic"] .rail { border-right-width: 2px; }
+[data-theme="schematic"] .brand { font-family: var(--mono); letter-spacing: .3em; text-transform: uppercase; }
+[data-theme="schematic"] .badge { color: #111; border: 1.5px solid #111; }
+[data-theme="schematic"] .btn.ghost { border: 2px solid #111; }
+[data-theme="schematic"] th, [data-theme="schematic"] td { border-bottom-color: #d9d8cf; }
+
+/* Amber: cream paper, honey accent, soft rounded cards, a friendly desktop-app feel. */
+[data-theme="amber"] {
+  color-scheme: light;
+  --bg: #faf6ee; --panel: #ffffff; --ink: #2b2118; --muted: #8a7a68; --line: #eee4d4; --accent: #c2410c;
+  --waiting: #c9bba8; --queued: #2f80c9; --leased: #f2a516; --finished: #3f9d5b; --delivered: #8b5cf6; --error: #dc3c2c;
+  --code: #fbf8f2;
+  --font: "Nunito Sans", "Segoe UI", system-ui, sans-serif;
+  --radius: 18px; --radius-sm: 12px;
+  --card-shadow: 0 1px 2px rgb(80 50 10 / .06), 0 12px 32px -18px rgb(80 50 10 / .25);
+  --btn-bg: #f5b324; --btn-ink: #2b2118;
+}
+[data-theme="amber"] .rail { background: #fff8ea; }
+[data-theme="amber"] .btn:not(.ghost) { box-shadow: 0 3px 0 #c98a0b; font-weight: 700; }
+[data-theme="amber"] .nav a.on { box-shadow: inset 3px 0 #f5b324; }
+
+/* Clean: crisp white, electric blue, large type, faint dots: an enterprise SaaS look. */
+[data-theme="clean"] {
+  color-scheme: light;
+  --bg: #ffffff; --panel: #ffffff; --ink: #0b0f19; --muted: #667085; --line: #eaecf0; --accent: #155eef;
+  --waiting: #98a2b3; --queued: #155eef; --leased: #f79009; --finished: #12b76a; --delivered: #7a5af8; --error: #f04438;
+  --code: #f9fafb;
+  --font: "Inter", "Segoe UI", system-ui, sans-serif;
+  --radius: 12px; --radius-sm: 8px;
+  --card-shadow: 0 1px 2px rgb(16 24 40 / .05);
+  --head-weight: 700;
+}
+[data-theme="clean"] h1 { font-size: 26px; letter-spacing: -.02em; }
+[data-theme="clean"] .rail { background: #f9fafb; }
+[data-theme="clean"] .badge { font-weight: 600; }
+[data-theme="schematic"] .chart .grid { stroke: #d9d8cf; }

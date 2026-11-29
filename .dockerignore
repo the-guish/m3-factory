@@ -1,0 +1,9 @@
+# The images build from the repository's root, and take the components and the lockfile alone.
+*
+!pyproject.toml
+!uv.lock
+!.python-version
+!components/
+**/tests/
+**/__pycache__/
+**/*.egg-info/
