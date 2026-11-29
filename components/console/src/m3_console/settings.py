@@ -7,10 +7,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from m3_console.catalog import Catalog, CatalogError
 from m3_console.guard import host_name
 
-QUEUE_URL_ENV = "M3_FACTORY_CONSOLE_QUEUE_URL"
-TOKEN_FILE_ENV = "M3_FACTORY_CONSOLE_TOKEN_FILE"
+NEORC_URL_ENV = "M3_FACTORY_CONSOLE_NEORC_URL"
+NEORC_TOKEN_FILE_ENV = "M3_FACTORY_CONSOLE_NEORC_TOKEN_FILE"
+NEORC_UI_URL_ENV = "M3_FACTORY_CONSOLE_NEORC_UI_URL"
+CATALOG_FILE_ENV = "M3_FACTORY_CONSOLE_CATALOG_FILE"
 UI_DIR_ENV = "M3_FACTORY_CONSOLE_UI_DIR"
 ALLOWED_HOSTS_ENV = "M3_FACTORY_CONSOLE_ALLOWED_HOSTS"
 HOST_ENV = "M3_FACTORY_CONSOLE_HOST"
@@ -20,7 +23,7 @@ DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1", "::1")
 DEFAULT_HOST = "127.0.0.1"
 """This host alone: nobody signs in yet. The image listens on every interface instead."""
 DEFAULT_PORT = 8081
-"""The task queue takes 8080."""
+"""Beside neorc's manager, which takes 8420."""
 
 
 class SettingsError(RuntimeError):
@@ -29,16 +32,20 @@ class SettingsError(RuntimeError):
 
 @dataclass(frozen=True)
 class Settings:
-    """Where the task queue is, and the admin key the console calls it with.
+    """Where neorc's manager is, the token the console starts runs with, and the lists of
+    values of "+ Code Task".
 
-    Without ``queue_url`` the console still serves its UI, and ``POST /api/tasks`` answers
-    503.
+    Without ``neorc_url`` the console still serves its UI, and ``POST /api/code-tasks``
+    answers 503.
     """
 
-    queue_url: str | None = None
+    neorc_url: str | None = None
     # repr=False keeps the token out of logs and tracebacks.
-    queue_token: str | None = field(default=None, repr=False)
-    queue_timeout: float = 10.0
+    neorc_token: str | None = field(default=None, repr=False)
+    neorc_ui_url: str | None = None
+    """Where a person opens neorc's UI, for the link to a run. ``neorc_url`` without it."""
+    neorc_timeout: float = 10.0
+    catalog: Catalog = field(default_factory=Catalog)
     ui_dir: Path | None = None
     allowed_hosts: tuple[str, ...] = DEFAULT_ALLOWED_HOSTS
     """The host names a request may name in its ``Host`` header; ``*`` for any."""
@@ -46,29 +53,42 @@ class Settings:
     port: int = DEFAULT_PORT
 
     @property
-    def queue_configured(self) -> bool:
-        return bool(self.queue_url and self.queue_token)
+    def neorc_configured(self) -> bool:
+        return bool(self.neorc_url and self.neorc_token)
+
+    @property
+    def run_link_base(self) -> str | None:
+        """The address of neorc's UI, without a trailing slash."""
+        base = self.neorc_ui_url or self.neorc_url
+        return base.rstrip("/") if base else None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] = os.environ) -> Settings:
         """Read the settings from ``env``.
 
-        - ``M3_FACTORY_CONSOLE_QUEUE_URL``: the task queue's address, such as
-          ``http://task-queue:8080``.
-        - ``M3_FACTORY_CONSOLE_TOKEN_FILE``: a file holding the console's admin token, alone.
+        - ``M3_FACTORY_CONSOLE_NEORC_URL``: the address of neorc's manager, such as
+          ``http://neorc-manager:8420``.
+        - ``M3_FACTORY_CONSOLE_NEORC_TOKEN_FILE``: a file holding the console's neorc token,
+          alone, of the role ``neorc/external-trigger``.
+        - ``M3_FACTORY_CONSOLE_NEORC_UI_URL``: where people open neorc's UI, for the link to
+          a run; the manager's address by default.
+        - ``M3_FACTORY_CONSOLE_CATALOG_FILE``: the TOML file of the lists of values of
+          "+ Code Task": the repositories with their branches, the agents and their models.
         - ``M3_FACTORY_CONSOLE_UI_DIR``: another UI to serve, in place of the package's.
         - ``M3_FACTORY_CONSOLE_ALLOWED_HOSTS``: the host names the console answers to, split
           by commas, with any port dropped; ``localhost``, ``127.0.0.1`` and ``::1`` by default.
         - ``M3_FACTORY_CONSOLE_HOST`` and ``M3_FACTORY_CONSOLE_PORT``: where it listens;
           ``127.0.0.1`` and ``8081`` by default.
 
-        A task queue's address needs its token file, and the reverse.
+        The manager's address needs its token file, and the reverse.
         """
-        url = env.get(QUEUE_URL_ENV) or None
-        token_file = env.get(TOKEN_FILE_ENV) or None
+        url = env.get(NEORC_URL_ENV) or None
+        token_file = env.get(NEORC_TOKEN_FILE_ENV) or None
         if bool(url) != bool(token_file):
             given, missing = (
-                (QUEUE_URL_ENV, TOKEN_FILE_ENV) if url else (TOKEN_FILE_ENV, QUEUE_URL_ENV)
+                (NEORC_URL_ENV, NEORC_TOKEN_FILE_ENV)
+                if url
+                else (NEORC_TOKEN_FILE_ENV, NEORC_URL_ENV)
             )
             raise SettingsError(f"{given} is set and {missing} is not: set both, or neither")
         token = None
@@ -77,10 +97,18 @@ class Settings:
                 token = Path(token_file).read_text().strip()
             except OSError as e:
                 raise SettingsError(
-                    f"{TOKEN_FILE_ENV} names {token_file}, which cannot be read: {e.strerror}"
+                    f"{NEORC_TOKEN_FILE_ENV} names {token_file}, which cannot be read: {e.strerror}"
                 ) from None
             if not token:
-                raise SettingsError(f"{TOKEN_FILE_ENV} names {token_file}, which is empty")
+                raise SettingsError(f"{NEORC_TOKEN_FILE_ENV} names {token_file}, which is empty")
+        catalog = Catalog()
+        catalog_file = env.get(CATALOG_FILE_ENV) or None
+        if catalog_file:
+            try:
+                catalog = Catalog.from_file(Path(catalog_file))
+            except CatalogError as e:
+                raise SettingsError(f"{CATALOG_FILE_ENV}={catalog_file}: {e}") from None
+        ui_url = env.get(NEORC_UI_URL_ENV) or None
         ui_dir = env.get(UI_DIR_ENV) or None
         # Without ports: a port never decides (guard.allowed_names).
         hosts = tuple(
@@ -91,8 +119,10 @@ class Settings:
         if not port_text.isdigit() or not 0 < int(port_text) < 65536:
             raise SettingsError(f"{PORT_ENV}={port_text}: expected a port, from 1 to 65535")
         return cls(
-            queue_url=url.rstrip("/") if url else None,
-            queue_token=token,
+            neorc_url=url.rstrip("/") if url else None,
+            neorc_token=token,
+            neorc_ui_url=ui_url.rstrip("/") if ui_url else None,
+            catalog=catalog,
             ui_dir=Path(ui_dir) if ui_dir else None,
             allowed_hosts=hosts,
             host=env.get(HOST_ENV) or DEFAULT_HOST,

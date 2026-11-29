@@ -1,0 +1,8 @@
+# The sign-in configuration of the local neorc manager, as oneberth reads it. The manager's
+# public address is the one Compose publishes on this host.
+#
+# Without a provider nobody signs in to neorc's UI: the console, the scheduler and the worker
+# reach the manager with their tokens. To watch the runs in neorc's UI, add a provider and an
+# allow list, as neorc's README says ("Signing in with Google or Okta").
+[apps.neorc]
+public_url = "http://127.0.0.1:8420"

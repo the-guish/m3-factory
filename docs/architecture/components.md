@@ -1,127 +1,97 @@
 # Components
 
-m3-factory has six components, each built from a Dockerfile of its own. A component in Python
-uses Python 3.12 and `uv`.
+m3-factory has six components, each built from a Dockerfile of its own, and runs its tasks on
+neorc. A component in Python uses Python 3.12 and `uv`.
 
 | component | folder | language | role |
 |---|---|---|---|
-| task queue | `components/task-queue/` | Python, FastAPI | holds the tasks and their results |
-| worker | `components/worker/` | Python | runs up to `M3_FACTORY_WORKER_MAX_CONCURRENCY` tasks in parallel with NeMo Fabric, in an OpenShell sandbox that it keeps |
+| worker | `components/worker/`, `components/worker-neorc/` | Python | runs a task with NeMo Fabric, in an OpenShell sandbox that it keeps; the neorc worker runs it as a neorc task |
 | sandbox | `components/sandbox/` | a Dockerfile alone | the image of a worker's OpenShell sandbox, with the three harnesses |
 | tools | `components/tools/` | Python, FastAPI and MCP | serves operations to the agent, as MCP tools and as an HTTP API |
 | reverse proxy | `components/cred-proxy/`, `components/cred-authz/` | Envoy with Lua; Python for `cred-authz` | adds the credentials to the agent's requests |
-| console | `components/console/` | Python, FastAPI; HTML, CSS and JavaScript | submits tasks, and shows the queues, workers, tasks, results and logs to people |
+| console | `components/console/` | Python, FastAPI; HTML, CSS and JavaScript | starts code tasks from its lists of values, and shows the queues, workers, tasks, results and logs to people |
 
 The components share the library `m3-core`, with the models and the ports. Each port has adapters,
 in packages of their own ([ports-and-adapters.md](ports-and-adapters.md)).
+
+neorc holds the flows, their runs and the tasks of each run. Its manager and its scheduler run as
+neorc's own documentation says; m3-factory adds its flows, in `components/worker-neorc/flows/`,
+and its worker. m3-factory holds no queue service of its own.
 
 The local Docker Compose project is in `deploy/compose/`. The AWS deployment is in
 `deploy/aws/`, and [docs/deployment/aws/overview.md](../deployment/aws/overview.md) describes it.
 
 ```
-admin ──publish──► task queue ◄──claim / heartbeat / result── worker ──► openshell-gateway
-  ▲                    │                                         │              │
-  └───claim results────┘                                         │ Fabric       ▼
-                                                                 └──────► sandbox-<worker>
-                                                                           │ the harness
-                                                    tools ◄──cred-proxy ◄──┘
-                                                      └────►cred-proxy ──► Anthropic, OpenAI, GitHub
+person ──► console ──start a run──► neorc's manager ◄── neorc's scheduler
+                                          ▲
+                receive / claim / heartbeat / finish
+                                          │
+                                   neorc worker ──► openshell-gateway
+                                          │              │
+                                          │ Fabric       ▼
+                                          └──────► sandbox-<worker>
+                                                    │ the harness
+                             tools ◄──cred-proxy ◄──┘
+                               └────►cred-proxy ──► Anthropic, OpenAI, GitHub
 ```
 
-## Task queue
+## neorc
 
-The task queue is a FastAPI server. It holds the least code that the worker's loop needs.
-
-- The task queue keeps its tasks in PostgreSQL. `M3_QUEUE_DATABASE_URL` holds the database's URL.
-- The task queue reads libpq's variables without that URL. `PGHOST` and `PGPASSFILE` are two of
-  them.
-- The task queue creates its table as it starts. Replicas of the task queue share the database.
-- The task queue announces each queued task through a `Delivery`. The base delivery wakes the
-  long polls of `POST /tasks/claim`.
-
-### Endpoints
-
-| method and path | role | does |
-|---|---|---|
-| `POST /tasks` | `admin` | publishes a task, and returns its id |
-| `GET /tasks/{id}` | `admin` | reads the task: its inputs, its deadline, its state, and its outcome once its run has ended |
-| `POST /tasks/claim?wait=<seconds>` | `worker` | waits up to `wait` seconds for a task, and leases it; `204` when the wait ends empty |
-| `POST /tasks/{id}/claim` | `worker` | leases the task with this id; `409` when another worker holds it, or it has ended |
-| `POST /tasks/{id}/heartbeat?lease=<lease>` | `worker` | extends the lease; `409` when the task is no longer under it |
-| `POST /tasks/{id}/result?lease=<lease>` | `worker` | reports the result or the error of the task's run; `409` when the task is no longer under the lease |
-| `POST /results/claim?wait=<seconds>` | `admin` | waits up to `wait` seconds for a finished task, and hands over its result; `204` when the wait ends empty |
-| `POST /results/{id}/ack` | `admin` | acknowledges the task's result, which is handed over no more |
-
-- The server serves its OpenAPI spec at `/openapi.json`.
-- A task's id is a random UUID. The server makes the id when the task is published.
-- Both claims return the lease's id and its end, with the task's id, its inputs and its deadline.
-- `GET /tasks/{id}` returns `task`, `state` and `outcome`. The outcome is `null` until the task
-  has finished.
-- A read changes nothing. A read takes no lease, holds no result and acknowledges none, and a
-  delivered task reads the same as before.
-- A `wait` lasts 60 seconds at most. A claim without `wait` answers at once.
-- `POST /tasks/{id}/claim` serves the task sources that learn of a task elsewhere, such as SQS.
-
-### A task
-
-A task holds inputs and a deadline. The inputs are a JSON object, and each kind of task defines
-its own.
-
-A result holds a JSON value or an error, and one alone. The task queue stores the inputs and the
-result unread.
-
-| state | next |
-|---|---|
-| `queued` | `leased`, when a worker claims it |
-| `leased` | `finished`, when the worker reports a result; `queued`, when the lease lapses |
-| `finished` | `delivered`, when an admin acknowledges the result |
-
-- A lease lasts 60 seconds. The worker sends a heartbeat every 20 seconds.
-- A lapsed lease returns the task to the queue, and the delivery announces it again. Delivery is
-  at least once, so a task is safe to run twice.
-- A lease has an id of its own. A heartbeat and a result name their lease, and get `409` once the
-  lease has lapsed or another worker holds the task.
-- A task takes one result, from the worker that holds its lease. A task that no worker holds
-  takes none.
-- A task past its deadline finishes with the error `deadline`. A result that comes after the
-  deadline gets `409`.
-- A claimed result stays in the admin's hands for 60 seconds. The task queue hands it over again
-  after that, unless the admin acknowledged it, so an admin may get a result twice.
-- The server looks for lapsed leases and passed deadlines every second.
-
-### Roles
-
-The task queue has two fixed roles: `worker` and `admin`. Each role has the endpoints of the
-table alone.
-
-- A request carries a bearer token. The server reads the SHA-256 of each token, with its role,
-  from a file named by `M3_QUEUE_TOKENS_FILE`.
-- Each line of the file holds a role and a hash in hex. A role may have many tokens.
-- A hash appears once in the file. A hash on two lines stops the server at start.
-- A token without a known hash gets `401`. A token on another role's endpoint gets `403`.
-- The `admin` role reads the tasks, as the console does. A role that reads alone, such as
-  `viewer`, is still open ([components/console/README.md](../../components/console/README.md),
-  "Open").
+- The flow `m3_code_task` has one task: a code task, on the queue `m3-code`
+  (`components/worker-neorc/flows/m3_code_task.yaml`). `queues.toml` beside it declares the queue
+  as a worker queue.
+- The flow's inputs are the code task's, flat: `repository`, `base_branch`, `prompt`, `harness`,
+  `reasoning_effort` (empty for the harness's default), `model_provider`, `model` and `deadline`,
+  a datetime.
+- The console starts a run with a token of the role `neorc/external-trigger`, which starts runs
+  and reads nothing else. A person follows the run in neorc's UI.
+- `neorc flows upload components/worker-neorc/flows`, with a token of the role `neorc/ci`,
+  uploads the flow. A new version cancels the flow's active runs, as neorc does for any flow.
+- The neorc worker holds a token of the role `neorc/worker`, on the queue `m3-code`.
 
 ## Worker
 
-The worker takes tasks from the task queue and runs each one with NeMo Fabric, in an OpenShell
-sandbox that the worker keeps. Its loop has four steps.
+The worker runs each task with NeMo Fabric, in an OpenShell sandbox that the worker keeps. Its
+`Runner` is a library, and two loops call it.
 
-1. The worker takes a lease from its `TaskSource`. The base source long-polls `POST /tasks/claim`,
-   30 seconds at a time.
-2. The worker runs the task, and sends a heartbeat every third of the lease.
-3. The worker reports the result to `POST /tasks/{id}/result`, on the same host, under its lease.
+- **The neorc worker** (`components/worker-neorc/`) runs neorc's own loop on the queue
+  `m3-code`. Its handler `m3_tasks:code_task` builds a code task from the flow's inputs and hands
+  it to the `Runner`. neorc keeps the leases, the heartbeats and the startup checks. This is the
+  worker that m3-factory deploys.
+- **The worker alone** (`m3-worker`) runs the worker's own loop on a queue of your own, through
+  the adapters of the ports `TaskApi` and `TaskSource`. m3-factory ships no adapter of them.
+
+### The neorc worker
+
+- `m3-worker-neorc` runs `neorc worker start` with the code location `neorc-code/` and the queue
+  `m3-code`. It reads the worker's neorc token from `M3_NEORC_TOKEN_FILE`.
+- neorc's worker checks at start that the handler of each task on its queue imports, and takes
+  the task's inputs. A handler that does not fit stops the start.
+- A run's error fails the neorc task, with the error as the task's error. A result becomes the
+  task's result, and the run's output.
+- The run's id names the task's branch, `m3/task-<run id>`. A task that neorc runs twice pushes
+  over the branch of its first run.
+- neorc's worker runs one task at a time, so its runner keeps one workspace.
+- A refused token stops neorc's worker, and ends the task in hand: neorc's rule.
+
+### The worker alone
+
+The worker's own loop has four steps.
+
+1. The worker takes a lease from its `TaskSource`, 30 seconds of waiting at a time.
+2. The worker runs the task, and sends a heartbeat through the `TaskApi` every third of the lease.
+3. The worker reports the outcome through the `TaskApi`, under its lease.
 4. The worker polls again, while it holds fewer than `M3_FACTORY_WORKER_MAX_CONCURRENCY` tasks.
 
+- `M3_TASK_API` and `M3_TASK_SOURCE` name the adapters. Neither has a default, so the worker stops
+  at start until a package installs them and the variables name them.
 - The worker runs up to `M3_FACTORY_WORKER_MAX_CONCURRENCY` tasks in parallel. The variable
   defaults to 1.
-- A `401` or `403` stops the worker. A refused heartbeat also ends the tasks in hand.
-- A `409` or `404` on a heartbeat means a lost lease. The worker ends that task's run, reports
-  nothing for it, and frees its place.
+- An `AccessError` stops the worker. A refused heartbeat also ends the tasks in hand.
+- A `TaskStateError` or a `TaskNotFoundError` on a heartbeat means a lost lease. The worker ends
+  that task's run, reports nothing for it, and frees its place.
 - Another error is logged. A failed poll is tried again after one second.
-- A stop finishes the tasks in hand, and cuts an idle poll short. The task queue queues again at
-  once a task that it leased as the poll's client left.
+- A stop finishes the tasks in hand, and cuts an idle poll short.
 - An error message is cut to 64 KiB before the worker reports it.
 
 ### A run
@@ -133,11 +103,12 @@ The `Runner` runs a task. `M3_RUNNER` names the runner.
 | `fabric-openshell` | runs an agent's task with NeMo Fabric, in the worker's OpenShell sandbox; the default |
 | `receipt` | prints `task received` with the task's id, and reports the result `received` |
 
-- The `Runner` is a library function, apart from the loop. A neorc handler calls it too
+- The `Runner` is a library, apart from the loops. The neorc worker's handler calls it
   ([ports-and-adapters.md](ports-and-adapters.md), "The neorc worker").
 - The `receipt` runner stands in for a run where no OpenShell gateway is. The Compose project
   names it.
-- The worker closes its runner as it stops. The `fabric-openshell` runner then ends its sandbox.
+- The worker alone closes its runner as it stops. The `fabric-openshell` runner then ends its
+  sandbox. The neorc worker does not yet ("Open").
 
 The `fabric-openshell` runner takes seven steps for a task.
 
@@ -299,9 +270,11 @@ The worker reads its settings from variables:
 
 | variable | holds |
 |---|---|
-| `M3_FACTORY_WORKER_QUEUE_URL` | the task queue's address |
-| `M3_FACTORY_WORKER_TOKEN_FILE` | the file with the worker's token |
-| `M3_FACTORY_WORKER_MAX_CONCURRENCY` | the most tasks in parallel, and the most workspaces; 1 by default |
+| `NEORC_MANAGER_ADDRESS` | the neorc worker's: the address of neorc's manager |
+| `M3_NEORC_TOKEN_FILE` | the neorc worker's: the file with its neorc token |
+| `M3_NEORC_CODE_LOCATION`, `M3_NEORC_QUEUE` | the neorc worker's: its handlers, `/app/neorc-code` by default, and its queue, `m3-code` by default |
+| `M3_TASK_API`, `M3_TASK_SOURCE` | the worker alone's: the adapters of its queue, with no default |
+| `M3_FACTORY_WORKER_MAX_CONCURRENCY` | the worker alone's: the most tasks in parallel, and the most workspaces; 1 by default |
 | `M3_RUNNER` | the runner, `fabric-openshell` by default |
 | `M3_FABRIC_OPENSHELL_SETTINGS_FILE` | the file with the settings of the `fabric-openshell` runner |
 
@@ -472,7 +445,7 @@ worker alone reach `cred-authz`.
 
 - The token API takes the worker's bearer token. `cred-authz` reads the SHA-256 of each token,
   with its role, from the file named by `M3_AUTHZ_TOKENS_FILE`.
-- The file has the format of the task queue's, so one file serves both. A token without a known
+- Each line of the file holds a role and the SHA-256 of a token, in hex. A token without a known
   hash gets `401`, and a token of another role gets `403`.
 - `repositories` lists one repository or more. A repository is `owner/name` on github.com,
   without `.git`.
@@ -514,32 +487,35 @@ worker alone reach `cred-authz`.
 
 ## Console
 
-The console is the interface for people. It submits tasks, and shows the queues, the workers, the
-tasks, and each task's result and logs.
+The console is the interface for people. It starts code tasks, and shows the queues, the workers,
+the tasks, and each task's result and logs.
 
 - The console is a FastAPI service that serves the UI under `/ui/`, as neorc's manager does.
-- The console calls the task queue with one token, of the `admin` role. People sign in nowhere
-  yet.
-- Submit task takes a task's inputs, any JSON object, and a deadline, and publishes them with
-  `POST /tasks`.
-- The Task screen reads a task with `GET /tasks/{id}`. The screen reads it again until the task
-  has finished.
-- `M3_FACTORY_CONSOLE_QUEUE_URL` holds the task queue's address, and
-  `M3_FACTORY_CONSOLE_TOKEN_FILE` names the file with the admin's token.
-- The other screens show fixed data, until the task queue has endpoints that list tasks.
-  [components/console/README.md](../../components/console/README.md) lists them.
+- "+ Code Task" offers the console's lists of values: the repositories with their branches, the
+  agents with their efforts and models, and the time limits. A TOML file holds them,
+  `M3_FACTORY_CONSOLE_CATALOG_FILE`.
+- The person picks a repository, its starting branch, an agent, a model and an effort, writes the
+  task's description, and picks a time limit.
+- The console's backend checks each value against its lists, and starts a run of the neorc flow
+  `m3_code_task` with `POST /neorc/flows/m3_code_task/runs`. The run's deadline is the time limit
+  from now.
+- The console answers with the run's id, its branch and the link to the run in neorc's UI.
+- `M3_FACTORY_CONSOLE_NEORC_URL` holds the manager's address, and
+  `M3_FACTORY_CONSOLE_NEORC_TOKEN_FILE` names the file with the console's neorc token, of the role
+  `neorc/external-trigger`. People sign in nowhere yet.
+- The other screens show fixed data. [components/console/README.md](../../components/console/README.md)
+  lists them.
 
 ## Folders
 
 ```
 components/
   core/         pyproject.toml, src/: m3-core, the models and the ports
-  task-queue/   Dockerfile, pyproject.toml, src/
-  worker/       Dockerfile, pyproject.toml, src/
-  worker-neorc/ Dockerfile, neorc-code/
+  worker/       Dockerfile, pyproject.toml, src/: the runners, and the worker alone's loop
+  worker-neorc/ Dockerfile, pyproject.toml, src/, neorc-code/: the handlers, flows/: the flow
   adapters/
-    redis/      pyproject.toml, src/: m3-redis
-    sqs/        pyproject.toml, src/: m3-sqs
+    redis/      pyproject.toml, src/: m3-redis, the worker alone on Redis, to come
+    sqs/        pyproject.toml, src/: m3-sqs, the worker alone on SQS, to come
     aws-secrets/ pyproject.toml, src/: m3-aws-secrets
   sandbox/      Dockerfile
   tools/        Dockerfile, pyproject.toml, src/
@@ -547,39 +523,50 @@ components/
   cred-authz/   Dockerfile, pyproject.toml, src/
   console/      Dockerfile, pyproject.toml, src/: the console, with its UI in src/m3_console/static/
 deploy/
-  compose/      compose.yaml, a script for the local secrets, the OpenShell gateway's
-                configuration, a script for a local CA
-  aws/          the EKS manifests, and images/: the AWS images of the task queue, the worker
-                and cred-authz
+  compose/      compose.yaml, the console's catalog, neorc/: neorc's image and its setup
+  aws/          the EKS manifests, and images/: the AWS images of the worker and cred-authz
   openshell/    the provider profile of a sandbox's token, for the gateway of any deployment
 docs/
   architecture/
   deployment/aws/
-tests/          the tests of the worker with the task queue and with cred-authz, e2e/: a task
-                through the images, proxy/: a task's credentials through cred-proxy and
-                cred-authz, and browser/: a person in the console, in a browser
+tests/          the tests of the console with neorc and of the worker with cred-authz, e2e/: a
+                code task through the images, proxy/: a task's credentials through cred-proxy
+                and cred-authz, and browser/: a person in the console, in a browser
 pyproject.toml  the uv workspace of the Python packages, with uv.lock
 ```
 
 ## Local Docker Compose
 
-`deploy/compose/compose.yaml` runs every component on one host. The OpenShell gateway runs there
-with its `docker` compute driver, and starts each sandbox as a container.
+`deploy/compose/compose.yaml` runs neorc and m3-factory on one host.
 
-- The gateway mounts the Docker socket. The socket gives the gateway root on the host.
-- A script in `deploy/compose/` makes a local CA and the certificates of `cred-proxy`,
-  `cred-authz` and the tools server.
-- `make-secrets.sh` makes the admin's and the worker's tokens and the database's password. The
-  files stay next to `compose.yaml`, out of git.
-- The Compose project runs the task queue, its PostgreSQL and a worker for now. The worker has
-  the `receipt` runner there. The other components join as they are built.
+| service | runs |
+|---|---|
+| `neorc-manager` | neorc's manager, on a SQLite file in the volume `neorc`, at `http://127.0.0.1:8420` |
+| `neorc-setup` | once: declares the queue `m3-code`, makes a token per process, uploads the flows |
+| `neorc-scheduler` | neorc's scheduler |
+| `worker` | the neorc worker, with the `receipt` runner |
+| `console` | the console, with `deploy/compose/catalog.toml`, at `http://127.0.0.1:8081` |
+
+- The tokens stay in the volume, under `/data/tokens/`. A second `up` keeps them.
+- The manager's sign-in configuration names no provider, so nobody signs in to neorc's UI. The
+  processes reach the manager with their tokens. `deploy/compose/neorc/oneberth.toml` takes a
+  provider to open the UI.
+- The worker has the `receipt` runner until an OpenShell gateway joins the project.
+- The image `m3-worker-neorc` starts from `m3-worker`, which Compose does not build.
 
 ## Open
 
 - **The sandbox's network in Compose.** OpenShell's `docker` driver runs the workload with no
   network, through the supervisor. The way the supervisor reaches the Compose network needs a
   first run.
-- **Results' lifetime.** The task queue keeps a delivered result. A cleanup comes later.
+- **Results' lifetime.** neorc keeps every run. A cleanup is neorc's.
+- **The neorc worker's runner.** neorc's worker stops its process without calling the
+  handlers' code, so the `fabric-openshell` runner leaves its sandbox and its provider on the
+  gateway. A hook for neorc's stop would call `close_runner`.
+- **One task per neorc worker.** neorc's worker runs one task at a time. More tasks at once take
+  more workers, and each keeps its own sandbox.
+- **A run's state in the console.** The console's token starts runs and reads none. The console
+  links to the run in neorc's UI; a token that reads runs would show the run's state in place.
 - **Effort on OpenCode.** OpenCode sets its reasoning through a model's variant. Fabric's
   OpenCode adapter exposes no variant yet.
 - **A first task on a gateway.** No task has run on an OpenShell gateway yet. A first run

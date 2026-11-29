@@ -1,0 +1,38 @@
+"""The handlers of m3-factory's neorc flows, in the code location of the neorc worker.
+
+neorc runs a function defined in its code location alone, so each handler is defined here, and
+calls m3-factory's code from its body. The flows in ``../flows/`` name them by import path:
+``m3_tasks:code_task``.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from m3_worker_neorc import run_code_task
+
+
+async def code_task(
+    run_id: str,
+    repository: str,
+    base_branch: str,
+    prompt: str,
+    harness: str,
+    reasoning_effort: str,
+    model_provider: str,
+    model: str,
+    deadline: datetime,
+) -> Any:
+    """The one task of the flow ``m3_code_task``: an agent's change, in draft pull requests."""
+    return await run_code_task(
+        run_id=run_id,
+        repository=repository,
+        base_branch=base_branch,
+        prompt=prompt,
+        harness=harness,
+        reasoning_effort=reasoning_effort,
+        model_provider=model_provider,
+        model=model,
+        deadline=deadline,
+    )

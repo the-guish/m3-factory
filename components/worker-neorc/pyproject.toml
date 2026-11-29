@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "m3-worker-neorc"
+version = "0.1.0"
+description = "m3-factory's neorc worker: neorc's loop, with m3-factory's runner as a handler"
+requires-python = ">=3.12"
+classifiers = ["Private :: Do Not Upload"]
+dependencies = [
+    "m3-core",
+    "m3-worker",
+    # neorc's worker command and its HTTP client of the manager. The root pyproject.toml pins
+    # the commit of neorc that uv builds.
+    "neorc[http]",
+    "neorc-core",
+]
+
+[project.scripts]
+m3-worker-neorc = "m3_worker_neorc.__main__:main"
+
+# The package holds what the handler calls. The handler itself lives in the code location,
+# neorc-code/, since neorc runs a function defined there alone.
+[tool.hatch.build.targets.wheel]
+packages = ["src/m3_worker_neorc"]

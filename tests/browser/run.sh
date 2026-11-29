@@ -1,7 +1,7 @@
 #!/bin/sh
-# A person's journey in the console, in a real browser: the person submits a task on the Submit
-# task screen, and sees its result on the task's page. It runs the local Compose project: the
-# task queue, its PostgreSQL, a worker and the console.
+# A person's journey in the console, in a real browser: the person starts a code task on the
+# "+ Code Task" screen, and the neorc worker runs it. It runs the local Compose project: neorc's
+# manager and scheduler, the neorc worker and the console.
 #
 #     tests/browser/run.sh
 #
@@ -9,18 +9,19 @@
 #
 #     uv sync && uv run playwright install chromium
 #
-# The script's arguments go to pytest, such as --headed or --tracing retain-on-failure. Three
-# variables change the run:
+# The script's arguments go to pytest, such as --headed or --tracing retain-on-failure. Variables
+# change the run:
 #
-#     M3_QUEUE_PORT        the host's port for the task queue, 28080 by default
+#     M3_NEORC_PORT        the host's port for neorc's manager, 28420 by default
 #     M3_CONSOLE_PORT      the host's port for the console, 28081 by default
 #     M3_E2E_BUILD_ARGS    more arguments for `docker build`, such as --build-context
+#     M3_E2E_NO_BUILD      1 to run the images already built, under their tags
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$root"
 
-export M3_QUEUE_PORT="${M3_QUEUE_PORT:-28080}"
+export M3_NEORC_PORT="${M3_NEORC_PORT:-28420}"
 export M3_CONSOLE_PORT="${M3_CONSOLE_PORT:-28081}"
 console="http://127.0.0.1:$M3_CONSOLE_PORT"
 
@@ -47,16 +48,23 @@ finish() {
 trap finish EXIT
 
 step 'build the images'
-# shellcheck disable=SC2086  # the extra arguments split on purpose
-docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f components/task-queue/Dockerfile -t m3-task-queue .
-# shellcheck disable=SC2086
-docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f components/worker/Dockerfile -t m3-worker .
-# shellcheck disable=SC2086
-docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f components/console/Dockerfile -t m3-console .
+if [ "${M3_E2E_NO_BUILD:-}" != 1 ]; then
+    # shellcheck disable=SC2086  # the extra arguments split on purpose
+    docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f deploy/compose/neorc/Dockerfile -t m3-neorc .
+    # shellcheck disable=SC2086
+    docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f components/worker/Dockerfile -t m3-worker .
+    # shellcheck disable=SC2086
+    docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f components/worker-neorc/Dockerfile \
+        -t m3-worker-neorc .
+    # shellcheck disable=SC2086
+    docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f components/console/Dockerfile -t m3-console .
+fi
 
-step 'start the task queue, its PostgreSQL, a worker and the console'
-deploy/compose/make-secrets.sh
+step "start neorc's manager and scheduler, the neorc worker and the console"
 compose up --detach --no-build --wait
 
-step 'a person submits a task in the browser, and sees its result'
-uv run pytest tests/browser/browser_journey.py --base-url "$console" "$@"
+step 'a person starts a code task in the browser, and the worker runs it'
+# The scheduler's token reads runs: the test checks the run's end with it.
+M3_NEORC_TOKEN=$(compose exec -T neorc-manager cat /data/tokens/scheduler) \
+    M3_NEORC_URL="http://127.0.0.1:$M3_NEORC_PORT" \
+    uv run pytest tests/browser/browser_journey.py --base-url "$console" "$@"

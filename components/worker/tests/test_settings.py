@@ -7,9 +7,8 @@ from pathlib import Path
 import pytest
 from fabric_testing import settings_file
 
-from m3_core import Runner, adapters
-from m3_worker.__main__ import max_concurrency
-from m3_worker.api import M3TaskApi
+from m3_core import AdapterNotFoundError, Runner, TaskApi, TaskSource, adapters
+from m3_worker.__main__ import main, max_concurrency
 from m3_worker.fabric import FabricOpenShellRunner
 from m3_worker.runner import ReceiptRunner
 from m3_worker.settings import SETTINGS_VARIABLE
@@ -30,32 +29,19 @@ def test_a_wrong_concurrency_stops_the_start(value: str) -> None:
         max_concurrency({"M3_FACTORY_WORKER_MAX_CONCURRENCY": value})
 
 
-async def test_the_task_api_reads_its_address_and_its_tokens_file(tmp_path: Path) -> None:
-    token = tmp_path / "token"
-    token.write_text("the-worker-token\n")
-    api = M3TaskApi.from_env(
-        {
-            "M3_FACTORY_WORKER_QUEUE_URL": "http://task-queue:8080",
-            "M3_FACTORY_WORKER_TOKEN_FILE": str(token),
-        }
-    )
-    try:
-        assert str(api._http.base_url) == "http://task-queue:8080"
-        assert api._http.headers["authorization"] == "Bearer the-worker-token"
-    finally:
-        await api.close()
+def test_the_worker_installs_no_adapter_of_a_queue() -> None:
+    for port, variable in ((TaskApi, "M3_TASK_API"), (TaskSource, "M3_TASK_SOURCE")):
+        with pytest.raises(AdapterNotFoundError, match=f"{variable} names no"):
+            adapters.load(port, {})
 
 
-@pytest.mark.parametrize(
-    ("environ", "missing"),
-    [
-        ({}, "M3_FACTORY_WORKER_QUEUE_URL"),
-        ({"M3_FACTORY_WORKER_QUEUE_URL": "http://task-queue:8080"}, "M3_FACTORY_WORKER_TOKEN_FILE"),
-    ],
-)
-def test_a_missing_variable_stops_the_start(environ: dict[str, str], missing: str) -> None:
-    with pytest.raises(SystemExit, match=missing):
-        M3TaskApi.from_env(environ)
+def test_the_worker_alone_stops_at_start_without_a_queues_adapter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("M3_TASK_API", raising=False)
+    monkeypatch.setenv("M3_RUNNER", "receipt")
+    with pytest.raises(SystemExit, match="m3-worker: M3_TASK_API names no TaskApi adapter"):
+        main()
 
 
 def test_the_worker_installs_both_runners(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

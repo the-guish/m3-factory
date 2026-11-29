@@ -1,0 +1,101 @@
+"""The console's client of neorc's manager: one token, of the role ``neorc/external-trigger``.
+
+That role starts runs of any flow, and reads nothing but the run it gets back. The console
+starts the runs of the flow ``m3_code_task``, and a person follows a run in neorc's UI.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import quote
+
+import httpx
+
+log = logging.getLogger(__name__)
+
+API_PREFIX = "/neorc"
+"""Where the manager serves its API, under its address."""
+
+
+class NeorcError(Exception):
+    """The manager did not start the run. ``status`` is what the console answers."""
+
+    def __init__(self, status: int, detail: Any) -> None:
+        super().__init__(detail)
+        self.status = status
+        self.detail = detail
+
+
+@dataclass(frozen=True)
+class StartedRun:
+    id: str
+    flow: str
+    status: str
+
+
+class NeorcManager:
+    """The manager's ``POST /neorc/flows/{name}/runs``, as the console calls it."""
+
+    def __init__(self, client: httpx.AsyncClient) -> None:
+        self._client = client
+
+    async def start_run(self, flow: str, inputs: dict[str, Any]) -> StartedRun:
+        """Start a run of the latest version of ``flow`` with ``inputs``, and return it.
+
+        - A ``401`` or a ``403`` refuses the console's token, and a ``404`` says the manager
+          holds no such flow. The person can do nothing about either, so the console answers
+          ``502`` and logs it.
+        - A ``400`` or a ``422`` refuses the inputs: the flow and the console do not agree.
+          The console answers ``502`` with the manager's detail.
+        - An unreachable manager, a ``5xx`` or an answer without a run gives ``502``; a
+          timeout gives ``504``.
+        """
+        path = f"{API_PREFIX}/flows/{quote(flow, safe='')}/runs"
+        try:
+            res = await self._client.post(path, json={"inputs": inputs})
+        except httpx.TimeoutException:
+            log.warning("neorc's manager did not answer in time")
+            raise NeorcError(504, "neorc's manager did not answer in time.") from None
+        except httpx.HTTPError as e:
+            log.warning("neorc's manager is not reachable: %s", e)
+            raise NeorcError(502, "neorc's manager is not reachable.") from None
+
+        if res.status_code in (401, 403):
+            log.error("neorc's manager refused the console's token: %s", res.status_code)
+            raise NeorcError(502, "neorc's manager refused the console's token.")
+        if res.status_code == 404:
+            log.error("neorc's manager holds no flow %s: %s", flow, res.text[:500])
+            raise NeorcError(
+                502,
+                f"neorc's manager holds no flow {flow}: upload components/worker-neorc/flows.",
+            )
+        if 400 <= res.status_code < 500:
+            detail = _detail(res)
+            log.error("neorc's manager refused the run's inputs: %s", detail)
+            raise NeorcError(502, f"neorc's manager refused the run: {detail}")
+        if not res.is_success:
+            log.warning("neorc's manager failed: %s %s", res.status_code, res.text[:500])
+            raise NeorcError(502, f"neorc's manager failed with {res.status_code}.")
+
+        try:
+            body = res.json()
+        except ValueError:
+            body = None
+        run_id = body.get("id") if isinstance(body, dict) else None
+        if not isinstance(run_id, str) or not run_id:
+            log.warning("neorc's manager answered without a run: %s", res.text[:500])
+            raise NeorcError(502, "neorc's manager answered without a run.")
+        assert isinstance(body, dict)
+        return StartedRun(
+            id=run_id, flow=str(body.get("flow", flow)), status=str(body.get("status", ""))
+        )
+
+
+def _detail(res: httpx.Response) -> Any:
+    try:
+        body = res.json()
+    except ValueError:
+        return res.text[:2000] or None
+    return body.get("detail", body) if isinstance(body, dict) else body

@@ -92,16 +92,12 @@ def test_no_inline_handler_or_style_attribute(path: Path) -> None:
     assert not re.search(r"""\sstyle\s*=\s*["']""", text), "a style attribute"
 
 
-def test_the_task_screen_keeps_its_hooks_for_a_browser_test() -> None:
-    """README.md, "Screens": the hooks of a real task's state and result."""
+def test_the_code_task_screen_keeps_its_hooks_for_a_browser_test() -> None:
+    """README.md, "Screens": the hook of a started run, and the menu's entry."""
     script = (STATIC / "app.js").read_text()
+    index = (STATIC / "index.html").read_text()
 
-    for hook in (
-        'data-testid="task-state"',
-        'data-testid="task-result"',
-        "data-state=",
-        "data-outcome=",
-    ):
-        assert hook in script
-    for outcome in ("pending", "result", "error"):
-        assert f'data-outcome="{outcome}"' in script
+    assert 'data-testid="run-started"' in script
+    assert "data-run-id=" in script
+    assert '<a href="#/code-task" data-top="code-task">' in index
+    assert "+ Code Task</a>" in index

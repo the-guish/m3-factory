@@ -4,8 +4,7 @@ Each line of the file holds a role and the SHA-256 of a token, in hex:
 
     worker 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
 
-A line that opens with `#` is a comment. The task queue reads the same format, so one file
-serves both.
+A line that opens with `#` is a comment.
 """
 
 from __future__ import annotations

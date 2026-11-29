@@ -3,50 +3,61 @@
 from __future__ import annotations
 
 import json
-import re
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from datetime import UTC
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
-from pydantic import AwareDatetime, BaseModel, ConfigDict, JsonValue, ValidationError
+from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError
 from starlette.responses import Response
 
+from m3_console.catalog import Catalog
 from m3_console.guard import allowed_names, host_refusal, read_refusal, write_refusal
-from m3_console.queue import QueueError, TaskQueue
+from m3_console.neorc import NeorcError, NeorcManager
 from m3_console.settings import Settings
 from m3_console.ui import STATIC, mount_ui
-from m3_core import Task, TaskRecord
 
-MAX_TASK_BYTES = 1024 * 1024
-"""The largest task the console takes: 1 MiB of JSON."""
+CODE_TASK_FLOW = "m3_code_task"
+"""The neorc flow of a code task: components/worker-neorc/flows/m3_code_task.yaml."""
 
-TASK_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-"""A task's id: a UUID in lower case, as the task queue makes it. The id goes into the path of
-a call made with the admin token, so the console takes nothing else."""
+MAX_BODY_BYTES = 1024 * 1024
+"""The largest request the console takes: 1 MiB of JSON."""
 
 MAX_DEPTH = 64
-"""The deepest a task's JSON may nest, counting the task's own object. Deeper JSON would run
-the parser and the validators out of stack: the console refuses it before it parses."""
+"""The deepest a request's JSON may nest, counting its own object. Deeper JSON would run the
+parser and the validators out of stack: the console refuses it before it parses."""
+
+MAX_PROMPT_CHARACTERS = 100_000
+"""The longest description of a code task."""
+
+_Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
-class NewTask(BaseModel):
-    """A task to publish: its inputs, any JSON object, and the time by which it must end.
-
-    The kinds of task are not settled yet, so the console reads nothing in the inputs. The
-    task queue stores them unread, and the code that runs the task reads them.
-    """
+class NewCodeTask(BaseModel):
+    """A code task, as a person chooses it in "+ Code Task": every value from the catalog's
+    lists but the description."""
 
     model_config = ConfigDict(extra="forbid")
 
-    inputs: dict[str, JsonValue]
-    deadline: AwareDatetime
+    repository: _Text
+    base_branch: _Text
+    prompt: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_PROMPT_CHARACTERS),
+    ]
+    """The task's description: what the agent is to change."""
+    harness: _Text
+    model_provider: _Text
+    model: _Text
+    reasoning_effort: Annotated[str, StringConstraints(strip_whitespace=True)] = ""
+    """One of the agent's efforts, or empty for the harness's default."""
+    time_limit_minutes: int
 
 
 CONTENT_SECURITY_POLICY = (
@@ -70,32 +81,33 @@ def create_app(
     *,
     ui: bool | Path = True,
     transport: httpx.AsyncBaseTransport | None = None,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> FastAPI:
     """The console's ASGI app.
 
     ``ui`` is ``True`` for the UI in the package or in ``settings.ui_dir``, a folder for
-    another one, or ``False`` for the API alone. ``transport`` replaces the network to the
-    task queue, for tests.
+    another one, or ``False`` for the API alone. ``transport`` replaces the network to neorc's
+    manager, and ``clock`` the time a deadline starts from, for tests.
     """
     settings = settings or Settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        if not settings.queue_configured:
-            app.state.queue = None
+        if not settings.neorc_configured:
+            app.state.neorc = None
             yield
             return
         async with httpx.AsyncClient(
-            base_url=settings.queue_url or "",
-            headers={"authorization": f"Bearer {settings.queue_token}"},
-            timeout=settings.queue_timeout,
+            base_url=settings.neorc_url or "",
+            headers={"authorization": f"Bearer {settings.neorc_token}"},
+            timeout=settings.neorc_timeout,
             transport=transport,
         ) as client:
-            app.state.queue = TaskQueue(client)
+            app.state.neorc = NeorcManager(client)
             yield
 
     # No docs pages: FastAPI's load Swagger UI from a CDN, with inline script, on the origin of
-    # the admin token's API. The task queue turns them off too. The spec stays.
+    # the console's token. The spec stays.
     app = FastAPI(
         title="m3-factory console",
         lifespan=lifespan,
@@ -104,6 +116,7 @@ def create_app(
         openapi_url="/api/openapi.json",
     )
     allowed_hosts = allowed_names(settings.allowed_hosts)
+    catalog = settings.catalog
 
     @app.middleware("http")
     async def guard_and_headers(
@@ -120,78 +133,91 @@ def create_app(
 
     @app.get("/health", tags=["service"])
     async def health() -> dict[str, str]:
-        """The service answers. It says nothing of the task queue."""
+        """The service answers. It says nothing of neorc's manager."""
         return {"status": "ok"}
 
     @app.get("/api/config", tags=["console"])
     async def config() -> dict[str, Any]:
         """What the UI needs to know of the service."""
-        return {"queue_configured": settings.queue_configured}
+        return {
+            "neorc_configured": settings.neorc_configured,
+            "catalog_configured": catalog.configured,
+        }
+
+    @app.get(
+        "/api/code-task/options",
+        tags=["console"],
+        responses={403: {"description": "The read comes from another site."}},
+    )
+    async def code_task_options(request: Request) -> dict[str, Any]:
+        """The lists of values of "+ Code Task": the repositories with their branches, the
+        agents with their efforts and models, and the time limits in minutes."""
+        refused = read_refusal(request, allowed_hosts)
+        if refused:
+            raise HTTPException(*refused)
+        return catalog.options()
 
     @app.post(
-        "/api/tasks",
+        "/api/code-tasks",
         status_code=201,
         tags=["console"],
         openapi_extra={
             "requestBody": {
                 "required": True,
-                "content": {"application/json": {"schema": NewTask.model_json_schema()}},
+                "content": {"application/json": {"schema": NewCodeTask.model_json_schema()}},
             }
         },
         responses={
             403: {"description": "The write comes from another site."},
-            413: {"description": "The task is larger than 1 MiB."},
+            413: {"description": "The body is larger than 1 MiB."},
             415: {"description": "The body is not sent as application/json."},
-            422: {"description": "The body is not a task, or the task queue refused it."},
-            502: {"description": "The task queue failed, or refused the console's token."},
-            503: {"description": "No task queue is configured."},
-            504: {"description": "The task queue did not answer in time."},
+            422: {"description": "The body is not a code task, or names a value off the lists."},
+            502: {"description": "neorc's manager failed, or refused the console's token."},
+            503: {"description": "No neorc manager is configured."},
+            504: {"description": "neorc's manager did not answer in time."},
         },
     )
-    async def submit(request: Request) -> JSONResponse:
-        """Publish a task with the task queue's ``POST /tasks``, and return its id.
+    async def start_code_task(request: Request) -> JSONResponse:
+        """Start a run of the neorc flow ``m3_code_task`` with the code task, and return it.
 
-        The body is a ``NewTask`` of at most 1 MiB. The console checks it as the task queue
-        does, with ``m3_core.Task``, so a refusal names the field before any call.
+        The body is a ``NewCodeTask``. Each value but the description comes from the lists of
+        ``GET /api/code-task/options``, and the console refuses another before any call. The
+        run's deadline is the time limit from now.
         """
         refused = write_refusal(request, allowed_hosts)
         if refused:
             raise HTTPException(*refused)
-        task = _task(await _json_object(request))
-        queue = _configured(request)
+        task = _code_task(await _json_object(request), catalog)
+        neorc = _configured(request)
+        deadline = (clock() + timedelta(minutes=task.time_limit_minutes)).astimezone(UTC)
+        inputs = {
+            "repository": task.repository,
+            "base_branch": task.base_branch,
+            "prompt": task.prompt,
+            "harness": task.harness,
+            "reasoning_effort": task.reasoning_effort,
+            "model_provider": task.model_provider,
+            "model": task.model,
+            # neorc's form of a datetime, which its handler receives as a datetime.
+            "deadline": {"$datetime": deadline.isoformat()},
+        }
         try:
-            task_id = await queue.publish(task)
-        except QueueError as e:
+            run = await neorc.start_run(CODE_TASK_FLOW, inputs)
+        except NeorcError as e:
             raise HTTPException(e.status, e.detail) from None
-        return JSONResponse({"id": task_id}, status_code=201)
-
-    @app.get(
-        "/api/tasks/{task_id}",
-        tags=["console"],
-        responses={
-            403: {"description": "The read comes from another site."},
-            404: {"description": "No task has this id."},
-            502: {"description": "The task queue failed, or refused the console's token."},
-            503: {"description": "No task queue is configured."},
-            504: {"description": "The task queue did not answer in time."},
-        },
-    )
-    async def read_task(task_id: str, request: Request) -> TaskRecord:
-        """Read the task with the task queue's ``GET /tasks/{id}``: its inputs, its deadline,
-        its state, and its outcome once its run has ended.
-
-        A task's id is a UUID in lower case; the console refuses any other id before any call.
-        """
-        refused = read_refusal(request, allowed_hosts)
-        if refused:
-            raise HTTPException(*refused)
-        if not TASK_ID.fullmatch(task_id):
-            raise HTTPException(404, "No task has this id: a task's id is a UUID.")
-        queue = _configured(request)
-        try:
-            return await queue.read(task_id)
-        except QueueError as e:
-            raise HTTPException(e.status, e.detail) from None
+        base = settings.run_link_base
+        return JSONResponse(
+            {
+                "run_id": run.id,
+                "flow": run.flow,
+                "status": run.status,
+                "deadline": deadline.isoformat().replace("+00:00", "Z"),
+                # The worker names the task's branch after the run.
+                "branch": f"m3/task-{run.id}",
+                "run_url": f"{base}/ui/#/neorc/runs/{run.id}" if base else None,
+            },
+            status_code=201,
+        )
 
     if ui:
         directory = ui if isinstance(ui, Path) else settings.ui_dir or STATIC
@@ -199,30 +225,62 @@ def create_app(
     return app
 
 
-def _configured(request: Request) -> TaskQueue:
-    queue: TaskQueue | None = request.app.state.queue
-    if queue is None:
+def _configured(request: Request) -> NeorcManager:
+    neorc: NeorcManager | None = request.app.state.neorc
+    if neorc is None:
         raise HTTPException(
             503,
-            "No task queue is configured: set M3_FACTORY_CONSOLE_QUEUE_URL and "
-            "M3_FACTORY_CONSOLE_TOKEN_FILE.",
+            "No neorc manager is configured: set M3_FACTORY_CONSOLE_NEORC_URL and "
+            "M3_FACTORY_CONSOLE_NEORC_TOKEN_FILE.",
         )
-    return queue
+    return neorc
+
+
+def _refused(field: str, message: str) -> HTTPException:
+    """A refusal of one field, in FastAPI's form, which the UI reads."""
+    return HTTPException(422, [{"loc": [field], "msg": message, "type": "value_error"}])
+
+
+def _code_task(body: dict[str, Any], catalog: Catalog) -> NewCodeTask:
+    """The code task in ``body``, once each value is on the catalog's lists."""
+    try:
+        task = NewCodeTask.model_validate(body)
+    except ValidationError as e:
+        # Without the input: it may hold what JSON cannot carry, such as NaN.
+        errors = e.errors(include_url=False, include_context=False, include_input=False)
+        raise HTTPException(422, jsonable_encoder(errors)) from None
+    repository = catalog.repository(task.repository)
+    if repository is None:
+        raise _refused("repository", "This repository is not on the console's list.")
+    if task.base_branch not in repository.branches:
+        raise _refused("base_branch", f"This branch is not on the list of {repository.name}.")
+    agent = catalog.agent(task.harness)
+    if agent is None:
+        raise _refused("harness", "This agent is not on the console's list.")
+    if not any(m.provider == task.model_provider and m.model == task.model for m in agent.models):
+        raise _refused("model", f"This model is not on the list of {agent.label or agent.harness}.")
+    if task.reasoning_effort and task.reasoning_effort not in agent.efforts:
+        raise _refused(
+            "reasoning_effort", f"This effort is not one of {agent.label or agent.harness}'s."
+        )
+    if task.time_limit_minutes not in catalog.time_limits:
+        raise _refused("time_limit_minutes", "This time limit is not on the console's list.")
+    return task
 
 
 async def _json_object(request: Request) -> dict[str, Any]:
     length = request.headers.get("content-length")
-    if length is not None and length.isdigit() and int(length) > MAX_TASK_BYTES:
-        raise HTTPException(413, "A task is at most 1 MiB of JSON.")
+    if length is not None and length.isdigit() and int(length) > MAX_BODY_BYTES:
+        raise HTTPException(413, "A request is at most 1 MiB of JSON.")
     body = bytearray()
     async for chunk in request.stream():
         body += chunk
-        if len(body) > MAX_TASK_BYTES:
-            raise HTTPException(413, "A task is at most 1 MiB of JSON.")
+        if len(body) > MAX_BODY_BYTES:
+            raise HTTPException(413, "A request is at most 1 MiB of JSON.")
     if _depth(body) > MAX_DEPTH:
-        raise HTTPException(422, f"A task nests at most {MAX_DEPTH} levels deep.")
+        raise HTTPException(422, f"A request nests at most {MAX_DEPTH} levels deep.")
     try:
-        task = json.loads(body)
+        value = json.loads(body)
     except (json.JSONDecodeError, UnicodeDecodeError):
         raise HTTPException(422, "The body is not valid JSON.") from None
     except ValueError:
@@ -230,9 +288,9 @@ async def _json_object(request: Request) -> dict[str, Any]:
         raise HTTPException(
             422, f"An integer has more than {sys.get_int_max_str_digits()} digits."
         ) from None
-    if not isinstance(task, dict):
-        raise HTTPException(422, "A task is a JSON object.")
-    return task
+    if not isinstance(value, dict):
+        raise HTTPException(422, "A request is a JSON object.")
+    return value
 
 
 def _depth(body: bytes | bytearray) -> int:
@@ -259,13 +317,3 @@ def _depth(body: bytes | bytearray) -> int:
         elif byte in (0x5D, 0x7D):  # ] }
             depth -= 1
     return deepest
-
-
-def _task(body: dict[str, Any]) -> Task:
-    try:
-        new = NewTask.model_validate(body)
-        return Task(inputs=new.inputs, deadline=new.deadline.astimezone(UTC))
-    except ValidationError as e:
-        # Without the input: it may hold what JSON cannot carry, such as NaN.
-        errors = e.errors(include_url=False, include_context=False, include_input=False)
-        raise HTTPException(422, jsonable_encoder(errors)) from None

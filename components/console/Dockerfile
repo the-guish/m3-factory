@@ -1,4 +1,4 @@
-# The console's base image: its web UI, and the service that serves it and calls the task queue.
+# The console's base image: its web UI, and the service that serves it and starts neorc runs.
 # It names no cloud. Build it from the repository's root:
 #
 #     docker build -f components/console/Dockerfile -t m3-console .

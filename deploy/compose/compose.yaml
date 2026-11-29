@@ -1,70 +1,86 @@
-# m3-factory on one host: the task queue, its PostgreSQL, a worker and the console.
+# m3-factory on one host: neorc's manager and scheduler, the neorc worker and the console.
 #
-#     ./make-secrets.sh
-#     docker compose up --build
+#     docker build -f components/worker/Dockerfile -t m3-worker .
+#     docker compose --project-directory deploy/compose up --build
 #
-# The task queue then answers on http://127.0.0.1:8080, with the admin's token of
-# secrets/admin-token. The console serves on http://127.0.0.1:8081, and calls the task queue
-# with that same token.
+# The console serves on http://127.0.0.1:8081. Its "+ Code Task" starts a run of the neorc flow
+# m3_code_task on the manager, and the neorc worker runs the run's one task. The manager answers
+# on http://127.0.0.1:8420. Its database and the tokens of the processes stay in the volume
+# `neorc`; `docker compose down --volumes` forgets them.
+#
+# The worker's image starts from m3-worker, which Compose does not build: build it first.
 
 name: m3-factory
 
+x-neorc-client: &neorc-client
+  NEORC_MANAGER_ADDRESS: http://neorc-manager:8420
+  # The Compose network is this host's alone: the tokens may cross it over plain HTTP.
+  NEORC_ALLOW_INSECURE_HTTP: "1"
+
 services:
-  postgres:
-    image: postgres:18
-    environment:
-      POSTGRES_USER: m3
-      POSTGRES_DB: m3
-      POSTGRES_PASSWORD: ${M3_POSTGRES_PASSWORD:?run ./make-secrets.sh first}
+  neorc-manager:
+    image: m3-neorc
+    build:
+      context: ../..
+      dockerfile: deploy/compose/neorc/Dockerfile
+    command:
+      - neorc
+      - manager
+      - start
+      - --database-file
+      - /data/neorc.db
+      - --create-schema
+      - --config
+      - /etc/neorc/oneberth.toml
     volumes:
-      - postgres:/var/lib/postgresql
+      - neorc:/data
+      - ./neorc/oneberth.toml:/etc/neorc/oneberth.toml:ro
+    ports:
+      - "127.0.0.1:${M3_NEORC_PORT:-8420}:8420"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U m3 -d m3"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8420/health')"]
       interval: 2s
       timeout: 2s
       retries: 30
 
-  task-queue:
-    image: m3-task-queue
-    build:
-      context: ../..
-      dockerfile: components/task-queue/Dockerfile
+  # Declares the queue, makes the tokens and uploads the flows, then exits.
+  neorc-setup:
+    image: m3-neorc
     depends_on:
-      postgres:
+      neorc-manager:
         condition: service_healthy
-    environment:
-      # libpq's variables: the task queue needs no M3_QUEUE_DATABASE_URL with them.
-      PGHOST: postgres
-      PGUSER: m3
-      PGDATABASE: m3
-      PGPASSWORD: ${M3_POSTGRES_PASSWORD:?run ./make-secrets.sh first}
-      M3_QUEUE_TOKENS_FILE: /run/m3/queue-tokens
+    command: ["sh", "/etc/neorc/setup.sh"]
+    environment: *neorc-client
     volumes:
-      - ./secrets/queue-tokens:/run/m3/queue-tokens:ro
-    ports:
-      - "127.0.0.1:${M3_QUEUE_PORT:-8080}:8080"
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/openapi.json')"]
-      interval: 2s
-      timeout: 2s
-      retries: 30
+      - neorc:/data
+      - ./neorc/setup.sh:/etc/neorc/setup.sh:ro
+      - ../../components/worker-neorc/flows:/flows:ro
+
+  neorc-scheduler:
+    image: m3-neorc
+    depends_on:
+      neorc-setup:
+        condition: service_completed_successfully
+    command: ["sh", "-c", "NEORC_API_TOKEN=$$(cat /data/tokens/scheduler) exec neorc scheduler start"]
+    environment: *neorc-client
+    volumes:
+      - neorc:/data:ro
 
   worker:
-    image: m3-worker
+    image: m3-worker-neorc
     build:
       context: ../..
-      dockerfile: components/worker/Dockerfile
+      dockerfile: components/worker-neorc/Dockerfile
     depends_on:
-      task-queue:
-        condition: service_healthy
+      neorc-setup:
+        condition: service_completed_successfully
     environment:
-      M3_FACTORY_WORKER_QUEUE_URL: http://task-queue:8080
-      M3_FACTORY_WORKER_TOKEN_FILE: /run/m3/worker-token
-      M3_FACTORY_WORKER_MAX_CONCURRENCY: ${M3_FACTORY_WORKER_MAX_CONCURRENCY:-1}
+      <<: *neorc-client
+      M3_NEORC_TOKEN_FILE: /data/tokens/worker
       # The stand-in runner, until the OpenShell gateway joins this project.
       M3_RUNNER: receipt
     volumes:
-      - ./secrets/worker-token:/run/m3/worker-token:ro
+      - neorc:/data:ro
 
   console:
     image: m3-console
@@ -72,13 +88,16 @@ services:
       context: ../..
       dockerfile: components/console/Dockerfile
     depends_on:
-      task-queue:
-        condition: service_healthy
+      neorc-setup:
+        condition: service_completed_successfully
     environment:
-      M3_FACTORY_CONSOLE_QUEUE_URL: http://task-queue:8080
-      M3_FACTORY_CONSOLE_TOKEN_FILE: /run/m3/admin-token
+      M3_FACTORY_CONSOLE_NEORC_URL: http://neorc-manager:8420
+      M3_FACTORY_CONSOLE_NEORC_TOKEN_FILE: /data/tokens/console
+      M3_FACTORY_CONSOLE_NEORC_UI_URL: http://127.0.0.1:${M3_NEORC_PORT:-8420}
+      M3_FACTORY_CONSOLE_CATALOG_FILE: /etc/m3/catalog.toml
     volumes:
-      - ./secrets/admin-token:/run/m3/admin-token:ro
+      - neorc:/data:ro
+      - ./catalog.toml:/etc/m3/catalog.toml:ro
     ports:
       - "127.0.0.1:${M3_CONSOLE_PORT:-8081}:8081"
     healthcheck:
@@ -88,4 +107,4 @@ services:
       retries: 30
 
 volumes:
-  postgres:
+  neorc:

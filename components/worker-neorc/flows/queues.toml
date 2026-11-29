@@ -1,0 +1,3 @@
+# The queues of m3-factory's flows. `neorc flows upload` declares them before the flows.
+[queues.m3-code]
+kind = "worker"

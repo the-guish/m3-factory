@@ -1,13 +1,13 @@
-"""The models the task queue and the worker exchange, in their JSON form.
+"""The models a queue and the worker exchange, in their JSON form.
 
-A task's inputs and a result are JSON that the task queue stores unread. Each kind of task
-defines its own inputs, and the code that runs the task reads them.
+A task's inputs and a result are JSON that a queue stores unread. Each kind of task defines its
+own inputs, and the code that runs the task reads them.
 """
 
 from __future__ import annotations
 
 import json
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Self
 
 from pydantic import (
     AfterValidator,
@@ -51,7 +51,7 @@ class Task(_Model):
     inputs: Annotated[dict[str, JsonValue], AfterValidator(_storable)]
     deadline: AwareDatetime
     id: str | None = None
-    """A random UUID, made by the task queue when the task is published."""
+    """The queue's id of the task, such as a random UUID."""
 
 
 class Lease(_Model):
@@ -77,32 +77,3 @@ class Outcome(_Model):
 
     def to_json(self) -> dict[str, Any]:
         return self.model_dump(mode="json")
-
-
-class Result(_Model):
-    """The outcome of a finished task, as an admin claims it."""
-
-    task_id: str
-    outcome: Outcome
-
-
-TaskState = Literal["queued", "leased", "finished", "delivered"]
-"""Where a task stands: ``queued``, then ``leased``, then ``finished``, then ``delivered``."""
-
-_ENDED: frozenset[TaskState] = frozenset({"finished", "delivered"})
-"""The states of a task whose run has ended, with an outcome."""
-
-
-class TaskRecord(_Model):
-    """A task as the task queue holds it, as an admin reads it: its state, and its outcome
-    once its run has ended."""
-
-    task: Task
-    state: TaskState
-    outcome: Outcome | None = None
-
-    @model_validator(mode="after")
-    def _outcome_once_ended(self) -> Self:
-        if (self.state in _ENDED) != (self.outcome is not None):
-            raise ValueError("a task holds an outcome once finished, and not before")
-        return self

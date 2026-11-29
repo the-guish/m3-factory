@@ -1,4 +1,4 @@
-# CONTRIBUTING.md, "Tests": the checks of the Python packages, a task through the images, and
+# CONTRIBUTING.md, "Tests": the checks of the Python packages, a code task through the images, and
 # a person in the console.
 name: tests
 
@@ -14,21 +14,6 @@ jobs:
   checks:
     name: lint, types and tests
     runs-on: ubuntu-24.04
-    services:
-      # The task queue's tests run against this server.
-      postgres:
-        image: postgres:18
-        env:
-          POSTGRES_PASSWORD: m3
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-        ports:
-          - 5432:5432
-    env:
-      M3_TEST_DATABASE_URL: postgresql://postgres:m3@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v5
         with:
@@ -41,7 +26,7 @@ jobs:
       - run: uv run pytest
 
   e2e:
-    name: a task through the images
+    name: a code task through the images
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
