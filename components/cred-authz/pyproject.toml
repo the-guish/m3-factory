@@ -1,0 +1,22 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "m3-cred-authz"
+version = "0.1.0"
+description = "m3-factory's cred-authz: checks the task tokens for cred-proxy, and mints them"
+requires-python = ">=3.12"
+classifiers = ["Private :: Do Not Upload"]
+# httpx2 is the HTTP client of the Anthropic and the OpenAI SDKs.
+dependencies = ["cryptography>=45", "fastapi>=0.115", "httpx2>=2.16", "m3-core", "uvicorn>=0.32"]
+
+[project.scripts]
+m3-cred-authz = "m3_cred_authz.app:main"
+
+# The base adapter of cred-authz's secret source (docs/architecture/ports-and-adapters.md).
+[project.entry-points."m3.secret_sources"]
+file = "m3_cred_authz.file_secrets:FileSecretSource"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/m3_cred_authz"]

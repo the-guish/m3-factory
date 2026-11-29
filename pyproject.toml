@@ -1,0 +1,71 @@
+# The uv workspace of the Python components. The root ships no code of its own: each package
+# lives in its component's folder (docs/architecture/components.md).
+
+[tool.uv.workspace]
+members = [
+    "components/console",
+    "components/core",
+    "components/cred-authz",
+    "components/task-queue",
+    "components/worker",
+]
+
+[tool.uv.sources]
+m3-console = { workspace = true }
+m3-core = { workspace = true }
+m3-cred-authz = { workspace = true }
+m3-task-queue = { workspace = true }
+m3-worker = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "m3-console",
+    "m3-core",
+    "m3-cred-authz",
+    "m3-task-queue",
+    "m3-worker",
+    "mypy>=1.13",
+    # A real PostgreSQL for the tests, with no Docker and no system install. Its wheels stop at
+    # Python 3.12; M3_TEST_DATABASE_URL names a server of your own instead.
+    "pgserver>=0.1.4; sys_platform != 'win32' and python_version < '3.13'",
+    "pytest>=8",
+    "pytest-asyncio>=1",
+    # The browser of tests/browser/, with its pytest fixtures.
+    "pytest-playwright>=0.7",
+    "ruff>=0.8",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["components/*/src"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.mypy]
+strict = true
+files = ["conftest.py", "components/*/src", "components/*/tests", "tests"]
+mypy_path = "tests/support"
+# The adapter loader takes a port, and a port is an abstract class.
+disable_error_code = ["type-abstract"]
+
+[[tool.mypy.overrides]]
+module = ["asyncpg.*", "grpc.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = [
+    "components/console/tests",
+    "components/core/tests",
+    "components/cred-authz/tests",
+    "components/task-queue/tests",
+    "components/worker/tests",
+    "tests",
+]
+addopts = ["--strict-config", "--strict-markers", "--import-mode=importlib"]
+# The helpers that the tests of several components share.
+pythonpath = ["tests/support"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+xfail_strict = true

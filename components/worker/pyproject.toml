@@ -1,0 +1,36 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "m3-worker"
+version = "0.1.0"
+description = "m3-factory's worker: takes tasks from the task queue and runs them"
+requires-python = ">=3.12"
+classifiers = ["Private :: Do Not Upload"]
+dependencies = [
+    "httpx>=0.28",
+    "m3-core",
+    # NeMo Fabric's SDK, and the descriptors of its adapters. Their version is the version of the
+    # OpenShell provider that the worker's Dockerfile builds.
+    "nemo-fabric-adapter-catalog==0.7.0",
+    "nemo-fabric-runtime==0.7.0",
+    # OpenShell's SDK, for the worker's own commands in its sandbox. Its version is the
+    # gateway's, which Fabric's OpenShell provider pins.
+    "openshell==0.1.2",
+]
+
+[project.scripts]
+m3-worker = "m3_worker.__main__:main"
+
+# The base adapter of the worker's task source (docs/architecture/ports-and-adapters.md).
+[project.entry-points."m3.task_sources"]
+http = "m3_worker.sources:HttpTaskSource"
+
+# The runners. `receipt` stands in for a run where no OpenShell gateway is.
+[project.entry-points."m3.runners"]
+fabric-openshell = "m3_worker.fabric:FabricOpenShellRunner.from_env"
+receipt = "m3_worker.runner:ReceiptRunner"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/m3_worker"]

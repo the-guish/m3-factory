@@ -1,0 +1,71 @@
+# CONTRIBUTING.md, "Tests": the checks of the Python packages, a task through the images, and
+# a person in the console.
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: lint, types and tests
+    runs-on: ubuntu-24.04
+    services:
+      # The task queue's tests run against this server.
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: m3
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+    env:
+      M3_TEST_DATABASE_URL: postgresql://postgres:m3@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v4
+      - run: uv sync --locked
+      - run: uv run ruff format --check .
+      - run: uv run ruff check .
+      - run: uv run mypy
+      - run: uv run pytest
+
+  e2e:
+    name: a task through the images
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: tests/e2e/run.sh
+
+  proxy:
+    name: a task's credentials through the proxy
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: tests/proxy/run.sh
+
+  browser:
+    name: a person in the console, in a browser
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v4
+      - run: uv sync --locked
+      - run: uv run playwright install --with-deps chromium
+      - run: tests/browser/run.sh
