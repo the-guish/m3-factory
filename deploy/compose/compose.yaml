@@ -1,20 +1,24 @@
-# m3-factory on one host: neorc's manager and scheduler, the neorc worker and the console.
+# The Compose project of the tests: tests/e2e/run.sh and tests/browser/run.sh run it on one
+# host. m3-factory runs in the cloud, so this project is no local environment.
 #
-#     docker build -f components/worker/Dockerfile -t m3-worker .
-#     docker compose --project-directory deploy/compose up --build
+# neorc's manager and scheduler run beside m3-factory's neorc worker and console. neorc's
+# processes and m3-factory's share nothing but the manager's address and a secret each. The
+# manager alone mounts its database. deploy/compose/.env holds the secrets, for the tests alone.
 #
 # The console serves on http://127.0.0.1:8081. Its "+ Code Task" starts a run of the neorc flow
 # m3_code_task on the manager, and the neorc worker runs the run's one task. The manager answers
-# on http://127.0.0.1:8420. Its database and the tokens of the processes stay in the volume
-# `neorc`; `docker compose down --volumes` forgets them.
+# on http://127.0.0.1:8420. `docker compose down --volumes` forgets its database.
 #
 # The worker's image starts from m3-worker, which Compose does not build: build it first.
+#
+#     docker build -f components/worker/Dockerfile -t m3-worker .
+#     docker compose --project-directory deploy/compose up --build
 
 name: m3-factory
 
 x-neorc-client: &neorc-client
   NEORC_MANAGER_ADDRESS: http://neorc-manager:8420
-  # The Compose network is this host's alone: the tokens may cross it over plain HTTP.
+  # The Compose network is this host's alone: the secrets may cross it over plain HTTP.
   NEORC_ALLOW_INSECURE_HTTP: "1"
 
 services:
@@ -32,9 +36,17 @@ services:
       - --create-schema
       - --config
       - /etc/neorc/oneberth.toml
+    environment:
+      NEORC_SESSION_SECRET: ${NEORC_SESSION_SECRET}
+      NEORC_CLIENT_SECRET: ${NEORC_CLIENT_SECRET}
+      NEORC_CALLER_SCHEDULER_SECRET: ${NEORC_CALLER_SCHEDULER_SECRET}
+      NEORC_CALLER_M3_CI_SECRET: ${NEORC_CALLER_M3_CI_SECRET}
+      NEORC_CALLER_M3_WORKER_SECRET: ${NEORC_CALLER_M3_WORKER_SECRET}
+      NEORC_CALLER_M3_CONSOLE_SECRET: ${NEORC_CALLER_M3_CONSOLE_SECRET}
     volumes:
-      - neorc:/data
+      - neorc-manager:/data
       - ./neorc/oneberth.toml:/etc/neorc/oneberth.toml:ro
+      - ./neorc/roles.toml:/etc/neorc/roles.toml:ro
     ports:
       - "127.0.0.1:${M3_NEORC_PORT:-8420}:8420"
     healthcheck:
@@ -43,28 +55,27 @@ services:
       timeout: 2s
       retries: 30
 
-  # Declares the queue, makes the tokens and uploads the flows, then exits.
-  neorc-setup:
-    image: m3-neorc
-    depends_on:
-      neorc-manager:
-        condition: service_healthy
-    command: ["sh", "/etc/neorc/setup.sh"]
-    environment: *neorc-client
-    volumes:
-      - neorc:/data
-      - ./neorc/setup.sh:/etc/neorc/setup.sh:ro
-      - ../../components/worker-neorc/flows:/flows:ro
-
   neorc-scheduler:
     image: m3-neorc
+    command: ["neorc", "scheduler", "start"]
+    environment:
+      <<: *neorc-client
+      NEORC_API_TOKEN: ${NEORC_CALLER_SCHEDULER_SECRET}
+
+  # Uploads m3-factory's flows as the caller m3-ci, as CI would, then exits. The upload declares
+  # the queue m3-code first.
+  flows-upload:
+    image: m3-neorc
     depends_on:
-      neorc-setup:
-        condition: service_completed_successfully
-    command: ["sh", "-c", "NEORC_API_TOKEN=$$(cat /data/tokens/scheduler) exec neorc scheduler start"]
-    environment: *neorc-client
+      # The upload runs once, so the manager answers before it starts.
+      neorc-manager:
+        condition: service_healthy
+    command: ["neorc", "flows", "upload", "/flows"]
+    environment:
+      <<: *neorc-client
+      NEORC_API_TOKEN: ${NEORC_CALLER_M3_CI_SECRET}
     volumes:
-      - neorc:/data:ro
+      - ../../components/worker-neorc/flows:/flows:ro
 
   worker:
     image: m3-worker-neorc
@@ -72,31 +83,30 @@ services:
       context: ../..
       dockerfile: components/worker-neorc/Dockerfile
     depends_on:
-      neorc-setup:
+      # The worker exits at start while its queue is undeclared, and the upload declares it.
+      flows-upload:
         condition: service_completed_successfully
     environment:
       <<: *neorc-client
-      M3_NEORC_TOKEN_FILE: /data/tokens/worker
+      M3_NEORC_TOKEN_FILE: /run/secrets/neorc-worker
       # The stand-in runner, until the OpenShell gateway joins this project.
       M3_RUNNER: receipt
-    volumes:
-      - neorc:/data:ro
+    secrets:
+      - neorc-worker
 
   console:
     image: m3-console
     build:
       context: ../..
       dockerfile: components/console/Dockerfile
-    depends_on:
-      neorc-setup:
-        condition: service_completed_successfully
     environment:
       M3_FACTORY_CONSOLE_NEORC_URL: http://neorc-manager:8420
-      M3_FACTORY_CONSOLE_NEORC_TOKEN_FILE: /data/tokens/console
+      M3_FACTORY_CONSOLE_NEORC_TOKEN_FILE: /run/secrets/neorc-console
       M3_FACTORY_CONSOLE_NEORC_UI_URL: http://127.0.0.1:${M3_NEORC_PORT:-8420}
       M3_FACTORY_CONSOLE_CATALOG_FILE: /etc/m3/catalog.toml
+    secrets:
+      - neorc-console
     volumes:
-      - neorc:/data:ro
       - ./catalog.toml:/etc/m3/catalog.toml:ro
     ports:
       - "127.0.0.1:${M3_CONSOLE_PORT:-8081}:8081"
@@ -106,5 +116,12 @@ services:
       timeout: 2s
       retries: 30
 
+# Each secret of m3-factory's processes, as a file under /run/secrets/.
+secrets:
+  neorc-worker:
+    environment: NEORC_CALLER_M3_WORKER_SECRET
+  neorc-console:
+    environment: NEORC_CALLER_M3_CONSOLE_SECRET
+
 volumes:
-  neorc:
+  neorc-manager:

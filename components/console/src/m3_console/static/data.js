@@ -1,4 +1,4 @@
-// Mock data for the console. Nothing here comes from a server: the console's token starts neorc
+// Mock data for the console. Nothing here comes from a server: the console's secret starts neorc
 // runs and reads none yet (components/console/README.md, "Open"). Times are relative to page load,
 // so leases and heartbeats look alive.
 

@@ -32,7 +32,7 @@ class SettingsError(RuntimeError):
 
 @dataclass(frozen=True)
 class Settings:
-    """Where neorc's manager is, the token the console starts runs with, and the lists of
+    """Where neorc's manager is, the secret the console starts runs with, and the lists of
     values of "+ Code Task".
 
     Without ``neorc_url`` the console still serves its UI, and ``POST /api/code-tasks``
@@ -40,7 +40,7 @@ class Settings:
     """
 
     neorc_url: str | None = None
-    # repr=False keeps the token out of logs and tracebacks.
+    # repr=False keeps the secret out of logs and tracebacks.
     neorc_token: str | None = field(default=None, repr=False)
     neorc_ui_url: str | None = None
     """Where a person opens neorc's UI, for the link to a run. ``neorc_url`` without it."""
@@ -68,8 +68,8 @@ class Settings:
 
         - ``M3_FACTORY_CONSOLE_NEORC_URL``: the address of neorc's manager, such as
           ``http://neorc-manager:8420``.
-        - ``M3_FACTORY_CONSOLE_NEORC_TOKEN_FILE``: a file holding the console's neorc token,
-          alone, of the role ``neorc/external-trigger``.
+        - ``M3_FACTORY_CONSOLE_NEORC_TOKEN_FILE``: a file holding the secret of the console's
+          neorc caller, alone. The caller's role holds ``neorc/runs:start``.
         - ``M3_FACTORY_CONSOLE_NEORC_UI_URL``: where people open neorc's UI, for the link to
           a run; the manager's address by default.
         - ``M3_FACTORY_CONSOLE_CATALOG_FILE``: the TOML file of the lists of values of
@@ -80,7 +80,7 @@ class Settings:
         - ``M3_FACTORY_CONSOLE_HOST`` and ``M3_FACTORY_CONSOLE_PORT``: where it listens;
           ``127.0.0.1`` and ``8081`` by default.
 
-        The manager's address needs its token file, and the reverse.
+        The manager's address needs its secret's file, and the reverse.
         """
         url = env.get(NEORC_URL_ENV) or None
         token_file = env.get(NEORC_TOKEN_FILE_ENV) or None

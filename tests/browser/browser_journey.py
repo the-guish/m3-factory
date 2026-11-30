@@ -2,7 +2,7 @@
 
 The person starts a code task on the "+ Code Task" screen, from the console's lists, and the
 neorc worker runs it. tests/browser/run.sh starts the Compose project, and runs this file with
-the console's address, and the manager's address and a token that reads runs:
+the console's address, and the manager's address and a secret that reads runs:
 
     M3_NEORC_URL=http://127.0.0.1:28420 M3_NEORC_TOKEN=... \
         uv run pytest tests/browser/browser_journey.py --base-url http://127.0.0.1:28081
@@ -52,7 +52,7 @@ def test_a_person_starts_a_code_task_and_the_worker_runs_it(page: Page) -> None:
     assert RUN_ID.match(run_id), run_id
     expect(started).to_contain_text(f"m3/task-{run_id}")
     link = page.get_by_role("link", name="Open the run in neorc")
-    expect(link).to_have_attribute("href", re.compile(f"/ui/#/neorc/runs/{run_id}$"))
+    expect(link).to_have_attribute("href", re.compile(f"/ui/#/runs/{run_id}$"))
     assert errors == []
 
     run = _run_when_ended(run_id)

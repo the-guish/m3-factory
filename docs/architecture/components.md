@@ -18,7 +18,7 @@ neorc holds the flows, their runs and the tasks of each run. Its manager and its
 neorc's own documentation says; m3-factory adds its flows, in `components/worker-neorc/flows/`,
 and its worker. m3-factory holds no queue service of its own.
 
-The local Docker Compose project is in `deploy/compose/`. The AWS deployment is in
+The Compose project of the tests is in `deploy/compose/`. The AWS deployment is in
 `deploy/aws/`, and [docs/deployment/aws/overview.md](../deployment/aws/overview.md) describes it.
 
 ```
@@ -43,11 +43,15 @@ person ──► console ──start a run──► neorc's manager ◄── ne
 - The flow's inputs are the code task's, flat: `repository`, `base_branch`, `prompt`, `harness`,
   `reasoning_effort` (empty for the harness's default), `model_provider`, `model` and `deadline`,
   a datetime.
-- The console starts a run with a token of the role `neorc/external-trigger`, which starts runs
-  and reads nothing else. A person follows the run in neorc's UI.
-- `neorc flows upload components/worker-neorc/flows`, with a token of the role `neorc/ci`,
-  uploads the flow. A new version cancels the flow's active runs, as neorc does for any flow.
-- The neorc worker holds a token of the role `neorc/worker`, on the queue `m3-code`.
+- m3-factory reaches neorc's manager over HTTP alone, as three callers of neorc. Each caller
+  sends a secret of its own. [components/worker-neorc/README.md](../../components/worker-neorc/README.md)
+  lists what a neorc deployment holds for m3-factory ("What m3-factory needs of a neorc
+  deployment").
+- The console starts a run as the caller `m3-console`, with `neorc/runs:start` alone. A person
+  follows the run in neorc's UI.
+- `neorc flows upload components/worker-neorc/flows`, as the caller `m3-ci`, declares the queue
+  and uploads the flow. A new version cancels the flow's active runs, as neorc does for any flow.
+- The neorc worker calls as `m3-worker`, with `neorc/queues/m3-code:work`.
 
 ## Worker
 
@@ -64,7 +68,7 @@ The worker runs each task with NeMo Fabric, in an OpenShell sandbox that the wor
 ### The neorc worker
 
 - `m3-worker-neorc` runs `neorc worker start` with the code location `neorc-code/` and the queue
-  `m3-code`. It reads the worker's neorc token from `M3_NEORC_TOKEN_FILE`.
+  `m3-code`. It reads the secret of its neorc caller from `M3_NEORC_TOKEN_FILE`.
 - neorc's worker checks at start that the handler of each task on its queue imports, and takes
   the task's inputs. A handler that does not fit stops the start.
 - A run's error fails the neorc task, with the error as the task's error. A result becomes the
@@ -72,7 +76,7 @@ The worker runs each task with NeMo Fabric, in an OpenShell sandbox that the wor
 - The run's id names the task's branch, `m3/task-<run id>`. A task that neorc runs twice pushes
   over the branch of its first run.
 - neorc's worker runs one task at a time, so its runner keeps one workspace.
-- A refused token stops neorc's worker, and ends the task in hand: neorc's rule.
+- A refused secret stops neorc's worker, and ends the task in hand: neorc's rule.
 
 ### The worker alone
 
@@ -271,7 +275,7 @@ The worker reads its settings from variables:
 | variable | holds |
 |---|---|
 | `NEORC_MANAGER_ADDRESS` | the neorc worker's: the address of neorc's manager |
-| `M3_NEORC_TOKEN_FILE` | the neorc worker's: the file with its neorc token |
+| `M3_NEORC_TOKEN_FILE` | the neorc worker's: the file with the secret of its neorc caller |
 | `M3_NEORC_CODE_LOCATION`, `M3_NEORC_QUEUE` | the neorc worker's: its handlers, `/app/neorc-code` by default, and its queue, `m3-code` by default |
 | `M3_TASK_API`, `M3_TASK_SOURCE` | the worker alone's: the adapters of its queue, with no default |
 | `M3_FACTORY_WORKER_MAX_CONCURRENCY` | the worker alone's: the most tasks in parallel, and the most workspaces; 1 by default |
@@ -501,8 +505,8 @@ the tasks, and each task's result and logs.
   from now.
 - The console answers with the run's id, its branch and the link to the run in neorc's UI.
 - `M3_FACTORY_CONSOLE_NEORC_URL` holds the manager's address, and
-  `M3_FACTORY_CONSOLE_NEORC_TOKEN_FILE` names the file with the console's neorc token, of the role
-  `neorc/external-trigger`. People sign in nowhere yet.
+  `M3_FACTORY_CONSOLE_NEORC_TOKEN_FILE` names the file with the secret of the console's neorc
+  caller. Nobody signs in to the console yet.
 - The other screens show fixed data. [components/console/README.md](../../components/console/README.md)
   lists them.
 
@@ -523,7 +527,8 @@ components/
   cred-authz/   Dockerfile, pyproject.toml, src/
   console/      Dockerfile, pyproject.toml, src/: the console, with its UI in src/m3_console/static/
 deploy/
-  compose/      compose.yaml, the console's catalog, neorc/: neorc's image and its setup
+  compose/      the Compose project of the tests: compose.yaml, its secrets in .env, the
+                console's catalog, neorc/: neorc's image and its configuration
   aws/          the EKS manifests, and images/: the AWS images of the worker and cred-authz
   openshell/    the provider profile of a sandbox's token, for the gateway of any deployment
 docs/
@@ -535,22 +540,27 @@ tests/          the tests of the console with neorc and of the worker with cred-
 pyproject.toml  the uv workspace of the Python packages, with uv.lock
 ```
 
-## Local Docker Compose
+## The Compose project of the tests
 
-`deploy/compose/compose.yaml` runs neorc and m3-factory on one host.
+`deploy/compose/compose.yaml` runs neorc and m3-factory on one host, for `tests/e2e/run.sh` and
+`tests/browser/run.sh`. m3-factory runs in the cloud. The project is no local environment.
 
 | service | runs |
 |---|---|
-| `neorc-manager` | neorc's manager, on a SQLite file in the volume `neorc`, at `http://127.0.0.1:8420` |
-| `neorc-setup` | once: declares the queue `m3-code`, makes a token per process, uploads the flows |
+| `neorc-manager` | neorc's manager, on a SQLite file in a volume of its own, at `http://127.0.0.1:8420` |
 | `neorc-scheduler` | neorc's scheduler |
+| `flows-upload` | once, as `m3-ci`: declares the queue `m3-code` and uploads the flows |
 | `worker` | the neorc worker, with the `receipt` runner |
 | `console` | the console, with `deploy/compose/catalog.toml`, at `http://127.0.0.1:8081` |
 
-- The tokens stay in the volume, under `/data/tokens/`. A second `up` keeps them.
-- The manager's sign-in configuration names no provider, so nobody signs in to neorc's UI. The
-  processes reach the manager with their tokens. `deploy/compose/neorc/oneberth.toml` takes a
-  provider to open the UI.
+- neorc's processes and m3-factory's share the manager's address and a secret each. The manager
+  alone mounts its database.
+- `deploy/compose/neorc/` holds the manager's `oneberth.toml` and `roles.toml`. The four callers
+  are neorc's scheduler, `m3-ci`, `m3-worker` and `m3-console`.
+- `deploy/compose/.env` holds the secrets, for the tests on one host alone. Compose hands the
+  worker and the console each its own secret as a file, under `/run/secrets/`.
+- The tests sign nobody in. The identity provider of `oneberth.toml` is a placeholder, and no
+  role holds people.
 - The worker has the `receipt` runner until an OpenShell gateway joins the project.
 - The image `m3-worker-neorc` starts from `m3-worker`, which Compose does not build.
 
@@ -565,8 +575,9 @@ pyproject.toml  the uv workspace of the Python packages, with uv.lock
   gateway. A hook for neorc's stop would call `close_runner`.
 - **One task per neorc worker.** neorc's worker runs one task at a time. More tasks at once take
   more workers, and each keeps its own sandbox.
-- **A run's state in the console.** The console's token starts runs and reads none. The console
-  links to the run in neorc's UI; a token that reads runs would show the run's state in place.
+- **A run's state in the console.** The console's caller holds `neorc/runs:start` alone. The
+  console links to the run in neorc's UI. A run's state in the console takes `neorc/runs:read` on
+  the caller's role, and the screen.
 - **Effort on OpenCode.** OpenCode sets its reasoning through a model's variant. Fabric's
   OpenCode adapter exposes no variant yet.
 - **A first task on a gateway.** No task has run on an OpenShell gateway yet. A first run

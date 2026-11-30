@@ -107,7 +107,7 @@ def create_app(
             yield
 
     # No docs pages: FastAPI's load Swagger UI from a CDN, with inline script, on the origin of
-    # the console's token. The spec stays.
+    # the console's secret. The spec stays.
     app = FastAPI(
         title="m3-factory console",
         lifespan=lifespan,
@@ -214,7 +214,7 @@ def create_app(
                 "deadline": deadline.isoformat().replace("+00:00", "Z"),
                 # The worker names the task's branch after the run.
                 "branch": f"m3/task-{run.id}",
-                "run_url": f"{base}/ui/#/neorc/runs/{run.id}" if base else None,
+                "run_url": f"{base}/ui/#/runs/{run.id}" if base else None,
             },
             status_code=201,
         )

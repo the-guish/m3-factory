@@ -1,8 +1,9 @@
 #!/bin/sh
 # The journey of a code task through the images: a person starts one with the console's
 # "+ Code Task", the console starts a run of the neorc flow m3_code_task on neorc's manager,
-# and the neorc worker runs the run's one task. It runs the local Compose project: neorc's
-# manager and scheduler, the neorc worker with the receipt runner, and the console.
+# and the neorc worker runs the run's one task. It runs the Compose project of the tests: neorc's
+# manager and scheduler, the upload of the flows, the neorc worker with the receipt runner, and
+# the console.
 #
 #     tests/e2e/run.sh
 #
@@ -75,7 +76,7 @@ start_code_task() {
     body_of "$answer" | sed -n 's/.*"run_id":"\([^"]*\)".*/\1/p'
 }
 
-# Reads the run with the scheduler's token until it has succeeded, up to 60 seconds, and checks
+# Reads the run with the scheduler's secret until it has succeeded, up to 60 seconds, and checks
 # that its output is the receipt runner's result.
 run_succeeds() {
     tries=0
@@ -117,15 +118,15 @@ if [ "${M3_E2E_NO_BUILD:-}" != 1 ]; then
     docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f components/console/Dockerfile -t m3-console .
 fi
 
-step "start neorc's manager and scheduler, the neorc worker and the console"
-compose up --detach --no-build --wait
-compose logs --no-color neorc-setup 2>&1 | grep -q 'made the token m3-worker' ||
-    fail 'the setup made no token for the worker'
-scheduler=$(compose exec -T neorc-manager cat /data/tokens/scheduler)
-[ -n "$scheduler" ] || fail "the volume holds no scheduler's token"
-printf 'the setup made the tokens, and uploaded the flows\n'
+# The scheduler's secret reads flows and runs: the journey checks the manager's side with it.
+scheduler=$(sed -n 's/^NEORC_CALLER_SCHEDULER_SECRET=//p' deploy/compose/.env)
+[ -n "$scheduler" ] || fail "deploy/compose/.env holds no scheduler's secret"
 
-step "the manager holds the flow, and answers a token alone"
+step "start neorc's manager and scheduler, upload the flows, start the neorc worker and the console"
+compose up --detach --no-build --wait
+printf 'the services are up, and the upload of the flows ended\n'
+
+step "the manager holds the flow, and answers a known secret alone"
 answer=$(curl --silent --show-error "$manager/neorc/flows/m3_code_task" \
     --header "Authorization: Bearer $scheduler" --write-out '\n%{http_code}')
 [ "$(status_of "$answer")" = 200 ] || fail "GET /neorc/flows/m3_code_task answered $answer"
@@ -134,9 +135,9 @@ case $(body_of "$answer") in
 *) fail "the flow names no queue m3-code: $answer" ;;
 esac
 answer=$(curl --silent --output /dev/null --write-out '%{http_code}' \
-    "$manager/neorc/flows/m3_code_task" --header 'Authorization: Bearer a-token-nobody-holds')
-[ "$answer" = 401 ] || fail "an unknown token got $answer"
-printf 'the flow m3_code_task, on the queue m3-code; an unknown token: 401\n'
+    "$manager/neorc/flows/m3_code_task" --header 'Authorization: Bearer a-secret-nobody-holds')
+[ "$answer" = 401 ] || fail "an unknown secret got $answer"
+printf 'the flow m3_code_task, on the queue m3-code; an unknown secret: 401\n'
 
 step "the console offers its lists, and refuses a value off them"
 headers=$(curl --silent --show-error --fail --location --dump-header - --output /dev/null "$console/")

@@ -1,7 +1,7 @@
 #!/bin/sh
 # A person's journey in the console, in a real browser: the person starts a code task on the
-# "+ Code Task" screen, and the neorc worker runs it. It runs the local Compose project: neorc's
-# manager and scheduler, the neorc worker and the console.
+# "+ Code Task" screen, and the neorc worker runs it. It runs the Compose project of the tests:
+# neorc's manager and scheduler, the upload of the flows, the neorc worker and the console.
 #
 #     tests/browser/run.sh
 #
@@ -60,11 +60,11 @@ if [ "${M3_E2E_NO_BUILD:-}" != 1 ]; then
     docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f components/console/Dockerfile -t m3-console .
 fi
 
-step "start neorc's manager and scheduler, the neorc worker and the console"
+step "start neorc's manager and scheduler, upload the flows, start the neorc worker and the console"
 compose up --detach --no-build --wait
 
 step 'a person starts a code task in the browser, and the worker runs it'
-# The scheduler's token reads runs: the test checks the run's end with it.
-M3_NEORC_TOKEN=$(compose exec -T neorc-manager cat /data/tokens/scheduler) \
+# The scheduler's secret reads runs: the test checks the run's end with it.
+M3_NEORC_TOKEN=$(sed -n 's/^NEORC_CALLER_SCHEDULER_SECRET=//p' deploy/compose/.env) \
     M3_NEORC_URL="http://127.0.0.1:$M3_NEORC_PORT" \
     uv run pytest tests/browser/browser_journey.py --base-url "$console" "$@"

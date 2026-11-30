@@ -40,7 +40,7 @@ someone writes that queue's adapters ("The worker alone", below).
 ## The neorc worker
 
 The neorc worker runs neorc's own loop, with the `Runner` as a handler. neorc then keeps the
-leases, the heartbeats, the startup checks and the refused tokens.
+leases, the heartbeats, the startup checks and the refused secrets.
 
 ```
 console ──POST /neorc/flows/m3_code_task/runs──► neorc's manager ◄── neorc's scheduler
@@ -155,7 +155,7 @@ Each adapter registers under an entry-point group of its port:
 | `m3-console` | a Python base image | `m3-core`, `m3-console` |
 | `m3-cred-authz` | a Python base image | `m3-core`, `m3-cred-authz` |
 | `m3-cred-proxy` | Envoy's image | `envoy.yaml` and its Lua filter |
-| `m3-neorc` | Node.js, then Debian | neorc's manager with its UI, its scheduler and its CLI, for the local Compose project |
+| `m3-neorc` | Node.js, then Debian | neorc's manager with its UI, its scheduler and its CLI, for the Compose project of the tests |
 | `m3-worker-aws`, `m3-cred-authz-aws` | the base image of each | `m3-aws-secrets` |
 
 The Dockerfiles of the base images are in `components/`. The Dockerfiles of a cloud's images are

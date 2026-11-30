@@ -36,8 +36,8 @@ and the run's output. The runner's error fails the neorc task, with the error.
 | variable | holds |
 |---|---|
 | `NEORC_MANAGER_ADDRESS` | the address of neorc's manager |
-| `M3_NEORC_TOKEN_FILE` | a file with the worker's neorc token, of the role `neorc/worker` on `m3-code`; or `NEORC_API_TOKEN` with the token |
-| `NEORC_ALLOW_INSECURE_HTTP` | `1` to send the token over plain HTTP to a host that is not this one, on a network nobody else reads |
+| `M3_NEORC_TOKEN_FILE` | a file with the secret of the worker's neorc caller, whose role holds `neorc/queues/m3-code:work`; or `NEORC_API_TOKEN` with the secret |
+| `NEORC_ALLOW_INSECURE_HTTP` | `1` to send the secret over plain HTTP to a host that is not this one, on a network nobody else reads |
 | `M3_NEORC_CODE_LOCATION` | the handlers, `/app/neorc-code` by default |
 | `M3_NEORC_QUEUE` | the queue, `m3-code` by default |
 | `M3_RUNNER` | the runner, `fabric-openshell` by default, or `receipt` |
@@ -48,23 +48,34 @@ and the run's output. The runner's error fails the neorc task, with the error.
   fails that task, and the next task tries again.
 - neorc's worker runs one task at a time.
 
-## Deploy it
+## What m3-factory needs of a neorc deployment
 
-1. Declare the queue, and make the worker's token, as neorc's README says:
+neorc's own deployment brings its manager, its scheduler, its database, its identity provider
+and its people's roles. m3-factory adds a queue, a flow and three callers to it.
 
-       neorc queues declare m3-code --kind worker
-       neorc tokens create m3-worker-1 --role neorc/worker --resource m3-code
+- The queue `m3-code` and the flow `m3_code_task` reach the manager with one upload. The upload
+  declares the queue first, from `flows/queues.toml`:
 
-2. Upload the flows with a token of the role `neorc/ci`, as CI would:
+      NEORC_API_TOKEN=<m3-ci's secret> neorc flows upload components/worker-neorc/flows
 
-       neorc flows upload components/worker-neorc/flows
+- Each caller has a secret of its own, under `[callers.<name>]` in the manager's
+  `oneberth.toml`. The deployment's `roles.toml` gives each caller a role with these
+  permissions:
 
-3. Build the images, and start the worker with its token and the manager's address:
+| caller | sends its secret from | permissions |
+|---|---|---|
+| `m3-ci` | `NEORC_API_TOKEN`, in CI | `neorc/flows:upload`, `neorc/queues:declare` |
+| `m3-worker` | `M3_NEORC_TOKEN_FILE`, in this worker | `neorc/queues/m3-code:work` |
+| `m3-console` | `M3_FACTORY_CONSOLE_NEORC_TOKEN_FILE`, in the console | `neorc/runs:start` |
 
-       docker build -f components/worker/Dockerfile -t m3-worker .
-       docker build -f components/worker-neorc/Dockerfile -t m3-worker-neorc .
+The worker exits at start while `m3-code` is undeclared. The upload comes first.
 
-The local Compose project does all three (deploy/compose/compose.yaml).
+Build the worker's images from the repository's root:
+
+    docker build -f components/worker/Dockerfile -t m3-worker .
+    docker build -f components/worker-neorc/Dockerfile -t m3-worker-neorc .
+
+The Compose project of the tests does all of it on one host (deploy/compose/compose.yaml).
 
 ## Try it without a deployment
 

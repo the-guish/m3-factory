@@ -1,7 +1,8 @@
-"""The console's client of neorc's manager: one token, of the role ``neorc/external-trigger``.
+"""The console's client of neorc's manager: the secret of one caller.
 
-That role starts runs of any flow, and reads nothing but the run it gets back. The console
-starts the runs of the flow ``m3_code_task``, and a person follows a run in neorc's UI.
+The caller's role holds ``neorc/runs:start``. That permission starts runs of any flow, and reads
+nothing but the run it gets back. The console starts the runs of the flow ``m3_code_task``, and a
+person follows a run in neorc's UI.
 """
 
 from __future__ import annotations

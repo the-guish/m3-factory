@@ -17,11 +17,11 @@ m3-cred-authz = { workspace = true }
 m3-worker = { workspace = true }
 m3-worker-neorc = { workspace = true }
 # neorc runs the tasks of m3-factory: its manager holds the flows and their runs, and its worker
-# runs the handlers of components/worker-neorc/. Neither is on PyPI, so uv builds them from a
-# commit of their repositories. oneberth's is neorc's own pin, from neorc's pyproject.toml.
-neorc = { git = "https://github.com/the-guish/neorc", rev = "defc6f577fc5a63b9a58e3b9ab0ec05fee3ebd8a", subdirectory = "python/neorc" }
-neorc-core = { git = "https://github.com/the-guish/neorc", rev = "defc6f577fc5a63b9a58e3b9ab0ec05fee3ebd8a", subdirectory = "python/neorc-core" }
-oneberth = { git = "https://github.com/open-shipyard/oneberth", rev = "822e025a692d8f5d2ec39c2738cd7d9235936ee8", subdirectory = "python/oneberth" }
+# runs the handlers of components/worker-neorc/. neorc is not on PyPI, so uv builds it from a
+# commit of its repository. m3-factory takes neorc's HTTP clients alone, which need no
+# oneberth-access: that sits in neorc's manager extra.
+neorc = { git = "https://github.com/the-guish/neorc", rev = "b6bab6a93f13c08fb60812305e0ca77de7de41d7", subdirectory = "python/neorc" }
+neorc-core = { git = "https://github.com/the-guish/neorc", rev = "b6bab6a93f13c08fb60812305e0ca77de7de41d7", subdirectory = "python/neorc-core" }
 
 [dependency-groups]
 dev = [

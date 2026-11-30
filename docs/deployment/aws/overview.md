@@ -24,9 +24,9 @@ Each part is its own pod, so each runs in its own VM.
 
 | part | kind | what it runs | what it holds |
 |---|---|---|---|
-| `neorc-manager`, `neorc-scheduler` | Deployments | neorc's manager and scheduler, as neorc's documentation deploys them | the flows and their runs; the tokens of neorc's processes |
-| `console` | Deployment | the console ([components.md](../../architecture/components.md)) | its neorc token, which starts runs |
-| `worker` | Deployment | the neorc worker, with the SDKs of NeMo Fabric and OpenShell | its neorc token, and its token for `cred-authz` |
+| `neorc-manager`, `neorc-scheduler` | Deployments | neorc's manager and scheduler, as neorc's documentation deploys them | the flows and their runs; the secrets of neorc's callers |
+| `console` | Deployment | the console ([components.md](../../architecture/components.md)) | the secret of its neorc caller, which starts runs |
+| `worker` | Deployment | the neorc worker, with the SDKs of NeMo Fabric and OpenShell | the secret of its neorc caller, and its token for `cred-authz` |
 | `openshell-gateway` | Deployment, from OpenShell's Helm chart | the OpenShell gateway, with the `kubernetes` compute driver | the sandbox policies, and a provider per sandbox |
 | `sandbox-<worker>` | one pod per worker, created by the gateway | the OpenShell supervisor and the workload: Fabric's runtime server, the three harnesses, the clones and the workspaces | placeholders |
 | `cred-proxy` | Deployment, 2 replicas or more | Envoy, as a reverse proxy | the TLS certificate of `cred-proxy` |
@@ -36,6 +36,8 @@ Each part is its own pod, so each runs in its own VM.
   gateway's `kubernetes` driver needs it.
 - A Fargate profile selects every namespace of m3-factory.
 - neorc's manager keeps the flows, the runs and their tasks in PostgreSQL, on Amazon RDS.
+- neorc's deployment holds m3-factory's queue, flow and three callers
+  ([components/worker-neorc/README.md](../../../components/worker-neorc/README.md)).
 - `cred-authz` reads its secrets from AWS Secrets Manager, through its `SecretSource` adapter for
   AWS and EKS Pod Identity ([ports-and-adapters.md](../../architecture/ports-and-adapters.md)).
 

@@ -10,8 +10,9 @@ run of the neorc flow `m3_code_task` for real; the other screens show fixed data
 ## The service
 
 The service serves the UI and a small API of its own. The UI calls the console's API alone, and the
-console calls neorc's manager with one token, of the role `neorc/external-trigger`. The person in
-front of the console signs in nowhere yet.
+console calls neorc's manager as one caller, with its secret. The caller's role holds
+`neorc/runs:start` ([components/worker-neorc/README.md](../worker-neorc/README.md), "What m3-factory
+needs of a neorc deployment"). The person in front of the console signs in nowhere yet.
 
 | method and path | does |
 |---|---|
@@ -121,14 +122,14 @@ The service serves the UI the way neorc's manager serves its own.
 | variable | holds |
 |---|---|
 | `M3_FACTORY_CONSOLE_NEORC_URL` | the address of neorc's manager, such as `http://neorc-manager:8420` |
-| `M3_FACTORY_CONSOLE_NEORC_TOKEN_FILE` | a file holding the console's neorc token, alone, of the role `neorc/external-trigger` |
+| `M3_FACTORY_CONSOLE_NEORC_TOKEN_FILE` | a file holding the secret of the console's neorc caller, alone |
 | `M3_FACTORY_CONSOLE_NEORC_UI_URL` | where people open neorc's UI, for the link to a run; the manager's address by default |
 | `M3_FACTORY_CONSOLE_CATALOG_FILE` | the TOML file of the lists of values of "+ Code Task" |
 | `M3_FACTORY_CONSOLE_UI_DIR` | another folder of the UI to serve, in place of the package's |
 | `M3_FACTORY_CONSOLE_ALLOWED_HOSTS` | the host names the console answers to, split by commas: `localhost`, `127.0.0.1` and `::1` by default, or `*` for any. A port is dropped: `console.example:8443` allows `console.example` |
 | `M3_FACTORY_CONSOLE_HOST`, `M3_FACTORY_CONSOLE_PORT` | where the service listens: `127.0.0.1` and `8081` by default |
 
-- The manager's address and the token file go together. One without the other stops the service
+- The manager's address and the secret's file go together. One without the other stops the service
   at start, naming the fix.
 - Without both, the console serves its UI, and `POST /api/code-tasks` answers `503`.
 - The console listens on this host alone by default, since nobody signs in yet. The image listens
@@ -141,17 +142,16 @@ The service serves the UI the way neorc's manager serves its own.
 
 ## Run it
 
-The local Compose project runs the console beside neorc's manager, its scheduler and the neorc
-worker (README.md, "Run it locally"):
+The Compose project of the tests runs the console beside neorc's manager, its scheduler and the
+neorc worker (README.md, "The Compose project of the tests"):
 
     docker build -f components/worker/Dockerfile -t m3-worker .
     docker compose --project-directory deploy/compose up --build
 
 The console then serves at `http://127.0.0.1:8081`. To run the console from the workspace instead,
-with the Compose project's manager and the console's token from its volume:
+with the Compose project's manager and the console's secret from `deploy/compose/.env`:
 
-    docker compose --project-directory deploy/compose exec neorc-manager \
-      cat /data/tokens/console > /tmp/console-token
+    sed -n 's/^NEORC_CALLER_M3_CONSOLE_SECRET=//p' deploy/compose/.env > /tmp/console-token
     uv sync
     M3_FACTORY_CONSOLE_NEORC_URL=http://127.0.0.1:8420 \
       M3_FACTORY_CONSOLE_NEORC_TOKEN_FILE=/tmp/console-token \
@@ -231,9 +231,9 @@ routing and node shapes, and a gallery of the themes on that graph.
 The mock shows more than neorc lets the console read. Each gap needs a decision before the console
 reads real data.
 
-- **A token that reads.** The console's token starts runs, and reads none. The Tasks and Queues
-  screens, and a run's state in place, need a token that reads runs and queues, such as a service
-  token of a reading role in neorc.
+- **A caller that reads.** The console's caller starts runs, and reads none. The Tasks and Queues
+  screens, and a run's state in place, need `neorc/runs:read` and `neorc/queues:read` on the
+  caller's role.
 - **Workers.** neorc knows a worker through its leases. The Workers screen needs the worker's id
   on each claim and heartbeat, or a registry.
 - **Worker resources.** A heartbeat carries no CPU or memory. The Workers screen needs them on the

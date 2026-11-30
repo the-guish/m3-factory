@@ -1,0 +1,27 @@
+# The roles of the neorc manager of the tests: what each caller may do. The tests sign nobody in,
+# so no role holds people.
+
+# neorc's own scheduler.
+[roles.scheduler]
+permissions = [
+    "neorc/flows:read",
+    "neorc/runs:read",
+    "neorc/runs:schedule",
+    "neorc/events:read",
+]
+applications = ["scheduler"]
+
+# Uploads m3-factory's flows, and declares the queues they name.
+[roles.m3-ci]
+permissions = ["neorc/flows:upload", "neorc/queues:declare"]
+applications = ["m3-ci"]
+
+# The neorc worker of m3-factory, on the queue of the code tasks.
+[roles.m3-worker]
+permissions = ["neorc/queues/m3-code:work"]
+applications = ["m3-worker"]
+
+# The console starts runs, and reads nothing.
+[roles.m3-console]
+permissions = ["neorc/runs:start"]
+applications = ["m3-console"]

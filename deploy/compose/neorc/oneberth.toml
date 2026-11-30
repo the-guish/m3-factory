@@ -1,8 +1,30 @@
-# The sign-in configuration of the local neorc manager, as oneberth reads it. The manager's
-# public address is the one Compose publishes on this host.
+# The sign-in of the neorc manager of the tests, as oneberth-access reads it. A secret is the name
+# of an environment variable, and deploy/compose/.env sets them.
 #
-# Without a provider nobody signs in to neorc's UI: the console, the scheduler and the worker
-# reach the manager with their tokens. To watch the runs in neorc's UI, add a provider and an
-# allow list, as neorc's README says ("Signing in with Google or Okta").
-[apps.neorc]
+# The manager's public address is the one Compose publishes on this host.
 public_url = "http://127.0.0.1:8420"
+session_secret_env = "NEORC_SESSION_SECRET"
+
+# The roles, and the callers that hold each: a path relative to this file.
+roles = "roles.toml"
+
+# The tests sign nobody in, so no provider answers at this issuer. The manager asks the provider
+# only when a person signs in. A deployment names its own provider.
+[identity_provider]
+issuer = "https://identity.invalid/realms/m3"
+client_id = "neorc"
+client_secret_env = "NEORC_CLIENT_SECRET"
+
+# The programs that call the manager, each with a secret of its own. Each sends its secret in
+# NEORC_API_TOKEN, or m3-factory's in a file. roles.toml gives each its role.
+[callers.scheduler]
+secret_env = "NEORC_CALLER_SCHEDULER_SECRET"
+
+[callers.m3-ci]
+secret_env = "NEORC_CALLER_M3_CI_SECRET"
+
+[callers.m3-worker]
+secret_env = "NEORC_CALLER_M3_WORKER_SECRET"
+
+[callers.m3-console]
+secret_env = "NEORC_CALLER_M3_CONSOLE_SECRET"

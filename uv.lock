@@ -741,8 +741,8 @@ dependencies = [
 requires-dist = [
     { name = "m3-core", editable = "components/core" },
     { name = "m3-worker", editable = "components/worker" },
-    { name = "neorc", extras = ["http"], git = "https://github.com/the-guish/neorc?subdirectory=python%2Fneorc&rev=defc6f577fc5a63b9a58e3b9ab0ec05fee3ebd8a" },
-    { name = "neorc-core", git = "https://github.com/the-guish/neorc?subdirectory=python%2Fneorc-core&rev=defc6f577fc5a63b9a58e3b9ab0ec05fee3ebd8a" },
+    { name = "neorc", extras = ["http"], git = "https://github.com/the-guish/neorc?subdirectory=python%2Fneorc&rev=b6bab6a93f13c08fb60812305e0ca77de7de41d7" },
+    { name = "neorc-core", git = "https://github.com/the-guish/neorc?subdirectory=python%2Fneorc-core&rev=b6bab6a93f13c08fb60812305e0ca77de7de41d7" },
 ]
 
 [[package]]
@@ -843,11 +843,10 @@ wheels = [
 
 [[package]]
 name = "neorc"
-version = "0.1.dev201+gdefc6f577"
-source = { git = "https://github.com/the-guish/neorc?subdirectory=python%2Fneorc&rev=defc6f577fc5a63b9a58e3b9ab0ec05fee3ebd8a#defc6f577fc5a63b9a58e3b9ab0ec05fee3ebd8a" }
+version = "0.1.dev202+gb6bab6a93"
+source = { git = "https://github.com/the-guish/neorc?subdirectory=python%2Fneorc&rev=b6bab6a93f13c08fb60812305e0ca77de7de41d7#b6bab6a93f13c08fb60812305e0ca77de7de41d7" }
 dependencies = [
     { name = "neorc-core" },
-    { name = "oneberth" },
 ]
 
 [package.optional-dependencies]
@@ -857,16 +856,11 @@ http = [
 
 [[package]]
 name = "neorc-core"
-version = "0.1.dev201+gdefc6f577"
-source = { git = "https://github.com/the-guish/neorc?subdirectory=python%2Fneorc-core&rev=defc6f577fc5a63b9a58e3b9ab0ec05fee3ebd8a#defc6f577fc5a63b9a58e3b9ab0ec05fee3ebd8a" }
+version = "0.1.dev202+gb6bab6a93"
+source = { git = "https://github.com/the-guish/neorc?subdirectory=python%2Fneorc-core&rev=b6bab6a93f13c08fb60812305e0ca77de7de41d7#b6bab6a93f13c08fb60812305e0ca77de7de41d7" }
 dependencies = [
     { name = "pyyaml" },
 ]
-
-[[package]]
-name = "oneberth"
-version = "0.1.dev13+g822e025a6"
-source = { git = "https://github.com/open-shipyard/oneberth?subdirectory=python%2Foneberth&rev=822e025a692d8f5d2ec39c2738cd7d9235936ee8#822e025a692d8f5d2ec39c2738cd7d9235936ee8" }
 
 [[package]]
 name = "openshell"

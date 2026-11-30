@@ -39,7 +39,7 @@ async def test_a_code_task_starts_a_run_of_the_flow_with_the_console_s_token(
         "status": "running",
         "deadline": "2026-11-29T13:00:00Z",
         "branch": f"m3/task-{RUN_ID}",
-        "run_url": f"https://neorc.example/ui/#/neorc/runs/{RUN_ID}",
+        "run_url": f"https://neorc.example/ui/#/runs/{RUN_ID}",
     }
     sent = fake_neorc.received[0]
     assert sent.url == "http://neorc-manager.test:8420/neorc/flows/m3_code_task/runs"
@@ -209,7 +209,7 @@ async def test_the_run_s_link_starts_at_the_manager_without_a_ui_address(
     async for http in client_for(app):
         response = await http.post("/api/code-tasks", json=code_task())
 
-        assert response.json()["run_url"] == f"http://127.0.0.1:8420/ui/#/neorc/runs/{RUN_ID}"
+        assert response.json()["run_url"] == f"http://127.0.0.1:8420/ui/#/runs/{RUN_ID}"
 
 
 @pytest.mark.parametrize(

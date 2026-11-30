@@ -4,8 +4,8 @@ It runs ``neorc worker start`` with the code location of m3-factory's handlers, 
 worker then keeps the leases, the heartbeats and the startup checks. The variables:
 
 - ``NEORC_MANAGER_ADDRESS``: the address of neorc's manager, as neorc reads it.
-- ``M3_NEORC_TOKEN_FILE``: a file with the worker's neorc token, of the role ``neorc/worker``
-  on the queue. ``NEORC_API_TOKEN`` holds the token itself instead.
+- ``M3_NEORC_TOKEN_FILE``: a file with the secret of the worker's neorc caller. The caller's
+  role holds ``neorc/queues/m3-code:work``. ``NEORC_API_TOKEN`` holds the secret itself instead.
 - ``M3_NEORC_CODE_LOCATION``: the folder of the handlers, ``neorc-code/`` of the image by
   default.
 - ``M3_NEORC_QUEUE``: the queue, ``m3-code`` by default.

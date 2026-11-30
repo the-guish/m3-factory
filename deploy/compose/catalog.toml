@@ -1,4 +1,4 @@
-# The lists of values of the console's "+ Code Task", for the local Compose project
+# The lists of values of the console's "+ Code Task", for the Compose project of the tests
 # (components/console/README.md, "The lists of values"). The worker there has the receipt
 # runner, which reads no repository and calls no model: the values only need to be on the lists.
 time_limits = [30, 60, 120, 240]

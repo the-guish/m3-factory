@@ -502,7 +502,7 @@ function codeTaskForm(config, lists, from) {
       </form>
       <section class="card" id="ct-side">
         <h2>Run</h2>
-        <p class="muted small">The console's server starts a run of the neorc flow <span class="mono">${FLOW}</span> with these inputs, with its own token. A neorc worker takes the run's one task.</p>
+        <p class="muted small">The console's server starts a run of the neorc flow <span class="mono">${FLOW}</span> with these inputs, with its own secret. A neorc worker takes the run's one task.</p>
         <pre class="prompt-box" id="ct-preview"></pre>
         <div id="ct-started"></div>
       </section>

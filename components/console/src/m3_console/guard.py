@@ -1,7 +1,7 @@
 """Who may reach the console: a request for one of its own host names, from its own pages.
 
-The console starts neorc runs with its own token, and nobody signs in yet. Three guards keep
-other sites from using that token through a person's browser:
+The console starts neorc runs with its own secret, and nobody signs in yet. Three guards keep
+other sites from using that secret through a person's browser:
 
 - **The host.** A request must name an allowed host in its ``Host`` header. A page whose
   domain is rebound to the console's address (DNS rebinding) names its own host, and is
