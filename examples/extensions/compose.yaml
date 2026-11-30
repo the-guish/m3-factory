@@ -1,6 +1,6 @@
 # m3-factory with the extension packs of this folder, on one host: neorc's manager and scheduler,
-# Keycloak, the upload of every flow, the code worker of code-worker/, a worker per queue of the packs,
-# the console with the packs' screens, and oneberth's shell.
+# Keycloak, the upload of every flow, the code worker with every pack's runners, a worker per queue
+# of the packs, the console with the packs' screens, and oneberth's shell.
 #
 # It builds nothing. It runs the images that ./build.sh built, under the names of the same
 # M3_IMAGE_PREFIX and M3_IMAGE_TAG: the images that run here are the images a deployment runs.
@@ -114,13 +114,14 @@ services:
       NEORC_API_TOKEN: ${NEORC_CALLER_M3_CI_SECRET:?pass --env-file test.env}
     volumes:
       - ${M3_FACTORY_DIR:-../..}/components/worker-neorc/flows:/m3-flows:ro
-      - .:/packs:ro
+      - ./packs:/packs:ro
 
-  # The code worker of code-worker/, in place of m3-factory's: on the queue m3-code, with the
-  # built-in runners and sec-triage's. "+ Code Task" runs on the default, M3_RUNNER: the stand-in
-  # receipt here. sec-triage's runners ask the stand-in agent here. M3_EXTENSIONS_RUNNER=
-  # fabric-openshell and M3_EXTENSIONS_AGENT=fabric-openshell name the real agent for both, with
-  # the settings of examples/docker/agent.yaml, and the pull requests' repositories in them.
+  # The code worker, in place of m3-factory's: on the queue m3-code, with the built-in runners, the
+  # deployment's own of code-worker/, and every pack's runners/. "+ Code Task" runs on the
+  # default, M3_RUNNER: the stand-in receipt here. sec-triage's runners ask the deployment's
+  # stand-in agent here. M3_EXTENSIONS_RUNNER=fabric-openshell and M3_EXTENSIONS_AGENT=
+  # fabric-openshell name the real agent for both, with the settings of
+  # examples/docker/agent.yaml, and the pull requests' repositories in them.
   worker:
     <<: *built
     image: ${M3_IMAGE_PREFIX:-}m3-code-worker:${M3_IMAGE_TAG:-latest}
@@ -136,7 +137,7 @@ services:
       - neorc-worker
 
   # sec-triage's worker without an agent: the executables of
-  # sec-triage/workers/sec-triage-functions/, which route the triage and write the report.
+  # packs/sec-triage/workers/sec-triage-functions/, which route the triage and write the report.
   ext-sec-triage-functions:
     <<: *built
     image: ${M3_IMAGE_PREFIX:-}m3-ext-sec-triage-functions:${M3_IMAGE_TAG:-latest}
