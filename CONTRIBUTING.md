@@ -77,6 +77,8 @@ CI runs them on every pull request.
 
 ## Licence
 
-The repository is "all rights reserved" (LICENSE), and Luis Castro is its only author. The
-project takes no outside contributions yet. The licence is settled before a second contributor
-joins (docs/legal/licensing.md).
+m3-factory is under the Apache License 2.0 (LICENSE, docs/legal/licensing.md). A contribution
+comes in under Apache-2.0, and its contributor keeps the copyright.
+
+The copyright line names "The m3-factory Authors" (NOTICE), and AUTHORS.md lists them. A
+contributor who keeps the copyright of their work adds a line there in their first pull request.

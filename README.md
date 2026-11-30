@@ -1,5 +1,6 @@
 # m3-factory
-All rights reserved: see [LICENSE](LICENSE) and [docs/legal/licensing.md](docs/legal/licensing.md).
+m3-factory is under the [Apache License 2.0](LICENSE): see
+[docs/legal/licensing.md](docs/legal/licensing.md).
 Contributions follow [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## The Compose project of the tests
