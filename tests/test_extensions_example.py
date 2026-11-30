@@ -2,8 +2,9 @@
 
 neorc's cluster runs in this process, with one code location that holds both workers' code: the
 executables of sec-triage-functions, and m3-factory's handlers, which the code worker runs. The code
-worker's runners are on the import path and in M3_RUNNERS, as its image puts them, and they ask
-the stand-in agent, as the example's Compose project does without a gateway.
+worker offers the deployment's runners of code-worker/, on the import path and in M3_RUNNERS, and
+every pack's runners/, from M3_RUNNER_PACKS, as its image does. sec-triage's runners ask the
+deployment's stand-in agent, as the example's Compose project does without a gateway.
 """
 
 from __future__ import annotations
@@ -23,17 +24,18 @@ from neorc_core.local import LocalCluster
 from pydantic import JsonValue
 
 from m3_core import Outcome, Runner, Task
-from m3_worker_neorc import close_runner, use_runner
+from m3_worker_neorc import close_runner, runner_names, use_runner
 
 ROOT = Path(__file__).parents[1]
 EXAMPLE = ROOT / "examples" / "extensions"
-PACK = EXAMPLE / "sec-triage"
+PACKS = EXAMPLE / "packs"
+PACK = PACKS / "sec-triage"
 CODE_WORKER = EXAMPLE / "code-worker"
 DEADLINE: JsonValue = {"$datetime": datetime(2100, 1, 1, tzinfo=UTC).isoformat()}
 
 
 def _image_env() -> dict[str, str]:
-    """The ENV of the code worker's Dockerfile."""
+    """The ENV of the deployment's code worker's Dockerfile."""
     text = (CODE_WORKER / "Dockerfile").read_text().replace("\\\n", " ")
     line = next(line for line in text.splitlines() if line.startswith("ENV "))
     return dict(part.split("=", 1) for part in line.split()[1:])
@@ -48,8 +50,10 @@ async def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncItera
     code = tmp_path / "neorc-code"
     shutil.copytree(ROOT / "components" / "worker-neorc" / "neorc-code", code)
     shutil.copytree(PACK / "workers" / "sec-triage-functions" / "executables", code / "executables")
+    monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.syspath_prepend(str(CODE_WORKER / "runners"))
     monkeypatch.setenv("M3_RUNNERS", _image_env()["M3_RUNNERS"])
+    monkeypatch.setenv("M3_RUNNER_PACKS", str(PACKS))
     monkeypatch.setenv("M3_RUNNER", "receipt")
     monkeypatch.setenv("SEC_TRIAGE_AGENT", "stand-in-agent")
     # neorc imports the handler's module once a process: each test's code location is new.
@@ -154,7 +158,23 @@ def test_pick_reviewer_names_the_deep_review_for_security_alone() -> None:
             check=True,
         )
         assert json.loads(done.stdout) == runner
-        assert runner in _image_env()["M3_RUNNERS"]
+        assert runner in _pack_runners()
+
+
+def test_the_pack_brings_its_runners_and_the_deployment_s_code_worker_holds_none_of_them() -> None:
+    offered = runner_names(
+        {"M3_RUNNERS": _image_env()["M3_RUNNERS"], "M3_RUNNER_PACKS": str(PACKS)}
+    )
+
+    assert _pack_runners() == {
+        "sec-triage": "sec_triage:SecTriage",
+        "sec-review": "sec_triage:SecReview",
+        "sec-review-deep": "sec_triage:DeepSecReview",
+    }
+    assert _pack_runners().items() <= offered.items()
+    assert offered["stand-in-agent"] == "stand_in_agent:StandInAgent"
+    assert not any(name in _image_env()["M3_RUNNERS"] for name in _pack_runners())
+    assert not (CODE_WORKER / "runners" / "sec_triage.py").exists()
 
 
 def test_the_compose_file_runs_a_worker_per_queue_on_its_built_image() -> None:
@@ -200,6 +220,12 @@ def test_each_worker_s_caller_works_its_queue_alone_with_a_secret_of_its_own() -
         assert compose["secrets"][caller] == {"environment": variable}
         assert f"\n{variable}=" in secrets
         assert variable in compose["services"]["neorc-manager"]["environment"]
+
+
+def _pack_runners() -> dict[str, str]:
+    listing = tomllib.loads((PACK / "runners" / "runners.toml").read_text())
+    runners: dict[str, str] = listing["runners"]
+    return runners
 
 
 def _queues() -> list[str]:
