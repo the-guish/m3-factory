@@ -6,6 +6,7 @@ members = [
     "components/console",
     "components/core",
     "components/cred-authz",
+    "components/tracklink",
     "components/worker",
     "components/worker-basic",
     "components/worker-neorc",
@@ -18,6 +19,7 @@ m3-cred-authz = { workspace = true }
 m3-worker = { workspace = true }
 m3-worker-basic = { workspace = true }
 m3-worker-neorc = { workspace = true }
+tracklink = { workspace = true }
 # neorc runs the tasks of m3-factory: its manager holds the flows and their runs, and its worker
 # runs the handlers of components/worker-neorc/. neorc is not on PyPI, so uv builds it from a
 # commit of its repository. m3-factory takes neorc's HTTP clients alone, which need no
@@ -41,6 +43,7 @@ dev = [
     # The browser of tests/browser/, with its pytest fixtures.
     "pytest-playwright>=0.7",
     "ruff>=0.8",
+    "tracklink",
     "types-jsonschema>=4.23",
 ]
 
@@ -76,6 +79,7 @@ testpaths = [
     "components/console/tests",
     "components/core/tests",
     "components/cred-authz/tests",
+    "components/tracklink/tests",
     "components/worker/tests",
     "components/worker-basic/tests",
     "components/worker-neorc/tests",
