@@ -5,11 +5,16 @@ neorc's manager, scheduler and worker run in this process, on neorc's in-memory 
 the flows and the handlers of components/worker-neorc/. The console reaches the manager through
 a transport that hands its ``POST /neorc/flows/{name}/runs`` to the cluster, as the manager's
 route does: so the flow's inputs and the console's agree.
+
+The transport lists the cluster's runs too, in neorc's own form, with the starter that the
+manager's route records: the person a call names, or the caller. So My Runs and neorc agree on
+a run, and on who started it.
 """
 
 from __future__ import annotations
 
 import json
+import uuid
 from collections.abc import AsyncIterator, Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -17,7 +22,8 @@ from pathlib import Path
 import httpx
 import pytest
 from console_testing import CATALOG, NEORC_URL, NOW, TOKEN, client_for, code_task
-from neorc_core import RunStatus
+from neorc_core import RunStarter, RunStatus, StarterKind
+from neorc_core import _wire as wire
 from neorc_core.local import LocalCluster
 
 from m3_console import Settings, create_app
@@ -25,6 +31,9 @@ from m3_core import Outcome, Runner, Task
 from m3_worker_neorc import use_runner
 
 WORKER_NEORC = Path(__file__).parents[1] / "components" / "worker-neorc"
+
+CALLER = "m3-console"
+"""The name of the console's caller, in the manager's ``oneberth.toml``."""
 
 
 class Recorder(Runner):
@@ -56,13 +65,31 @@ async def cluster() -> AsyncIterator[LocalCluster]:
 async def console(cluster: LocalCluster) -> AsyncIterator[httpx.AsyncClient]:
     async def manager(request: httpx.Request) -> httpx.Response:
         assert request.headers["authorization"] == f"Bearer {TOKEN}"
-        prefix, _, rest = request.url.path.partition("/neorc/flows/")
+        path, query = request.url.path, request.url.params
+        if (request.method, path) == ("GET", "/auth/session"):
+            return httpx.Response(200, json={"principal": {"subject": CALLER, "name": CALLER}})
+        if (request.method, path) == ("GET", "/neorc/runs"):
+            assert query["root_only"] == "true"
+            runs = await cluster.manager.list_runs(
+                status=RunStatus(query["status"]) if "status" in query else None,
+                before=uuid.UUID(query["before"]) if "before" in query else None,
+                limit=int(query["limit"]),
+            )
+            return httpx.Response(200, json={"runs": [wire.run_to(run) for run in runs]})
+        prefix, _, rest = path.partition("/neorc/flows/")
         flow, _, tail = rest.partition("/")
         assert (prefix, tail, request.method) == ("", "runs", "POST")
-        run = await cluster.client.start_run(flow, json.loads(request.content)["inputs"])
-        return httpx.Response(
-            201, json={"id": str(run.id), "flow": run.flow, "status": run.status.value}
+        # As the manager's route names the starter of a call: its user, or its caller.
+        user = request.headers.get("oneberth-user")
+        starter = (
+            RunStarter(StarterKind.USER, user, user)
+            if user
+            else RunStarter(StarterKind.SERVICE, CALLER, CALLER)
         )
+        run = await cluster.manager.start_run(
+            flow, json.loads(request.content)["inputs"], started_by=starter
+        )
+        return httpx.Response(201, json=wire.run_to(run))
 
     app = create_app(
         Settings(neorc_url=NEORC_URL, neorc_token=TOKEN, catalog=CATALOG),
@@ -110,3 +137,35 @@ async def test_an_agent_without_an_effort_reaches_the_runner_without_one(
         "adapter_id": "nvidia.fabric.opencode",
         "settings": {},
     }
+
+
+async def test_a_code_task_from_the_console_shows_in_my_runs_as_neorc_holds_it(
+    console: httpx.AsyncClient, cluster: LocalCluster, runner: Recorder
+) -> None:
+    # Someone else's run, and a run that nobody started: neither is the console's.
+    ada = RunStarter(StarterKind.USER, "ada-1", "Ada Lovelace")
+    inputs = (await cluster.manager.get_run(uuid.UUID(await _start(console)))).inputs
+    await cluster.manager.start_run("m3_code_task", inputs, started_by=ada)
+    await cluster.manager.start_run("m3_code_task", inputs)
+    started = await _start(console, prompt="Fix the typo in the README.")
+
+    run = await cluster.wait(uuid.UUID(started), timeout=30)
+    listed = (await console.get("/api/my-runs")).json()
+    succeeded = (await console.get("/api/my-runs", params={"status": "succeeded"})).json()
+
+    assert listed["starter"] == {"kind": "service", "id": CALLER}
+    assert len(listed["runs"]) == 2 and listed["next"] is None
+    mine = listed["runs"][0]
+    assert mine["id"] == started
+    assert (mine["flow"], mine["version"]) == ("m3_code_task", str(run.version))
+    assert mine["inputs"]["prompt"] == "Fix the typo in the README."
+    assert mine["inputs"]["repository"] == "acme/web"
+    assert mine["created_at"] == wire.datetime_to(run.created_at)
+    assert started in [run["id"] for run in succeeded["runs"]]
+    assert {run["status"] for run in succeeded["runs"]} == {"succeeded"}
+
+
+async def _start(console: httpx.AsyncClient, **changes: object) -> str:
+    response = await console.post("/api/code-tasks", json=code_task(**changes))
+    assert response.status_code == 201, response.text
+    return str(response.json()["run_id"])

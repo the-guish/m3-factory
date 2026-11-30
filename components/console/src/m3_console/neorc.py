@@ -1,7 +1,12 @@
 """The console's client of neorc's manager: the secret of one caller.
 
 The caller's role holds ``neorc/runs:start``, ``neorc/queues:read`` and ``neorc/runs:read``. The
-console starts runs, and reads the queues and their tasks for its screens Queues and Tasks.
+console starts runs, and reads the queues and their tasks for its screens Queues and Tasks, and
+the runs for My Runs.
+
+A run started for a person names that person, with oneberth-access's header of a call for a
+user. neorc's manager then records the person as the run's starter, and the console's caller
+alone otherwise.
 """
 
 from __future__ import annotations
@@ -17,6 +22,10 @@ log = logging.getLogger(__name__)
 
 API_PREFIX = "/neorc"
 """Where the manager serves its API, under its address."""
+
+USER_HEADER = "Oneberth-User"
+"""oneberth-access's header of a call for a user: the person's subject at the identity provider,
+which the console and the manager share."""
 
 
 class NeorcError(Exception):
@@ -40,11 +49,20 @@ class NeorcManager:
 
     def __init__(self, client: httpx.AsyncClient) -> None:
         self._client = client
+        self._caller: str | None = None
 
     async def start_run(
-        self, flow: str, inputs: dict[str, Any], *, upload: str = "components/worker-neorc/flows"
+        self,
+        flow: str,
+        inputs: dict[str, Any],
+        *,
+        user: str | None = None,
+        upload: str = "components/worker-neorc/flows",
     ) -> StartedRun:
         """Start a run of the latest version of ``flow`` with ``inputs``, and return it.
+
+        ``user`` is the subject of the person the console starts the run for. The manager
+        records that person as the run's starter, and the console's caller without one.
 
         - A ``401`` or a ``403`` refuses the console's token, and a ``404`` says the manager
           holds no such flow: the error names ``upload``, the flows to upload. The person can
@@ -56,7 +74,9 @@ class NeorcManager:
         """
         path = f"{API_PREFIX}/flows/{quote(flow, safe='')}/runs"
         try:
-            res = await self._client.post(path, json={"inputs": inputs})
+            res = await self._client.post(
+                path, json={"inputs": inputs}, headers={USER_HEADER: user} if user else None
+            )
         except httpx.TimeoutException:
             log.warning("neorc's manager did not answer in time")
             raise NeorcError(504, "neorc's manager did not answer in time.") from None
@@ -116,6 +136,35 @@ class NeorcManager:
         if not isinstance(body, dict) or not isinstance(body.get("task"), dict):
             raise NeorcError(502, "neorc's manager answered without a task.")
         return body
+
+    async def caller(self) -> str:
+        """The name the manager knows the console's secret by, such as ``m3-console``: the
+        starter of each run the console starts for no person. The manager says it once, in
+        oneberth-access's ``GET /auth/session``."""
+        if self._caller is None:
+            body = await self._get("/auth/session")
+            principal = body.get("principal") if isinstance(body, dict) else None
+            subject = principal.get("subject") if isinstance(principal, dict) else None
+            if not isinstance(subject, str) or not subject:
+                log.error("neorc's manager knows no caller by the console's token")
+                raise NeorcError(502, "neorc's manager refused the console's token.")
+            self._caller = subject
+        return self._caller
+
+    async def runs(
+        self, *, limit: int, status: str | None = None, before: str | None = None
+    ) -> list[dict[str, Any]] | None:
+        """Up to ``limit`` runs, the newest first, each with its ``started_by``. Sub-flow runs
+        stay out. ``status`` keeps the runs in that status, and ``before`` is the last run of the
+        page before. ``None`` when the manager holds no run ``before``. Needs
+        ``neorc/runs:read``."""
+        params: dict[str, Any] = {"limit": limit, "root_only": "true"}
+        if status:
+            params["status"] = status
+        if before:
+            params["before"] = before
+        body = await self._get(f"{API_PREFIX}/runs", params=params, found=False)
+        return None if body is None else _list(body, "runs")
 
     async def _get(
         self, path: str, *, params: dict[str, Any] | None = None, found: bool = True

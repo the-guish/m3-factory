@@ -402,6 +402,126 @@ function taskView(t) {
     </div>`;
 }
 
+// ---------- my runs ----------
+
+// neorc's statuses of a run.
+const RUN_STATES = ["active", "succeeded", "failed", "cancelled"];
+
+// The runs that neorc records as started by the person signed in, through the console's API.
+// `more` is the `before` of the next page, and `deeper` says a person asked for one.
+const noRuns = (status) => ({ status, runs: [], more: null, deeper: false, starter: null, error: "", loaded: false, reading: false });
+let myRuns = noRuns("");
+const runStatus = () => (RUN_STATES.includes(params().status) ? params().status : "");
+const myRunsPath = (status, more) =>
+  `my-runs?${new URLSearchParams({ ...(status && { status }), ...more })}`;
+
+// The newest runs again: their statuses now, and the runs started since. The answer replaces
+// what it covers of the loaded runs, and the older ones stay.
+async function loadMyRuns() {
+  const status = runStatus();
+  if (myRuns.status !== status) myRuns = noRuns(status);
+  const mine = myRuns;
+  try {
+    const a = await api(myRunsPath(status, { limit: Math.min(100, Math.max(PAGE, mine.runs.length)) }));
+    if (mine !== myRuns) return;
+    const fresh = new Set(a.runs.map((r) => r.id));
+    const last = Date.parse(a.runs.at(-1)?.created_at);
+    // The answer covers every run when neorc holds no older one, and the runs since its last one.
+    const covered = (r) => !a.next || Date.parse(r.created_at) > last;
+    mine.runs = [...a.runs, ...mine.runs.filter((r) => !fresh.has(r.id) && !covered(r))];
+    if (!mine.deeper || !a.next) mine.more = a.next;
+    mine.starter = a.starter;
+    mine.error = "";
+  } catch (e) {
+    if (mine === myRuns) mine.error = e.message;
+  }
+  mine.loaded = true;
+}
+
+// The page of runs before the loaded ones.
+async function olderRuns() {
+  const mine = myRuns;
+  if (!mine.more || mine.reading) return;
+  mine.reading = true;
+  myRunsScreen();
+  try {
+    const a = await api(myRunsPath(mine.status, { limit: PAGE, before: mine.more }));
+    const known = new Set(mine.runs.map((r) => r.id));
+    mine.runs = [...mine.runs, ...a.runs.filter((r) => !known.has(r.id))];
+    mine.more = a.next;
+    mine.deeper = true;
+    mine.error = "";
+  } catch (e) {
+    mine.error = e.message;
+  }
+  mine.reading = false;
+  if (mine === myRuns && location.hash.startsWith("#/my-runs")) myRunsScreen();
+}
+
+function took(from, to) {
+  const s = Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1000));
+  return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+}
+
+// What a run is about: a code task's description, or the first text among its inputs.
+const runAbout = (r) => r.inputs.prompt ?? r.inputs.pull_request ?? Object.entries(r.inputs).find(([k, v]) => k !== "repository" && typeof v === "string" && v)?.[1] ?? "";
+
+function myRunsScreen() {
+  const p = params();
+  const m = myRuns.status === runStatus() ? myRuns : noRuns(runStatus());
+  const runLink = (r) => {
+    const id = `<span class="mono" title="${esc(r.id)}">${esc(String(r.id).slice(0, 8))}</span>`;
+    return r.run_url ? `<a href="${esc(r.run_url)}" target="_blank" rel="noopener noreferrer" aria-label="Open the run ${esc(r.id)} in neorc">${id}</a>` : id;
+  };
+  const cols = [
+    { k: "run", label: "run", get: (r) => r.id, cell: runLink },
+    { k: "started", label: "started at", get: (r) => (r.created_at ? Date.parse(r.created_at) : null), cell: (r) => `<span class="nowrap">${clock(r.created_at)}</span> <span class="muted small">${ago(r.created_at)}</span>` },
+    { k: "flow", label: "flow", get: (r) => r.flow ?? null, cell: (r) => esc(r.flow) },
+    { k: "about", label: "about", get: (r) => `${r.inputs.repository ?? ""} ${runAbout(r)}`.trim() || null, cls: () => "prompt",
+      cell: (r) => `${r.inputs.repository ? `<span class="mono">${esc(r.inputs.repository)}</span> ` : ""}${esc(runAbout(r))}` || "—" },
+    { k: "status", label: "status", get: (r) => RUN_STATES.indexOf(r.status), cell: (r) => `<span class="badge s-${esc(r.status)}" title="${esc(r.reason)}">${esc(r.status)}</span>` },
+    { k: "took", label: "took", num: true, get: (r) => (r.finished_at && r.created_at ? Date.parse(r.finished_at) - Date.parse(r.created_at) : null), cell: (r) => (r.finished_at && r.created_at ? took(r.created_at, r.finished_at) : '<span class="muted">—</span>') },
+  ];
+  const { sorted, head, body } = sortable(m.runs, cols, p, { sort: "started", dir: "desc" });
+  const whose = !m.starter ? ""
+    : m.starter.kind === "user" ? "Every run that neorc records as started by you, of any flow: from this console, or from neorc itself."
+    : signInOn ? `You call as a program: these are the runs that the console started as ${m.starter.id}.`
+    : `Nobody signs in here: these are the runs that this console started as ${m.starter.id}, whoever asked.`;
+  const note = m.error ? `<p class="st-warn" role="status">neorc could not be read: ${esc(m.error)}</p>`
+    : m.loaded ? "" : '<p class="muted small" role="status">Reading neorc…</p>';
+  const none = !m.loaded ? "Reading neorc…"
+    : m.more ? "None of your runs among the runs read so far."
+    : m.status ? `None of your runs is ${m.status}.` : "You have started no run yet.";
+
+  view.innerHTML = `
+    <header class="page"><h1>My Runs</h1><a class="btn" href="#/code-task">+ Code Task</a></header>
+    <p class="muted" id="my-runs-whose">${esc(whose)}</p>
+    ${note}
+    <section class="card" data-testid="my-runs">
+      <div class="filters">
+        <div class="chips">
+          <button class="chip ${!m.status ? "on" : ""}" data-status="">all</button>
+          ${RUN_STATES.map((s) => `<button class="chip ${m.status === s ? "on" : ""}" data-status="${s}">${s}</button>`).join("")}
+        </div>
+      </div>
+      <div class="scroll">
+      <table class="tasks">
+        <thead><tr>${head}</tr></thead>
+        <tbody>${body.map((cells, i) => `<tr data-run-id="${esc(sorted[i].id)}">${cells}</tr>`).join("") || `<tr><td colspan="${cols.length}" class="muted center">${none}</td></tr>`}</tbody>
+      </table>
+      </div>
+      <div class="pager">
+        <span class="muted small">${sorted.length} run${sorted.length === 1 ? "" : "s"}${m.more ? ", and neorc holds older runs" : ""}</span>
+        <span class="spacer"></span>
+        ${m.more ? `<button class="btn ghost" id="older-runs" ${m.reading ? "disabled" : ""}>${m.reading ? "Reading…" : "Older runs"}</button>` : ""}
+      </div>
+    </section>`;
+
+  bindSort(p);
+  view.querySelectorAll(".chip").forEach((b) => (b.onclick = () => setParams({ ...p, status: b.dataset.status })));
+  view.querySelector("#older-runs")?.addEventListener("click", olderRuns);
+}
+
 // ---------- + Code Task ----------
 
 // The console's own API, next to the UI: /ui/ serves the page, ../api/ resolves to /api/, and both
@@ -529,7 +649,7 @@ function codeTaskForm(config, lists, from) {
       </form>
       <section class="card" id="ct-side">
         <h2>Run</h2>
-        <p class="muted small">The console's server starts a run of the neorc flow <span class="mono">${FLOW}</span> with these inputs, with its own secret. A neorc worker takes the run's one task.</p>
+        <p class="muted small">The console's server starts a run of the neorc flow <span class="mono">${FLOW}</span> with these inputs, with its own secret${me ? ", in your name" : ""}. A neorc worker takes the run's one task.</p>
         <pre class="prompt-box" id="ct-preview"></pre>
         <div id="ct-started"></div>
       </section>
@@ -636,7 +756,10 @@ function startedRun(run, sent) {
         <dt>branch</dt><dd class="mono">${esc(run.branch)}</dd>
         <dt>deadline</dt><dd>${clock(run.deadline)}</dd>
       </dl>
-      ${run.run_url ? `<p><a class="btn ghost" href="${esc(run.run_url)}" target="_blank" rel="noopener noreferrer">Open the run in neorc</a></p>` : ""}
+      <p class="actions">
+        ${run.run_url ? `<a class="btn ghost" href="${esc(run.run_url)}" target="_blank" rel="noopener noreferrer">Open the run in neorc</a>` : ""}
+        <a class="btn ghost" href="#/my-runs">See My Runs</a>
+      </p>
     </section>`;
 }
 
@@ -842,15 +965,16 @@ async function extensionScreen(pack, id) {
 
 // ---------- router ----------
 
-// A screen of neorc's queues and tasks: shown with what the console has, then again once neorc
-// answers. It reads neorc again every 5 s, and shows the answer unless the person is typing.
+// A screen of neorc's queues and tasks, or of a person's runs: shown with what the console has,
+// then again once neorc answers. It reads neorc again every 5 s, with `read`, and shows the
+// answer unless the person is typing.
 const REFRESH_MS = 5000;
 let refreshTimer;
-function listScreen(screen) {
+function listScreen(screen, read = load) {
   const mine = shown;
   screen();
   const again = () =>
-    load().then(() => {
+    read().then(() => {
       if (mine !== shown) return;
       if (!view.contains(document.activeElement) || !document.activeElement.matches("input, select")) {
         screen();
@@ -880,6 +1004,7 @@ function route() {
   if (top === "tasks" && id) taskScreen(id);
   else if (top === "tasks") listScreen(tasksScreen);
   else if (top === "code-task") codeTaskScreen();
+  else if (top === "my-runs") listScreen(myRunsScreen, loadMyRuns);
   else if (top === "workers") listScreen(workersScreen);
   else if (top === "preferences") preferencesScreen();
   else if (top === "x") extensionScreen(id, part);

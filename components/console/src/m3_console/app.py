@@ -9,13 +9,14 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
+from uuid import UUID
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
-from oneberth_access import Access, require
+from oneberth_access import Access, Principal, require
 from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError
 from starlette.responses import Response
 
@@ -40,6 +41,25 @@ parser and the validators out of stack: the console refuses it before it parses.
 
 QUEUE_TASKS = 500
 """How many tasks the console reads of each queue: the most neorc's manager answers at once."""
+
+MY_RUNS = 25
+"""How many runs a page of My Runs holds, unless the request says otherwise."""
+
+MAX_MY_RUNS = 100
+"""The most runs a page of My Runs holds."""
+
+RUNS_READ = 100
+"""How many runs the console reads of neorc's manager at once, to find a person's among them."""
+
+RUN_READS = 5
+"""How many times the console reads neorc's runs for one page of My Runs. neorc's list takes no
+starter, so the console reads it page by page, and keeps the person's runs."""
+
+MAX_INPUT_CHARACTERS = 280
+"""The longest text of a run's input in My Runs: a description is cut there."""
+
+RunStatus = Literal["active", "succeeded", "failed", "cancelled"]
+"""neorc's statuses of a run."""
 
 READ = "m3/console:read"
 """The permission of the console's reads: its lists, the queues, the tasks, the screens."""
@@ -162,6 +182,10 @@ def create_app(
     )
     read: list[Any] = [] if access is None else [Depends(require(READ))]
     start: list[Any] = [] if access is None else [Depends(require(START))]
+
+    async def user_of(request: Request) -> str | None:
+        """The subject of the person who asks, or ``None``: see ``_user``."""
+        return None if access is None else _user(await access.principal_of(request))
 
     @app.middleware("http")
     async def guard_and_headers(
@@ -319,7 +343,7 @@ def create_app(
             "runner": "",
         }
         try:
-            run = await neorc.start_run(CODE_TASK_FLOW, inputs)
+            run = await neorc.start_run(CODE_TASK_FLOW, inputs, user=await user_of(request))
         except NeorcError as e:
             raise HTTPException(e.status, e.detail) from None
         base = settings.run_link_base
@@ -401,6 +425,65 @@ def create_app(
         task["inputs"] = delivery.get("inputs") or {}
         return task
 
+    @app.get(
+        "/api/my-runs",
+        dependencies=read,
+        tags=["neorc"],
+        responses={
+            **neorc_read_errors,
+            404: {"description": "neorc holds no run to go on from: `before` names none."},
+        },
+    )
+    async def my_runs(
+        request: Request,
+        status: RunStatus | None = None,
+        before: UUID | None = None,
+        limit: Annotated[int, Query(ge=1, le=MAX_MY_RUNS)] = MY_RUNS,
+    ) -> dict[str, Any]:
+        """The runs that the person who asks started, of any flow, the newest first.
+
+        neorc records who started each run, and the console keeps the runs of ``starter``: the
+        person signed in, wherever they started the run, or the console's own caller for a
+        program and without sign-in. ``status`` keeps the runs in that status. ``next`` is the
+        ``before`` of the next page, or ``null`` at the end. A page may hold fewer than
+        ``limit`` runs, or none, with a ``next``: the console reads 500 of neorc's runs at most
+        for one page.
+        """
+        refused = read_refusal(request, allowed_hosts)
+        if refused:
+            raise HTTPException(*refused)
+        neorc = _configured(request)
+        runs: list[dict[str, Any]] = []
+        cursor = str(before) if before else None
+        older = True
+        try:
+            user = await user_of(request)
+            starter = (
+                {"kind": "user", "id": user}
+                if user
+                else {"kind": "service", "id": await neorc.caller()}
+            )
+            for _ in range(RUN_READS):
+                page = await neorc.runs(limit=RUNS_READ, status=status, before=cursor)
+                if page is None:
+                    raise HTTPException(404, "neorc holds no run to go on from.")
+                taken = 0
+                for run in page:
+                    if len(runs) == limit:
+                        break
+                    taken += 1
+                    if isinstance(run.get("id"), str):
+                        cursor = run["id"]
+                    if _started_by(run, starter):
+                        runs.append(_run(run, settings.run_link_base))
+                # neorc's last page is a short one.
+                older = taken < len(page) or len(page) == RUNS_READ
+                if len(runs) == limit or not older:
+                    break
+        except NeorcError as e:
+            raise HTTPException(e.status, e.detail) from None
+        return {"starter": starter, "runs": runs, "next": cursor if older else None}
+
     extensions = settings.extensions
 
     @app.get(
@@ -451,7 +534,12 @@ def create_app(
             raise _refused("inputs", "The body is an object with the run's inputs alone.")
         neorc = _configured(request)
         try:
-            run = await neorc.start_run(flow, inputs, upload="the flows/ of its extension's pack")
+            run = await neorc.start_run(
+                flow,
+                inputs,
+                user=await user_of(request),
+                upload="the flows/ of its extension's pack",
+            )
         except NeorcError as e:
             raise HTTPException(e.status, e.detail) from None
         base = settings.run_link_base
@@ -484,6 +572,50 @@ def _configured(request: Request) -> NeorcManager:
             "M3_FACTORY_CONSOLE_NEORC_TOKEN_FILE.",
         )
     return neorc
+
+
+def _user(principal: Principal | None) -> str | None:
+    """The subject of the person who asks: someone signed in, or the user that a caller names.
+    ``None`` for a caller's system user, and for nobody. The console starts a run for that
+    person, and lists their runs; without one, its own caller at neorc stands for them."""
+    if principal is None or principal.subject == principal.application:
+        return None
+    return principal.subject
+
+
+def _started_by(run: dict[str, Any], starter: dict[str, str]) -> bool:
+    """Whether neorc records ``starter`` as the one who started ``run``."""
+    by = run.get("started_by")
+    return (
+        isinstance(by, dict) and by.get("kind") == starter["kind"] and by.get("id") == starter["id"]
+    )
+
+
+def _run(wire: dict[str, Any], run_link_base: str | None) -> dict[str, Any]:
+    """A run of neorc's, as My Runs shows it: no output, and each input cut short."""
+    run_id = wire.get("id")
+    inputs = wire.get("inputs")
+    return {
+        "id": run_id,
+        "run_url": f"{run_link_base}/ui/#/runs/{run_id}" if run_link_base and run_id else None,
+        "flow": wire.get("flow"),
+        "version": wire.get("version"),
+        "status": wire.get("status"),
+        "reason": wire.get("reason"),
+        "created_at": wire.get("created_at"),
+        "finished_at": wire.get("finished_at"),
+        "inputs": {
+            name: _short(value)
+            for name, value in (inputs.items() if isinstance(inputs, dict) else ())
+            if isinstance(value, str | int | float | bool)
+        },
+    }
+
+
+def _short(value: str | int | float | bool) -> str | int | float | bool:
+    if isinstance(value, str) and len(value) > MAX_INPUT_CHARACTERS:
+        return value[:MAX_INPUT_CHARACTERS].rstrip() + "…"
+    return value
 
 
 def _task(wire: dict[str, Any], run_link_base: str | None, flow: Any = None) -> dict[str, Any]:

@@ -4,8 +4,9 @@ The console is the interface of m3-factory for people. It starts code tasks, and
 the workers, the tasks, and each task's result and logs.
 
 The console is a FastAPI service, `m3-console`, and the web UI it serves. "+ Code Task" starts a
-run of the neorc flow `m3_code_task`. Queues and Tasks show neorc's queues and their tasks. Workers
-stays empty: neorc reports no workers yet.
+run of the neorc flow `m3_code_task`. My Runs shows the runs that the person signed in started,
+as neorc records them. Queues and Tasks show neorc's queues and their tasks. Workers stays empty:
+neorc reports no workers yet.
 
 ## The service
 
@@ -23,6 +24,7 @@ needs of a neorc deployment"). People sign in with oneberth-access, when it is c
 | `GET /api/config` | whether a neorc manager is configured, and whether the lists hold a repository and an agent |
 | `GET /api/extensions` | the screens of the extensions' packs: each with its `module`, its `styles` and the `flows` it may start |
 | `POST /api/flows/{flow}/runs` | takes `{"inputs": {...}}`, and starts a run of a flow that a screen names; `404` for any other flow; answers `201` with `run_id`, `status` and `run_url` |
+| `GET /api/my-runs` | the runs that the one who asks started, of any flow, the newest first: `starter`, `runs` and `next` ("My Runs") |
 | `GET /api/queues` | neorc's queues, each with its `name` and `kind` |
 | `GET /api/tasks` | the tasks of every queue that changed in the last 24 hours, up to 500 per queue, the last published first: each with its `id`, `run_id`, `run_url`, `flow`, `queue`, `handler`, `status`, `attempts`, `lease_expires_at`, `created_at`, `started_at`, `finished_at`, `result` and `error` |
 | `GET /api/tasks/{id}` | one task, as above, with its `inputs`; `404` when neorc holds no such task |
@@ -106,9 +108,37 @@ anyone who reaches the console.
 - A person's groups at the identity provider give their roles, in the roles file.
 - A program calls the API with its caller's secret, as `Authorization: Bearer`. It acts as the
   caller's system user, with the roles that list the caller.
-- The console calls neorc as its caller `m3-console`. neorc records that caller as the one who
-  started a run.
+- The console calls neorc as its caller `m3-console`, and names the person who asks. neorc records
+  that person as the one who started a run ("My Runs").
 - `examples/extensions/console/` holds the files of the tests, with the Keycloak of the tests.
+
+### My Runs
+
+neorc's manager records who started each run. `GET /api/my-runs` lists the runs of the one who
+asks, as the manager holds them.
+
+- The console starts a run for the person signed in. It calls the manager with its own secret, and
+  names the person's subject in `Oneberth-User`, oneberth-access's header of a call for a user.
+  The manager records the person as the run's starter, with the kind `user`.
+- The console and the manager share one identity provider, so a subject names one person in both.
+  My Runs then lists the runs that the person started in neorc's own UI too.
+- A program that calls with a caller's secret is no person, unless it names one in
+  `Oneberth-User`. For a program, and without sign-in, the console's own caller starts the run,
+  with the kind `service`. My Runs then lists the runs that the console started for no person.
+- `starter` says whose runs the answer holds: `{"kind": "user", "id": "<subject>"}`, or
+  `{"kind": "service", "id": "m3-console"}`. The manager names the console's caller in its
+  `GET /auth/session`, and the console asks once.
+- Each run has its `id`, `run_url`, `flow`, `version`, `status`, `reason`, `created_at`,
+  `finished_at` and `inputs`. The inputs are the texts, the numbers and the booleans alone, and a
+  text is cut at 280 characters. The run's output stays in neorc.
+- `status` keeps the runs in one of neorc's statuses: `active`, `succeeded`, `failed` or
+  `cancelled`. `limit` is 25 by default, and 100 at most. `next` is the `before` of the next page,
+  and `null` at the end. A `before` that names no run gets `404`.
+- neorc's list of runs takes no starter. The console reads it 100 runs at a time, 500 at most for
+  one page, and keeps the starter's. A page may hold fewer runs than `limit`, or none, with a
+  `next` to go on from.
+- Sub-flow runs stay out. A run's tree has the starter of its first run.
+- A run that the console started before it named people stays its caller's.
 
 ### Other sites
 
@@ -194,17 +224,18 @@ with the Compose project's manager and the console's secret from `examples/docke
 - `tests/e2e/run.sh` starts a code task through the console's image, and sees the neorc worker
   run it.
 - `tests/browser/run.sh` starts a code task on "+ Code Task", in Chromium, and sees the run
-  succeed. The person then follows the run's link, signs in to neorc's UI as `ada`, and sees the
-  run there.
+  succeed. The person then finds the run in My Runs, follows its link, signs in to neorc's UI as
+  `ada`, and sees the run there.
 
 ## Screens
 
-The menu on the left holds four screens: + Code Task, Queues, Workers and Tasks. The profile at
-its foot opens Preferences.
+The menu on the left holds five screens: + Code Task, My Runs, Queues, Workers and Tasks. The
+profile at its foot opens Preferences.
 
 | screen | route | shows |
 |---|---|---|
 | + Code Task | `#/code-task` | the lists of a code task and its description, beside the run the console's server starts; then the started run, with its branch and its link to neorc's UI |
+| My Runs | `#/my-runs` | the runs that the person signed in started, the newest first: each with its flow, what it is about, its status, how long it took, and a link to the run in neorc's UI; filtered by status |
 | Queues | `#/queues` | a bar chart of the queued tasks per queue, in lexicographical order; then one row per queue with its queued and running tasks, and its completed tasks and errors of the last hour |
 | Workers | `#/workers` | each worker's queue, status, last heartbeat, CPU, memory and running tasks |
 | Tasks | `#/tasks` | every task with its creation time, queue, worker and status, filtered by queue, status and text, 25 to a page |
@@ -220,6 +251,11 @@ its foot opens Preferences.
 - A refusal shows its reason under the form, and the form stays as it was.
 - A started run shows in `#run-started` (`data-testid="run-started"`), with its id in
   `data-run-id`, for a browser test.
+- A started run links to My Runs. My Runs reads neorc again every 5 seconds, and "Older runs"
+  reads the page before the runs on show.
+- My Runs says whose runs it shows: the person's, or the console's own without a person.
+- The list of My Runs is `data-testid="my-runs"`, and each run's row has its id in `data-run-id`,
+  for a browser test.
 - "Run again" on a task opens "+ Code Task" with that task's repository, branch and prompt.
 - Every table sorts by any column, both ways. A queue's row opens the Tasks screen, filtered to it.
 - A completed task finished with success. An error finished with an error, the deadline included.
@@ -265,8 +301,11 @@ reads real data.
   on each claim and heartbeat, or a registry.
 - **Worker resources.** A heartbeat carries no CPU or memory. The Workers screen needs them on the
   heartbeat, or from the platform's metrics, such as the Kubernetes metrics API.
-- **Runs as the person.** The console starts runs as its caller `m3-console`. oneberth-access's
-  calls for a user would let neorc record the person who signed in.
+- **A starter in neorc's list of runs.** neorc lists runs by flow and by status alone, so the
+  console reads the runs page by page to find a person's. A starter in `GET /neorc/runs` would
+  answer My Runs in one read. neorc's stores already hold each run's starter.
+- **A person's name at neorc.** A call for a user carries the subject alone. neorc's UI then shows
+  the subject as the starter of a run from the console, and the name for a run started there.
 - **Preferences per user.** The theme is kept in the browser. A store would keep it per person.
 - **Logs.** The worker, the sandbox and `cred-proxy` each log elsewhere. The console needs one
   place that holds them per task, such as a log store queried by task id.

@@ -1,8 +1,9 @@
 #!/bin/sh
 # A person's journey in the console, in a real browser: the person starts a code task on the
-# "+ Code Task" screen, and the neorc worker runs it. The person then opens the run in neorc's UI,
-# and signs in at Keycloak as ada. It runs the Compose project of the tests: neorc's manager and
-# scheduler, Keycloak, the upload of the flows, the neorc worker and the console.
+# "+ Code Task" screen, and the neorc worker runs it. The person finds the run in My Runs, opens
+# it in neorc's UI, and signs in at Keycloak as ada. It runs the Compose project of the tests:
+# neorc's manager and scheduler, Keycloak, the upload of the flows, the neorc worker and the
+# console.
 #
 # The sign-in needs the two fixed addresses of examples/docker/neorc/oneberth.toml. The manager
 # takes the host's port 8420, and Keycloak the port 8080. Both ports must be free.

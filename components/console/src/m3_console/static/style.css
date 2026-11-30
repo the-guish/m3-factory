@@ -81,6 +81,8 @@ td.prompt { white-space: normal; min-width: 260px; max-width: 420px; color: var(
 .badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: var(--pill); color: #fff; white-space: nowrap; font-family: system-ui, sans-serif; }
 .s-pending { background: var(--queued); } .s-received { background: var(--waiting); } .s-running { background: var(--leased); }
 .s-succeeded { background: var(--finished); } .s-failed { background: var(--error); }
+/* A run's: active while its tasks go on. */
+.s-active { background: var(--leased); } .s-cancelled { background: var(--waiting); }
 .st-ok { color: var(--finished); font-weight: 600; } .st-bad { color: var(--error); font-weight: 600; } .st-warn { color: var(--leased); font-weight: 600; }
 
 /* task */

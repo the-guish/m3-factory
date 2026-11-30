@@ -8,6 +8,7 @@
 # - a pull request that touches security is triaged, and reviewed by sec-review-deep, on Fable;
 # - any other is reviewed by sec-review, on Opus;
 # - the run's output is the report, which the pack's worker wrote;
+# - a run that the caller starts for a person is that person's at neorc, and in My Runs;
 # - a runner the code worker does not offer fails the task;
 # - the console starts no flow that a screen does not name;
 #
@@ -77,17 +78,25 @@ body_of() {
     printf '%s\n' "$1" | sed '$d'
 }
 
-# The console's POST /api/flows/<flow>/runs with these inputs. Prints the body, then the status.
+# The console's POST /api/flows/<flow>/runs with these inputs, for the person that a third
+# argument names: the caller m3-tests then calls for that user, with oneberth-access's header.
+# Prints the body, then the status.
 start_run() {
     curl --silent --show-error --max-time 30 --request POST "$console/api/flows/$1/runs" \
-        --header "Authorization: Bearer $caller" \
+        --header "Authorization: Bearer $caller" ${3:+--header} ${3:+"Oneberth-User: $3"} \
         --header 'Content-Type: application/json' --write-out '\n%{http_code}' \
         --data "{\"inputs\": $2}"
 }
 
-# Starts a run through the console, and prints its id.
+# The console's GET /api/my-runs, as the caller m3-tests, or for the person that an argument names.
+my_runs() {
+    curl --silent --show-error --fail --max-time 30 "$console/api/my-runs" \
+        --header "Authorization: Bearer $caller" ${1:+--header} ${1:+"Oneberth-User: $1"}
+}
+
+# Starts a run through the console, for the person of a third argument, and prints its id.
 started() {
-    answer=$(start_run "$1" "$2")
+    answer=$(start_run "$1" "$2" "${3:-}")
     [ "$(status_of "$answer")" = 201 ] || fail "the console's POST /api/flows/$1/runs answered $answer"
     body_of "$answer" | sed -n 's/.*"run_id":"\([^"]*\)".*/\1/p'
 }
@@ -223,6 +232,35 @@ for expected in "\"run_id\":\"$run\"" '"status":"succeeded"' \
 done
 printf 'GET /api/queues: m3-code, sec-triage-functions; GET /api/tasks/%s: succeeded, with its inputs\n' \
     "$task"
+
+step "a person's run is theirs at neorc, and in My Runs"
+# The caller m3-tests calls for a person, as the console does for the person signed in.
+person=ada-of-the-journey
+theirs=$(started sec_triage "$(triage https://github.com/example/web/pull/8)" "$person")
+answer=$(ended "$theirs")
+case $answer in
+*"\"started_by\":{\"kind\":\"user\",\"id\":\"$person\""*) ;;
+*) fail "the manager records another starter of the run $theirs: $answer" ;;
+esac
+listed=$(my_runs "$person")
+case $listed in
+*"\"starter\":{\"kind\":\"user\",\"id\":\"$person\"}"*"\"id\":\"$theirs\""*) ;;
+*) fail "GET /api/my-runs of $person lists no run $theirs: $listed" ;;
+esac
+case $listed in
+*"\"id\":\"$run\""*) fail "GET /api/my-runs of $person lists the run $run of m3-tests: $listed" ;;
+esac
+# The caller alone is no person: its runs are those that the console started as m3-console.
+listed=$(my_runs)
+case $listed in
+*'"starter":{"kind":"service","id":"m3-console"}'*"\"id\":\"$run\""*) ;;
+*) fail "GET /api/my-runs of m3-tests lists no run $run: $listed" ;;
+esac
+case $listed in
+*"\"id\":\"$theirs\""*) fail "GET /api/my-runs of m3-tests lists the run $theirs of $person: $listed" ;;
+esac
+printf 'the run %s, started by the user %s; GET /api/my-runs: theirs alone, and m3-tests has its own\n' \
+    "$theirs" "$person"
 
 step "a runner the code worker does not offer fails the task"
 run=$(started sec_triage "$(triage https://github.com/example/web/pull/7 os:system)")

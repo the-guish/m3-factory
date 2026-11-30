@@ -14,7 +14,7 @@ import urllib.request
 from typing import Any
 
 import pytest
-from playwright.sync_api import ConsoleMessage, Page, expect
+from playwright.sync_api import Browser, ConsoleMessage, Page, expect
 
 RUN_TIMEOUT = 60.0
 PULL_REQUEST = "https://github.com/example/web/pull/11"
@@ -50,7 +50,49 @@ def test_a_person_triages_a_pull_request(page: Page) -> None:
     assert run["status"] == "succeeded", run
     assert run["output"]["pull_request"] == PULL_REQUEST
     assert run["output"]["reviewed_by"] == {"model": "claude-fable-5-2", "effort": "xhigh"}
+
+    # The screen's run shows in My Runs. The caller m3-tests is no person, so its runs are
+    # those that the console started as its own caller at neorc.
+    page.get_by_role("link", name="My Runs").click()
+    expect(page.locator("#my-runs-whose")).to_contain_text("started as m3-console")
+    mine = page.get_by_test_id("my-runs").locator(f'tr[data-run-id="{run_id}"]')
+    expect(mine).to_contain_text("sec_triage")
+    expect(mine).to_contain_text(PULL_REQUEST)
+    expect(mine.locator(".badge")).to_have_text("succeeded")
     assert errors == []
+
+
+def test_a_person_s_runs_are_theirs_alone(page: Page, browser: Browser, base_url: str) -> None:
+    """The caller of the tests calls for a person, as the console does for the person signed
+    in: neorc records the person, and My Runs lists their runs alone."""
+    page.goto("/ui/#/x/sec-triage/triage")
+    page.get_by_label("Pull request").fill(PULL_REQUEST)
+    page.get_by_role("button", name="Triage the pull request").click()
+    expect(page.get_by_test_id("sec-status")).to_contain_text("Run started")
+    of_the_caller = page.get_by_test_id("sec-status").get_attribute("data-run-id")
+
+    secret = os.environ["M3_CONSOLE_CALLER_SECRET"]
+    as_grace = {"Authorization": f"Bearer {secret}", "Oneberth-User": "grace-of-the-journey"}
+    context = browser.new_context(base_url=base_url, extra_http_headers=as_grace)
+    try:
+        grace = context.new_page()
+        grace.goto("/ui/#/x/sec-triage/triage")
+        expect(grace.locator("#profile")).to_contain_text("grace-of-the-journey")
+        grace.get_by_label("Pull request").fill(PULL_REQUEST)
+        grace.get_by_role("button", name="Triage the pull request").click()
+        expect(grace.get_by_test_id("sec-status")).to_contain_text("Run started")
+        hers = grace.get_by_test_id("sec-status").get_attribute("data-run-id")
+        assert hers and of_the_caller and hers != of_the_caller
+        started_by = _run_when_ended(hers)["started_by"]
+        assert (started_by["kind"], started_by["id"]) == ("user", "grace-of-the-journey")
+
+        grace.get_by_role("link", name="My Runs").click()
+        expect(grace.locator("#my-runs-whose")).to_contain_text("started by you")
+        mine = grace.get_by_test_id("my-runs")
+        expect(mine.locator(f'tr[data-run-id="{hers}"]')).to_be_visible()
+        expect(mine.locator(f'tr[data-run-id="{of_the_caller}"]')).to_have_count(0)
+    finally:
+        context.close()
 
 
 def test_the_browser_refuses_what_is_not_a_pull_request(page: Page) -> None:
