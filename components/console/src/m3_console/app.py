@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -35,6 +36,9 @@ MAX_BODY_BYTES = 1024 * 1024
 MAX_DEPTH = 64
 """The deepest a request's JSON may nest, counting its own object. Deeper JSON would run the
 parser and the validators out of stack: the console refuses it before it parses."""
+
+QUEUE_TASKS = 500
+"""How many tasks the console reads of each queue: the most neorc's manager answers at once."""
 
 MAX_PROMPT_CHARACTERS = 100_000
 """The longest description of a code task."""
@@ -311,6 +315,70 @@ def create_app(
             status_code=201,
         )
 
+    neorc_read_errors: dict[int | str, dict[str, Any]] = {
+        403: {"description": "The read comes from another site."},
+        502: {"description": "neorc's manager failed, or refused the console's token."},
+        503: {"description": "No neorc manager is configured."},
+        504: {"description": "neorc's manager did not answer in time."},
+    }
+
+    @app.get("/api/queues", tags=["neorc"], responses=neorc_read_errors)
+    async def list_queues(request: Request) -> dict[str, Any]:
+        """neorc's declared queues, each with its ``name`` and ``kind``."""
+        refused = read_refusal(request, allowed_hosts)
+        if refused:
+            raise HTTPException(*refused)
+        neorc = _configured(request)
+        try:
+            return {"queues": await neorc.queues()}
+        except NeorcError as e:
+            raise HTTPException(e.status, e.detail) from None
+
+    @app.get("/api/tasks", tags=["neorc"], responses=neorc_read_errors)
+    async def list_tasks(request: Request) -> dict[str, Any]:
+        """The tasks of every queue that changed in the last 24 hours, up to 500 of each queue,
+        the last published first."""
+        refused = read_refusal(request, allowed_hosts)
+        if refused:
+            raise HTTPException(*refused)
+        neorc = _configured(request)
+        try:
+            queues = await neorc.queues()
+            pages = await asyncio.gather(
+                *(neorc.queue_tasks(str(q.get("name")), limit=QUEUE_TASKS) for q in queues)
+            )
+        except NeorcError as e:
+            raise HTTPException(e.status, e.detail) from None
+        tasks = [
+            _task(listed["task"], settings.run_link_base, flow=listed.get("flow"))
+            for page in pages
+            for listed in page
+            if isinstance(listed.get("task"), dict)
+        ]
+        tasks.sort(key=lambda t: t["created_at"] or "", reverse=True)
+        return {"tasks": tasks}
+
+    @app.get(
+        "/api/tasks/{task_id}",
+        tags=["neorc"],
+        responses={**neorc_read_errors, 404: {"description": "neorc holds no such task."}},
+    )
+    async def get_task(task_id: str, request: Request) -> dict[str, Any]:
+        """One task, with its inputs."""
+        refused = read_refusal(request, allowed_hosts)
+        if refused:
+            raise HTTPException(*refused)
+        neorc = _configured(request)
+        try:
+            delivery = await neorc.task_inputs(task_id)
+        except NeorcError as e:
+            raise HTTPException(e.status, e.detail) from None
+        if delivery is None:
+            raise HTTPException(404, "neorc holds no such task.")
+        task = _task(delivery["task"], settings.run_link_base)
+        task["inputs"] = delivery.get("inputs") or {}
+        return task
+
     extensions = settings.extensions
 
     @app.get(
@@ -390,6 +458,27 @@ def _configured(request: Request) -> NeorcManager:
             "M3_FACTORY_CONSOLE_NEORC_TOKEN_FILE.",
         )
     return neorc
+
+
+def _task(wire: dict[str, Any], run_link_base: str | None, flow: Any = None) -> dict[str, Any]:
+    """A task of neorc's, as the console's screens show it."""
+    run_id = wire.get("run_id")
+    return {
+        "id": wire.get("id"),
+        "run_id": run_id,
+        "run_url": f"{run_link_base}/ui/#/runs/{run_id}" if run_link_base and run_id else None,
+        "flow": flow,
+        "queue": wire.get("queue"),
+        "handler": wire.get("handler"),
+        "status": wire.get("status"),
+        "attempts": wire.get("attempts"),
+        "lease_expires_at": wire.get("lease_expires_at"),
+        "created_at": wire.get("created_at"),
+        "started_at": wire.get("started_at"),
+        "finished_at": wire.get("finished_at"),
+        "result": wire.get("result"),
+        "error": wire.get("error"),
+    }
 
 
 def _refused(field: str, message: str) -> HTTPException:

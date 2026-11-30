@@ -1,8 +1,7 @@
 """The console's client of neorc's manager: the secret of one caller.
 
-The caller's role holds ``neorc/runs:start``. That permission starts runs of any flow, and reads
-nothing but the run it gets back. The console starts the runs of the flow ``m3_code_task``, and a
-person follows a run in neorc's UI.
+The caller's role holds ``neorc/runs:start``, ``neorc/queues:read`` and ``neorc/runs:read``. The
+console starts runs, and reads the queues and their tasks for its screens Queues and Tasks.
 """
 
 from __future__ import annotations
@@ -94,6 +93,67 @@ class NeorcManager:
         return StartedRun(
             id=run_id, flow=str(body.get("flow", flow)), status=str(body.get("status", ""))
         )
+
+    async def queues(self) -> list[dict[str, Any]]:
+        """Every declared queue, with its ``name`` and ``kind``. Needs ``neorc/queues:read``."""
+        body = await self._get(f"{API_PREFIX}/queues")
+        return _list(body, "queues")
+
+    async def queue_tasks(self, queue: str, *, limit: int) -> list[dict[str, Any]]:
+        """Up to ``limit`` tasks of ``queue`` that changed in the last 24 hours, the last
+        published first. Each is ``{"task": ..., "flow": ..., "version": ...}``. Needs
+        ``neorc/queues:read``."""
+        path = f"{API_PREFIX}/queues/{quote(queue, safe='')}/tasks/recent"
+        body = await self._get(path, params={"limit": limit})
+        return _list(body, "tasks")
+
+    async def task_inputs(self, task_id: str) -> dict[str, Any] | None:
+        """A task with its inputs, ``{"task": ..., "inputs": ...}``, or ``None`` when the manager
+        holds no such task. Needs ``neorc/runs:read``."""
+        body = await self._get(f"{API_PREFIX}/tasks/{quote(task_id, safe='')}/inputs", found=False)
+        if body is None:
+            return None
+        if not isinstance(body, dict) or not isinstance(body.get("task"), dict):
+            raise NeorcError(502, "neorc's manager answered without a task.")
+        return body
+
+    async def _get(
+        self, path: str, *, params: dict[str, Any] | None = None, found: bool = True
+    ) -> Any:
+        """The JSON of a read. ``found=False`` turns a ``404`` into ``None``.
+
+        A ``401`` or a ``403`` gives ``502`` with the manager's detail, which names the
+        permission the console's caller lacks. An unreachable manager or a ``5xx`` gives
+        ``502``; a timeout gives ``504``.
+        """
+        try:
+            res = await self._client.get(path, params=params)
+        except httpx.TimeoutException:
+            log.warning("neorc's manager did not answer in time")
+            raise NeorcError(504, "neorc's manager did not answer in time.") from None
+        except httpx.HTTPError as e:
+            log.warning("neorc's manager is not reachable: %s", e)
+            raise NeorcError(502, "neorc's manager is not reachable.") from None
+        if res.status_code == 404 and not found:
+            return None
+        if res.status_code in (401, 403):
+            detail = _detail(res)
+            log.error("neorc's manager refused the console's read of %s: %s", path, detail)
+            raise NeorcError(502, f"neorc's manager refused the console's token: {detail}")
+        if not res.is_success:
+            log.warning("neorc's manager failed: %s %s", res.status_code, res.text[:500])
+            raise NeorcError(502, f"neorc's manager failed with {res.status_code}.")
+        try:
+            return res.json()
+        except ValueError:
+            raise NeorcError(502, "neorc's manager answered without JSON.") from None
+
+
+def _list(body: Any, key: str) -> list[dict[str, Any]]:
+    items = body.get(key) if isinstance(body, dict) else None
+    if not isinstance(items, list):
+        raise NeorcError(502, f"neorc's manager answered without {key}.")
+    return [item for item in items if isinstance(item, dict)]
 
 
 def _detail(res: httpx.Response) -> Any:

@@ -89,7 +89,7 @@ and its people's roles. m3-factory adds a queue, a flow and three callers to it.
 |---|---|---|
 | `m3-ci` | `NEORC_API_TOKEN`, in CI | `neorc/flows:upload`, `neorc/queues:declare` |
 | `m3-worker` | `M3_NEORC_TOKEN_FILE`, in this worker | `neorc/queues/m3-code:work` |
-| `m3-console` | `M3_FACTORY_CONSOLE_NEORC_TOKEN_FILE`, in the console | `neorc/runs:start` |
+| `m3-console` | `M3_FACTORY_CONSOLE_NEORC_TOKEN_FILE`, in the console | `neorc/runs:start`, `neorc/runs:read`, `neorc/queues:read` |
 
 The worker exits at start while `m3-code` is undeclared. The upload comes first.
 
