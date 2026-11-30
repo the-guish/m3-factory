@@ -1,7 +1,8 @@
 #!/bin/sh
 # The journey of the extensions' packs through the images: examples/extensions, with its pack
-# acme, on the Compose project of the tests. scripts/extensions-compose.py writes the overlay:
-# a worker per folder of workers/, the upload of every pack's flows, and the console with every
+# acme, on the Compose project of the tests. examples/extensions/build.sh builds every image, as
+# a deployment would, and scripts/extensions-compose.py writes the overlay that runs them: a
+# worker per folder of workers/, the upload of every pack's flows, and the console with every
 # pack's screens. Then, through the console's API:
 #
 # - acme's tools worker runs the executable of acme_word_count, and its result is the run's;
@@ -23,7 +24,7 @@
 #     M3_NEORC_PORT        the host's port for neorc's manager, 38420 by default
 #     M3_CONSOLE_PORT      the host's port for the console, 38081 by default
 #     M3_KEYCLOAK_PORT     the host's port for Keycloak, 38080 by default
-#     M3_E2E_BUILD_ARGS    more arguments for `docker build`, such as --build-context
+#     M3_BUILD_ARGS        more arguments for `docker build`, as build.sh reads them
 #     M3_E2E_NO_BUILD      1 to run the images already built, under their tags
 set -eu
 
@@ -114,18 +115,12 @@ task_error() {
         --header "Authorization: Bearer $scheduler"
 }
 
-step 'write the overlay of the packs'
+step 'write the overlay of the packs, which runs the images the build made'
 python3 scripts/extensions-compose.py "$extensions"
 
-step 'build the images'
+step "build every image with the packs' build.sh, and neorc's for examples/docker"
 if [ "${M3_E2E_NO_BUILD:-}" != 1 ]; then
-    # shellcheck disable=SC2086  # the extra arguments split on purpose
-    docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f examples/docker/neorc/Dockerfile -t m3-neorc .
-    # shellcheck disable=SC2086
-    docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f components/worker/Dockerfile -t m3-worker .
-    # The neorc worker, the basic worker, the console with the packs' screens, and each
-    # pack's workers, in the order of their base images.
-    compose build --quiet
+    "$extensions/build.sh" --with-neorc
 fi
 
 # The scheduler's secret reads flows and runs: the journey checks the manager's side with it.

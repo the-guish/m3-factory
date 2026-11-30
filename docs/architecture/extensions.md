@@ -196,44 +196,81 @@ build context `extensions`:
 - Without the context, the image holds no screen.
 - A manifest the console cannot read stops the console at start, with the reason.
 
+## Images
+
+Every image of the packs is built once, by the packs' own scripts, and the same images run on one
+host and in a deployment. A deployment then runs them as the local Compose project does, on its
+cloud's services.
+
+```
+extensions/
+  build.sh                      builds every image, in order
+  <pack>/workers/<queue>/
+    build.sh                    builds this worker's image, under the name IMAGE gives it
+    Dockerfile
+```
+
+`examples/extensions/build.sh` and each worker's `build.sh` there are samples: copy them beside
+your packs, and adapt them. The packs' `build.sh` builds, in order:
+
+1. m3-factory's base images, from the checkout in `M3_FACTORY_DIR`: `m3-worker`,
+   `m3-worker-neorc` and `m3-worker-basic`.
+2. The console, with every pack's `ui/`, as `<prefix>m3-console-extensions:<tag>`.
+3. Each worker, by running its own `build.sh` with `IMAGE=<prefix>m3-ext-<queue>:<tag>`.
+
+| variable or argument | does |
+|---|---|
+| `M3_FACTORY_DIR` | the checkout of m3-factory; `../..` of the sample by default |
+| `M3_IMAGE_PREFIX` | put before each image's name, such as `registry.example/team/` |
+| `M3_IMAGE_TAG` | each image's tag, `latest` by default |
+| `M3_BUILD_ARGS` | more arguments for `docker build`, such as `--platform linux/amd64` |
+| `--push` | pushes the console's image and each worker's |
+| `--with-neorc` | builds `m3-neorc` too, the neorc of `examples/docker`, to run the packs locally |
+
+- **A worker's `build.sh` is the pack's own.** It builds the image any way it likes, with build
+  arguments, secrets or more contexts, as long as it tags the image that `IMAGE` names. The
+  sample runs `docker build` on the worker's folder.
+- The base images stay local: each worker's image holds its base's layers, so a deployment pulls
+  the packs' images alone.
+
 ## Running the packs on one host
 
 `scripts/extensions-compose.py` writes a Compose overlay for `examples/docker`, from a folder of
-packs. It needs Python 3.11 or later alone.
+packs. It needs Python 3.11 or later alone. **It builds nothing**: it runs the images that the
+packs' `build.sh` built, under the names of the same `M3_IMAGE_PREFIX` and `M3_IMAGE_TAG`.
 
+    examples/extensions/build.sh --with-neorc
     python3 scripts/extensions-compose.py examples/extensions
-    docker build -f components/worker/Dockerfile -t m3-worker .
     docker compose --project-directory examples/docker -f examples/docker/compose.yaml \
         -f examples/extensions/.generated/compose.yaml --env-file examples/docker/test.env \
-        up --build
+        up --no-build
 
 It writes `<folder>/.generated/`, which git ignores:
 
-- **A service per worker**, `ext-<queue>`, built from its folder. Its build takes the service that
-  builds its base image as a build context of that image's name, so Compose builds
-  `m3-worker-basic` and `m3-worker-neorc` first.
+- **A service per worker**, `ext-<queue>`, on the image `<prefix>m3-ext-<queue>:<tag>`.
 - **A caller and a role per worker**, `worker-<queue>`, added to `examples/docker`'s
   `oneberth.toml` and `roles.toml`, with a secret made at the first writing and kept after.
 - **The upload of every pack's flows**, as `m3-ci`, after m3-factory's own.
-- **The console**, built with every pack's `ui/`.
+- **The console**, on `<prefix>m3-console-extensions:<tag>`.
 
 A coding worker there has the stand-in runner `receipt`, as `examples/docker`'s worker has.
 `M3_EXTENSIONS_RUNNER=fabric-openshell` names the agent, with the settings that
 `examples/docker/agent.yaml` gives m3-factory's worker.
 
 A folder that cannot run stops the script with every fault: a queue that no `queues.toml`
-declares, two workers on one queue, a worker without a `Dockerfile`, a pack's name.
+declares, two workers on one queue, a worker without a `build.sh`, a pack's name.
 
 ## A deployment
 
-A deployment builds the same images, and gives neorc what the overlay gives it on one host:
+A deployment runs the images of `build.sh --push`, as the overlay runs them on one host:
 
-1. The images of the workers, from their folders, after `m3-worker-basic` or `m3-worker-neorc`.
-2. The console's image, with the build context `extensions`.
-3. A caller per worker in neorc's `oneberth.toml`, and its role in `roles.toml`.
-4. The upload of each pack's `flows/` in CI, as `m3-ci`.
-5. A worker process per queue, with `M3_NEORC_QUEUE`, `NEORC_MANAGER_ADDRESS` and
-   `M3_NEORC_TOKEN_FILE`.
+| on one host | in a deployment |
+|---|---|
+| `ext-<queue>`, on `m3-ext-<queue>` | a worker process per queue, on the same image, with `M3_NEORC_QUEUE`, `NEORC_MANAGER_ADDRESS` and `M3_NEORC_TOKEN_FILE` |
+| `console`, on `m3-console-extensions` | the console, on the same image |
+| a caller and a role per worker, in the overlay's `oneberth.toml` and `roles.toml` | the same, in the neorc deployment's |
+| `extensions-upload` | `neorc flows upload <pack>/flows` for each pack, in CI, as `m3-ci` |
+| the stand-in runner | `M3_RUNNER` and the settings of the agent, as for m3-factory's worker |
 
 ## Open
 

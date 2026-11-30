@@ -40,42 +40,42 @@ def packs(tmp_path: Path) -> Path:
 
 
 def overlay(packs: Path) -> dict[str, Any]:
-    written = compose_script.write(packs)
+    written = compose_script.write(packs, environ={})
     assert written == packs.resolve() / ".generated" / "compose.yaml"
     loaded: dict[str, Any] = yaml.safe_load(written.read_text())
     return loaded
 
 
-def test_each_worker_serves_the_queue_of_its_folder(packs: Path) -> None:
+def test_each_worker_serves_the_queue_of_its_folder_on_its_built_image(packs: Path) -> None:
     services = overlay(packs)["services"]
 
     tools, coder = services["ext-acme-tools"], services["ext-acme-coder"]
-    assert tools["image"] == "m3-ext-acme-tools"
-    assert tools["build"] == {
-        "context": str(packs.resolve() / "acme" / "workers" / "acme-tools"),
-        "additional_contexts": {"m3-worker-basic": "service:worker-basic"},
-    }
+    assert tools["image"] == "m3-ext-acme-tools:latest"
+    assert coder["image"] == "m3-ext-acme-coder:latest"
+    assert "build" not in tools and "build" not in coder
     assert tools["environment"]["M3_NEORC_QUEUE"] == "acme-tools"
     assert tools["environment"]["M3_NEORC_TOKEN_FILE"] == "/run/secrets/worker-acme-tools"
-    assert "M3_RUNNER" not in tools["environment"]
-    assert set(tools["depends_on"]) == {"extensions-upload", "worker-basic"}
-    assert coder["build"]["additional_contexts"] == {"m3-worker-neorc": "service:worker"}
     assert coder["environment"]["M3_NEORC_QUEUE"] == "acme-coder"
     assert coder["environment"]["M3_RUNNER"] == "${M3_EXTENSIONS_RUNNER:-receipt}"
-    assert services["worker-basic"]["image"] == "m3-worker-basic"
+    assert set(tools["depends_on"]) == {"extensions-upload"}
+    assert services["console"] == {"image": "m3-console-extensions:latest"}
 
 
-def test_the_flows_of_every_pack_are_uploaded_and_the_console_compiles_every_ui(
-    packs: Path,
-) -> None:
-    services = overlay(packs)["services"]
+def test_the_images_are_the_build_s_names_with_its_prefix_and_tag(packs: Path) -> None:
+    environ = {"M3_IMAGE_PREFIX": "registry.example/acme/", "M3_IMAGE_TAG": "1.4.0"}
 
-    upload = services["extensions-upload"]
+    compose_script.write(packs, environ=environ)
+    services = yaml.safe_load((packs / ".generated" / "compose.yaml").read_text())["services"]
+
+    assert services["ext-acme-tools"]["image"] == "registry.example/acme/m3-ext-acme-tools:1.4.0"
+    assert services["console"]["image"] == "registry.example/acme/m3-console-extensions:1.4.0"
+
+
+def test_the_flows_of_every_pack_are_uploaded(packs: Path) -> None:
+    upload = overlay(packs)["services"]["extensions-upload"]
+
     assert upload["volumes"] == [f"{packs.resolve()}:/packs:ro"]
     assert "neorc flows upload" in upload["command"][0]
-    assert services["console"]["build"]["additional_contexts"] == {
-        "extensions": str(packs.resolve())
-    }
 
 
 def test_each_worker_has_a_caller_whose_role_works_its_queue_alone(packs: Path) -> None:
@@ -117,8 +117,8 @@ def test_a_second_writing_keeps_the_secrets(packs: Path) -> None:
             "other/workers/acme-coder: acme has a worker on this queue already",
         ),
         (
-            lambda p: (p / "acme" / "workers" / "acme-tools" / "Dockerfile").unlink(),
-            "acme/workers/acme-tools: no Dockerfile",
+            lambda p: (p / "acme" / "workers" / "acme-tools" / "build.sh").unlink(),
+            "acme/workers/acme-tools: no build.sh builds its image",
         ),
         (lambda p: (p / "Acme").mkdir(), "Acme: a pack's name"),
     ],

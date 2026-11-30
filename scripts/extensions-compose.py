@@ -5,21 +5,25 @@
 
 A folder of packs (docs/architecture/extensions.md):
 
-    <extensions>/<pack>/workers/<queue>/Dockerfile   a worker, serving the queue of its name
+    <extensions>/build.sh                            builds every image
+    <extensions>/<pack>/workers/<queue>/build.sh     a worker's image, serving the queue of its name
     <extensions>/<pack>/flows/                       the pack's flows, and queues.toml
     <extensions>/<pack>/ui/                          the pack's screens, in TypeScript
 
-It writes <extensions>/.generated/, which git ignores:
+The overlay builds nothing: it runs the images that <extensions>/build.sh built, under the names
+of the same variables, M3_IMAGE_PREFIX and M3_IMAGE_TAG. So the images that run here are the
+images a deployment runs. It writes <extensions>/.generated/, which git ignores:
 
-- compose.yaml: the overlay. A service per worker, built from its folder; the upload of every
-  pack's flows, as the caller m3-ci; the console, built with every pack's ui/.
+- compose.yaml: the overlay. A service per worker, on the image <prefix>m3-ext-<queue>; the
+  upload of every pack's flows, as the caller m3-ci; the console, on <prefix>m3-console-extensions.
 - neorc/oneberth.toml and neorc/roles.toml: examples/docker's, with a caller and a role per
   worker, whose role works the worker's queue alone.
 
 Then, from the repository's root:
 
+    examples/extensions/build.sh --with-neorc
     docker compose --project-directory examples/docker -f examples/docker/compose.yaml \\
-        -f <extensions>/.generated/compose.yaml --env-file examples/docker/test.env up --build
+        -f <extensions>/.generated/compose.yaml --env-file examples/docker/test.env up --no-build
 
 The overlay holds a secret per worker, made at its first writing and kept after: it is for one
 host and its tests alone, as examples/docker/test.env is. It needs Python 3.11 or later alone.
@@ -29,10 +33,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import secrets
 import sys
 import tomllib
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -40,17 +46,8 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 BASE = REPOSITORY / "examples" / "docker"
 GENERATED = ".generated"
 
-# The images that the base project builds, which a worker's Dockerfile may start FROM. Each
-# worker's build takes the service that builds its base image as a build context of the same
-# name, so Compose builds the base image first.
-BASE_IMAGES = {
-    "m3-worker-neorc": "worker",
-    "m3-worker-basic": "worker-basic",
-}
-
 _PACK = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 _QUEUE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-_FROM = re.compile(r"^\s*FROM\s+(?:--\S+\s+)*(\S+)", re.IGNORECASE | re.MULTILINE)
 
 
 class PackError(Exception):
@@ -62,8 +59,6 @@ class Worker:
     pack: str
     queue: str
     folder: Path
-    base: str | None
-    """The image its Dockerfile starts FROM, when the base project builds it."""
 
     @property
     def caller(self) -> str:
@@ -106,17 +101,14 @@ def scan(extensions: Path) -> tuple[list[str], list[Worker]]:
                     faults.append(f"{pack}: the queue {queue} is {declared[queue]}'s already")
                 declared[queue] = pack
         for worker in sorted(p for p in (folder / "workers").glob("*") if p.is_dir()):
-            dockerfile = worker / "Dockerfile"
             where = f"{pack}/workers/{worker.name}"
             if not _QUEUE.match(worker.name):
                 faults.append(f"{where}: a worker's folder is the name of its queue")
                 continue
-            if not dockerfile.is_file():
-                faults.append(f"{where}: no Dockerfile")
+            if not (worker / "build.sh").is_file():
+                faults.append(f"{where}: no build.sh builds its image")
                 continue
-            found = _FROM.findall(dockerfile.read_text())
-            base = found[0] if found and found[0] in BASE_IMAGES else None
-            workers.append(Worker(pack, worker.name, worker, base))
+            workers.append(Worker(pack, worker.name, worker))
     seen: dict[str, Worker] = {}
     for worker in workers:
         if worker.queue in seen:
@@ -135,7 +127,12 @@ def scan(extensions: Path) -> tuple[list[str], list[Worker]]:
     return packs, workers
 
 
-def write(extensions: Path, base: Path = BASE) -> Path:
+def image(name: str, environ: Mapping[str, str] = os.environ) -> str:
+    """An image's full name, as the packs' build.sh tags it: prefix, name and tag."""
+    return f"{environ.get('M3_IMAGE_PREFIX', '')}{name}:{environ.get('M3_IMAGE_TAG') or 'latest'}"
+
+
+def write(extensions: Path, base: Path = BASE, environ: Mapping[str, str] = os.environ) -> Path:
     """Write the overlay of the folder's packs, and return its compose.yaml."""
     extensions = extensions.resolve()
     _packs, workers = scan(extensions)
@@ -194,41 +191,21 @@ def write(extensions: Path, base: Path = BASE) -> Path:
             "volumes": [f"{extensions}:/packs:ro"],
         },
         # The console, with every pack's screens compiled in.
-        "console": {"build": {"additional_contexts": {"extensions": str(extensions)}}},
+        "console": {"image": image("m3-console-extensions", environ)},
     }
-    if any(worker.base == "m3-worker-basic" for worker in workers):
-        # Builds the base image of the workers without an agent, then exits.
-        services["worker-basic"] = {
-            "image": "m3-worker-basic",
-            "build": {
-                "context": str(REPOSITORY),
-                "dockerfile": "components/worker-basic/Dockerfile",
-            },
-            "entrypoint": ["true"],
-            "restart": "no",
-        }
     for worker in workers:
-        build: dict[str, object] = {"context": str(worker.folder)}
-        if worker.base is not None:
-            build["additional_contexts"] = {worker.base: f"service:{BASE_IMAGES[worker.base]}"}
         environment = {
             **neorc_client,
             "M3_NEORC_TOKEN_FILE": f"/run/secrets/{worker.caller}",
             "M3_NEORC_QUEUE": worker.queue,
+            # A coding worker's runner: the stand-in, as examples/docker's worker has. A real
+            # agent takes the settings that examples/docker/agent.yaml gives the worker. A
+            # worker without an agent reads no runner.
+            "M3_RUNNER": "${M3_EXTENSIONS_RUNNER:-receipt}",
         }
-        if worker.base == "m3-worker-neorc":
-            # The stand-in runner, as examples/docker's worker has: a real agent takes the
-            # settings that examples/docker/agent.yaml gives the worker.
-            environment["M3_RUNNER"] = "${M3_EXTENSIONS_RUNNER:-receipt}"
-        depends_on: dict[str, object] = {
-            "extensions-upload": {"condition": "service_completed_successfully"}
-        }
-        if worker.base == "m3-worker-basic":
-            depends_on["worker-basic"] = {"condition": "service_completed_successfully"}
         services[worker.service] = {
-            "image": f"m3-{worker.service}",
-            "build": build,
-            "depends_on": depends_on,
+            "image": image(f"m3-ext-{worker.queue}", environ),
+            "depends_on": {"extensions-upload": {"condition": "service_completed_successfully"}},
             "environment": environment,
             "secrets": [worker.caller],
         }
