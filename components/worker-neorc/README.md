@@ -26,9 +26,10 @@ the neorc worker receives it, claims it, and calls the handler with the run's in
 | `reasoning_effort` | one of the harness's effort values, or empty for its default |
 | `model_provider`, `model` | the model, as NeMo Fabric names it |
 | `deadline` | when the run ends, as a datetime |
+| `runner` | a runner the worker offers, or empty for its default, `M3_RUNNER`; "+ Code Task" sends it empty |
 
 The handler builds a code task's inputs from them (docs/architecture/components.md, "The tasks"),
-and hands the task to the worker's `Runner`. The runner's result becomes the neorc task's result,
+and hands the task to the runner it names. The runner's result becomes the neorc task's result,
 and the run's output. The runner's error fails the neorc task, with the error.
 
 ## Settings
@@ -40,15 +41,16 @@ and the run's output. The runner's error fails the neorc task, with the error.
 | `NEORC_ALLOW_INSECURE_HTTP` | `1` to send the secret over plain HTTP to a host that is not this one, on a network nobody else reads |
 | `M3_NEORC_CODE_LOCATION` | the handlers, `/app/neorc-code` by default |
 | `M3_NEORC_QUEUE` | the queue, `m3-code` by default |
-| `M3_RUNNER` | the runner, `fabric-openshell` by default, or `receipt`, or a runner of your own: a name under `m3.runners`, or an import path, `module:attribute` |
+| `M3_RUNNER` | the default runner, `fabric-openshell` by default, or `receipt`, or a runner of your own: a name the worker offers, or an import path, `module:attribute` |
+| `M3_RUNNERS` | the image's own runners, beside the built-in ones, as `name=module:attribute`, split by commas: a task's `runner` may name them |
 | `M3_FABRIC_OPENSHELL_SETTINGS_FILE` | the settings of the `fabric-openshell` runner (docs/architecture/components.md, "Settings") |
 
 - The arguments of `m3-worker-neorc` go on to `neorc worker start`, such as `--poll-timeout`.
-- The process makes its runner at its first task, and keeps it. A wrong setting of the runner
-  fails that task, and the next task tries again.
-- A flow of your own has its handler in the code location, which calls `run_task` with the
-  runner it names (docs/architecture/ports-and-adapters.md, "A runner of your own";
-  docs/architecture/extensions.md). Its queue has a worker of its own, with `M3_NEORC_QUEUE`.
+- The process makes each runner at the first task that names it, and keeps it. A wrong setting
+  of the runner fails that task, and the next task tries again.
+- A task names a runner the worker offers alone, never an import path. Another name fails it.
+- A deployment's own code worker replaces this one, with runners of its own in `M3_RUNNERS`
+  (docs/architecture/extensions.md, "The code worker").
 - neorc's worker runs one task at a time.
 
 ## What m3-factory needs of a neorc deployment

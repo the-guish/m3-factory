@@ -43,7 +43,7 @@ def test_the_quick_fix_screen_says_the_console_s_refusal(page: Page) -> None:
     page.goto("/ui/#/x/acme/quick-fix")
 
     page.route(
-        "**/api/flows/acme_code_task/runs",
+        "**/api/flows/m3_code_task/runs",
         lambda route: route.fulfill(
             status=502, json={"detail": "neorc's manager refused the run: no"}
         ),

@@ -42,6 +42,3 @@ secret_env = "NEORC_CALLER_M3_CONSOLE_SECRET"
 # The worker of each queue of the packs: one caller per worker, whose role works its queue alone.
 [callers.worker-acme-tools]
 secret_env = "NEORC_CALLER_WORKER_ACME_TOOLS_SECRET"
-
-[callers.worker-acme-coder]
-secret_env = "NEORC_CALLER_WORKER_ACME_CODER_SECRET"

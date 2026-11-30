@@ -289,6 +289,9 @@ def create_app(
             "model": task.model,
             # neorc's form of a datetime, which its handler receives as a datetime.
             "deadline": {"$datetime": deadline.isoformat()},
+            # "+ Code Task" runs on the code worker's default runner. A screen of an extension
+            # starts m3_code_task with a runner of its own.
+            "runner": "",
         }
         try:
             run = await neorc.start_run(CODE_TASK_FLOW, inputs)

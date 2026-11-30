@@ -23,8 +23,13 @@ async def code_task(
     model_provider: str,
     model: str,
     deadline: datetime,
+    runner: str = "",
 ) -> Any:
-    """The one task of the flow ``m3_code_task``: an agent's change, in draft pull requests."""
+    """The one task of the flow ``m3_code_task``: an agent's change, in draft pull requests.
+
+    ``runner`` names one of the worker's runners, the built-in ones and the image's own; empty
+    is the worker's default, ``M3_RUNNER``.
+    """
     return await run_code_task(
         run_id=run_id,
         repository=repository,
@@ -35,4 +40,5 @@ async def code_task(
         model_provider=model_provider,
         model=model,
         deadline=deadline,
+        runner=runner,
     )

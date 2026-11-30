@@ -4,8 +4,9 @@ The flow's inputs are flat, as a neorc flow's inputs are strings, numbers, boole
 datetimes. ``run_code_task`` builds the inputs of a code task from them, as
 docs/architecture/components.md, "The tasks", holds them, and runs it.
 
-The task goes to the runner that ``M3_RUNNER`` names, as for the worker's own loop:
-``fabric-openshell`` by default, and ``receipt`` where no OpenShell gateway is (``runs.py``).
+The task goes to the runner that its ``runner`` input names, one of those the worker offers, or
+to the runner of ``M3_RUNNER`` without one: ``fabric-openshell`` by default, and ``receipt`` where
+no OpenShell gateway is (``runs.py``).
 """
 
 from __future__ import annotations
@@ -59,11 +60,15 @@ async def run_code_task(
     model_provider: str,
     model: str,
     deadline: datetime,
+    runner: str = "",
 ) -> Any:
     """Run the code task, and return its result: its drafts, the agent's response, the usage.
 
     ``run_id`` is the neorc run's id. It names the task, and so its branch, ``m3/task-<id>``:
     a task that runs twice, after a lost lease, pushes over the branch of its first run.
+
+    ``runner`` names one of the runners this worker offers, such as ``fabric-openshell`` or a
+    runner of the image's own; empty is the runner of ``M3_RUNNER`` (``runs.py``).
 
     Raises ``CodeTaskFailedError`` with the run's error, which fails the neorc task.
     """
@@ -76,4 +81,6 @@ async def run_code_task(
         model_provider=model_provider,
         model=model,
     )
-    return await run_task(inputs, run_id=run_id, deadline=deadline, failed=CodeTaskFailedError)
+    return await run_task(
+        inputs, run_id=run_id, deadline=deadline, runner=runner, failed=CodeTaskFailedError
+    )

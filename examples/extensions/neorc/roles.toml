@@ -29,7 +29,7 @@ applications = ["scheduler"]
 permissions = ["neorc/flows:upload", "neorc/queues:declare"]
 applications = ["m3-ci"]
 
-# The neorc worker of m3-factory, on the queue of the code tasks.
+# The code worker, code-worker/, on the queue of the code tasks.
 [roles.m3-worker]
 permissions = ["neorc/queues/m3-code:work"]
 applications = ["m3-worker"]
@@ -43,7 +43,3 @@ applications = ["m3-console"]
 [roles.worker-acme-tools]
 permissions = ["neorc/queues/acme-tools:work"]
 applications = ["worker-acme-tools"]
-
-[roles.worker-acme-coder]
-permissions = ["neorc/queues/acme-coder:work"]
-applications = ["worker-acme-coder"]

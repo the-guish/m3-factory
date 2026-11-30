@@ -1,5 +1,5 @@
 # m3-factory with the extension packs of this folder, on one host: neorc's manager and scheduler,
-# Keycloak, the upload of every flow, m3-factory's neorc worker, a worker per queue of the packs,
+# Keycloak, the upload of every flow, the code worker of code-worker/, a worker per queue of the packs,
 # the console with the packs' screens, and oneberth's shell.
 #
 # It builds nothing. It runs the images that ./build.sh built, under the names of the same
@@ -50,7 +50,6 @@ services:
       NEORC_CALLER_M3_WORKER_SECRET: ${NEORC_CALLER_M3_WORKER_SECRET:?pass --env-file test.env}
       NEORC_CALLER_M3_CONSOLE_SECRET: ${NEORC_CALLER_M3_CONSOLE_SECRET:?pass --env-file test.env}
       NEORC_CALLER_WORKER_ACME_TOOLS_SECRET: ${NEORC_CALLER_WORKER_ACME_TOOLS_SECRET:?pass --env-file test.env}
-      NEORC_CALLER_WORKER_ACME_CODER_SECRET: ${NEORC_CALLER_WORKER_ACME_CODER_SECRET:?pass --env-file test.env}
     volumes:
       - neorc-manager:/data
       - ./neorc:/etc/neorc:ro
@@ -117,17 +116,21 @@ services:
       - ${M3_FACTORY_DIR:-../..}/components/worker-neorc/flows:/m3-flows:ro
       - .:/packs:ro
 
-  # m3-factory's neorc worker, on the queue m3-code of "+ Code Task", with the stand-in runner.
+  # The code worker of code-worker/, in place of m3-factory's: on the queue m3-code, with the
+  # built-in runners and acme-checked. "+ Code Task" runs on the default, M3_RUNNER: the stand-in
+  # here. acme-checked wraps the stand-in too; M3_EXTENSIONS_RUNNER names the agent,
+  # fabric-openshell, with the settings of examples/docker/agent.yaml.
   worker:
     <<: *built
-    image: m3-worker-neorc
+    image: ${M3_IMAGE_PREFIX:-}m3-code-worker:${M3_IMAGE_TAG:-latest}
     depends_on:
       flows-upload:
         condition: service_completed_successfully
     environment:
       <<: *neorc-client
       M3_NEORC_TOKEN_FILE: /run/secrets/neorc-worker
-      M3_RUNNER: receipt
+      M3_RUNNER: ${M3_EXTENSIONS_RUNNER:-receipt}
+      ACME_WRAPPED_RUNNER: ${M3_EXTENSIONS_RUNNER:-receipt}
     secrets:
       - neorc-worker
 
@@ -144,22 +147,6 @@ services:
       M3_NEORC_TOKEN_FILE: /run/secrets/worker-acme-tools
     secrets:
       - worker-acme-tools
-
-  # acme's coding worker: acme's runner, over the stand-in runner. M3_EXTENSIONS_RUNNER names
-  # the agent, fabric-openshell, with the settings of examples/docker/agent.yaml.
-  ext-acme-coder:
-    <<: *built
-    image: ${M3_IMAGE_PREFIX:-}m3-ext-acme-coder:${M3_IMAGE_TAG:-latest}
-    depends_on:
-      flows-upload:
-        condition: service_completed_successfully
-    environment:
-      <<: *neorc-client
-      M3_NEORC_QUEUE: acme-coder
-      M3_NEORC_TOKEN_FILE: /run/secrets/worker-acme-coder
-      M3_RUNNER: ${M3_EXTENSIONS_RUNNER:-receipt}
-    secrets:
-      - worker-acme-coder
 
   # The console, with every pack's screens compiled in.
   console:
@@ -201,8 +188,6 @@ secrets:
     environment: NEORC_CALLER_M3_CONSOLE_SECRET
   worker-acme-tools:
     environment: NEORC_CALLER_WORKER_ACME_TOOLS_SECRET
-  worker-acme-coder:
-    environment: NEORC_CALLER_WORKER_ACME_CODER_SECRET
 
 volumes:
   neorc-manager:

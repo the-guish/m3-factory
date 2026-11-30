@@ -11,8 +11,11 @@
 #    and m3-worker-basic, which the workers' Dockerfiles start FROM.
 # 2. m3-neorc, neorc's manager and scheduler for the local Compose project, compose.yaml.
 #    A deployment runs neorc as neorc's own documentation says, so this image stays local.
-# 3. The console, with the screens of every pack's ui/, as <prefix>m3-console-extensions:<tag>.
-# 4. Each worker, with its own workers/<queue>/build.sh, as <prefix>m3-ext-<queue>:<tag>.
+# 3. The code worker, with its own code-worker/build.sh, as <prefix>m3-code-worker:<tag>: the
+#    one code worker of the deployment, with the built-in runners and its own.
+# 4. The console, with the screens of every pack's ui/, as <prefix>m3-console-extensions:<tag>.
+# 5. Each worker of the packs, with its own workers/<queue>/build.sh, as
+#    <prefix>m3-ext-<queue>:<tag>.
 #
 # It prints the images of the packs last: the ones a deployment pushes and runs.
 #
@@ -46,10 +49,14 @@ build 'm3-factory: m3-worker-basic' -f "$m3/components/worker-basic/Dockerfile" 
 build 'neorc, for the local Compose project' -f "$m3/examples/docker/neorc/Dockerfile" \
     -t m3-neorc "$m3"
 
+code_worker="${prefix}m3-code-worker:$tag"
+printf '== the code worker: %s\n' "$code_worker"
+IMAGE=$code_worker sh "$packs/code-worker/build.sh"
+
 console="${prefix}m3-console-extensions:$tag"
 build "the console, with the packs' screens: $console" -f "$m3/components/console/Dockerfile" \
     --build-context "extensions=$packs" -t "$console" "$m3"
-built="$console"
+built="$code_worker $console"
 
 for script in "$packs"/*/workers/*/build.sh; do
     [ -f "$script" ] || continue

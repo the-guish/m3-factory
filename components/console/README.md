@@ -50,6 +50,8 @@ A code task, as `POST /api/code-tasks` takes it:
 - The description is trimmed, and holds 100,000 characters at most.
 - The run's inputs are the code task's, with the deadline in neorc's form of a datetime:
   `{"$datetime": "..."}`. The deadline is the time limit from the console's clock, in UTC.
+- The run's `runner` is empty: "+ Code Task" runs on the code worker's default runner. A screen
+  of an extension starts `m3_code_task` with a runner of the code worker's own.
 - `branch` is `m3/task-<run id>`: the worker names the task's branch after the run.
   `run_url` is the run's page in neorc's UI.
 - A refused token, a flow the manager does not hold, or inputs the manager refuses give `502`,

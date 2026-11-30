@@ -1,14 +1,15 @@
 # Extensions on Docker
 
-A folder of extension packs, with one pack, `acme`, and all it takes to run them on one host
+A folder of extension packs, with one pack, `acme`, the code worker, and all it takes to run them
+on one host
 ([docs/architecture/extensions.md](../../docs/architecture/extensions.md)).
 
 | part | what |
 |---|---|
+| `code-worker/` | the one code worker, `FROM m3-worker-neorc`, in place of m3-factory's: the built-in runners, and `acme-checked`, which refuses a short prompt and runs the others on the agent |
 | `acme/workers/acme-tools/` | a worker without an agent, `FROM m3-worker-basic`, whose executable `word-count` counts the words of a text |
-| `acme/workers/acme-coder/` | a coding worker, `FROM m3-worker-neorc`, whose runner `acme_runner:CheckedCodeRunner` refuses a short prompt and runs the others on the worker's runner |
-| `acme/flows/` | `acme_word_count` on `acme-tools`, `acme_code_task` on `acme-coder`, and `queues.toml` |
-| `acme/ui/` | the screens "Word count" and "Quick fix", in TypeScript |
+| `acme/flows/` | `acme_word_count` on `acme-tools`, and `queues.toml` |
+| `acme/ui/` | the screens "Word count", of `acme_word_count`, and "Quick fix", of `m3_code_task` on the runner `acme-checked` |
 
 ## Run it
 
@@ -26,7 +27,8 @@ This folder runs alone, with one Compose file: build every image, then run them.
 
 - `compose.yaml` builds nothing, and pulls none of m3-factory's images: it runs what `build.sh`
   built.
-- The coding worker has the stand-in runner, `receipt`: a code task's run ends with
+- The code worker's default runner is the stand-in, `receipt`: "+ Code Task" ends with
+  `received`. "Quick fix" runs on `acme-checked`, which wraps the stand-in too, and ends with
   `{"checked_by": "acme", "run": "received"}`.
 - A change to a pack builds again: `./build.sh`, then `docker compose --env-file test.env up`.
 - `M3_FACTORY_DIR` names the checkout of m3-factory, `../..` by default: `build.sh` builds its
@@ -35,8 +37,9 @@ This folder runs alone, with one Compose file: build every image, then run them.
 
 ## The builds
 
-`build.sh` builds m3-factory's base images, the local neorc of `examples/docker`, the console
-with every pack's `ui/`, and then each worker with the worker's own `build.sh`. A worker's
+`build.sh` builds m3-factory's base images, the local neorc of `examples/docker`, the code worker
+with `code-worker/build.sh`, the console with every pack's `ui/`, and then each worker of the
+packs with the worker's own `build.sh`. A worker's
 `build.sh` tags the image that `IMAGE` names: `m3-ext-<queue>`, with `M3_IMAGE_PREFIX` before it
 and `M3_IMAGE_TAG` after.
 

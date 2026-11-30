@@ -5,21 +5,24 @@ that schedule them, and screens of the console that start them. A pack is a fold
 deployment's images hold it. It is the deployment's own code: it runs with the rights of the
 worker and of the console it is built into.
 
-`examples/extensions/` holds one pack, `acme`, and `tests/extensions/run.sh` runs it.
+`examples/extensions/` holds one pack, `acme`, and a code worker, and `tests/extensions/run.sh`
+runs them.
 
 ## A folder of packs
 
 ```
 extensions/
+  build.sh                      builds every image
+  code-worker/                  the one code worker, in place of m3-factory's, on the queue m3-code
+    Dockerfile                  FROM m3-worker-neorc, with runners of its own in M3_RUNNERS
+    build.sh
+    runners/                    the deployment's runners, beside the built-in ones
   acme/                         a pack: its name is lowercase letters, digits and '-'
     workers/
       acme-tools/               a worker without an agent, on the queue acme-tools
         Dockerfile              FROM m3-worker-basic
+        build.sh
         executables/            its tasks, in any language
-      acme-coder/               a coding worker, on the queue acme-coder
-        Dockerfile              FROM m3-worker-neorc
-        runners/                a runner of acme's own
-        neorc-code/             the handlers of acme's flows
     flows/
       queues.toml               declares the pack's queues
       *.yaml                    the pack's neorc flows
@@ -31,6 +34,8 @@ extensions/
 
 - **A worker serves the queue of its folder's name.** `workers/acme-tools/` serves `acme-tools`.
   A queue has one pack's worker alone, and the pack's `flows/queues.toml` declares it.
+- **There is one code worker**, `code-worker/`, and it replaces m3-factory's. The packs bring
+  their runners to it, and their screens start `m3_code_task` with one of them.
 - Every part is optional. A pack of flows alone runs on the workers of other packs, or on
   m3-factory's own.
 
@@ -42,7 +47,7 @@ images of m3-factory.
 | base image | holds | a task of it is |
 |---|---|---|
 | `m3-worker-basic` | neorc's worker alone: no Fabric, no OpenShell | an executable of `executables/`, or a Python handler |
-| `m3-worker-neorc` | neorc's worker, with m3-factory's runners and the code task | a Python handler, which may hand a task to a runner |
+| `m3-worker-neorc` | neorc's worker, with m3-factory's runners and the code task | a code task of `m3_code_task`, on the runner it names |
 
 Both start `neorc worker start` with the image's code location, `/app/neorc-code`, on the queue
 of `M3_NEORC_QUEUE`, with the secret of the file of `M3_NEORC_TOKEN_FILE`.
@@ -74,48 +79,37 @@ steps:
   is the deployment's own code, as the worker is.
 - A Python handler goes in `/app/neorc-code/` as a module, as for a coding worker.
 
-### A coding worker
+### The code worker
+
+A deployment has one code worker, on the queue `m3-code`. Its own replaces m3-factory's: an image
+`FROM m3-worker-neorc`, with runners of its own beside the built-in ones.
 
 ```dockerfile
 FROM m3-worker-neorc
 COPY runners/ /app/runners/
-ENV PYTHONPATH=/app/runners
-COPY neorc-code/ /app/neorc-code/
+ENV PYTHONPATH=/app/runners \
+    M3_RUNNERS=acme-checked=acme_runner:CheckedCodeRunner
 ```
 
-The handler is defined in the code location, as neorc requires. It builds the task's inputs from
-the flow's, and hands the task to a runner with `run_task`:
+It runs m3-factory's own handler, `m3_tasks:code_task`, and needs no handler of its own. **Each
+code task names its runner**, in the flow's input `runner`:
 
-```python
-from m3_worker_neorc import run_task
-from m3_worker_neorc.code_task import CodeTaskFailedError, code_task_inputs
+| `runner` | runs the task on |
+|---|---|
+| `""` | the worker's default, `M3_RUNNER`: "+ Code Task" runs there |
+| `fabric-openshell`, `receipt` | m3-factory's built-in runners, and any other package's under `m3.runners` |
+| a name of `M3_RUNNERS` | a runner of the image's own, `name=module:attribute`, split by commas |
 
-
-async def code_task(run_id, repository, base_branch, prompt, deadline):
-    inputs = code_task_inputs(
-        repository=repository,
-        base_branch=base_branch,
-        prompt=prompt,
-        harness="nvidia.fabric.claude",
-        reasoning_effort="",
-        model_provider="anthropic",
-        model="claude-sonnet-5-5",
-    )
-    return await run_task(
-        inputs,
-        run_id=run_id,
-        deadline=deadline,
-        runner="acme_runner:CheckedCodeRunner",
-        failed=CodeTaskFailedError,
-    )
-```
-
-- The runner is a `Runner` class or an `async` function of a task and its deadline, named by an
-  import path or an entry point ([ports-and-adapters.md](ports-and-adapters.md), "A runner of
-  your own").
-- acme's runner holds the runner of `M3_RUNNER`, the agent of `fabric-openshell`, and hands it the
-  tasks that keep acme's rules. A handler that names no runner gets `M3_RUNNER`'s.
-- The coding worker runs the agent as m3-factory's own worker does: it takes the same settings,
+- A run's inputs come from whoever starts it, so a task names a runner of that list alone, never
+  an import path. Any other name fails the task: `runner=os:system: this worker offers no such
+  runner. It offers: acme-checked, fabric-openshell, receipt.`
+- A runner is a `Runner` class or an `async` function of a task and its deadline
+  ([ports-and-adapters.md](ports-and-adapters.md), "A runner of your own").
+- A screen of a pack starts `m3_code_task` with its runner: "Quick fix" of acme sends
+  `"runner": "acme-checked"`. "+ Code Task" sends `""`, and runs on the default.
+- acme's runner wraps the runner of `ACME_WRAPPED_RUNNER`, the agent of `fabric-openshell` by
+  default, and hands it the tasks that keep acme's rules.
+- The code worker runs the agent as m3-factory's own does: it takes the same settings,
   `M3_FABRIC_OPENSHELL_SETTINGS_FILE` and the rest (components/worker-neorc/README.md).
 
 ## Flows
@@ -217,10 +211,12 @@ your packs, and adapt them. The packs' `build.sh` builds, in order:
    `m3-worker-neorc` and `m3-worker-basic`.
 2. `m3-neorc`, neorc's manager and scheduler for the local Compose project. A deployment runs
    neorc as neorc's own documentation says, so this image stays local.
-3. The console, with every pack's `ui/`, as `<prefix>m3-console-extensions:<tag>`.
-4. Each worker, by running its own `build.sh` with `IMAGE=<prefix>m3-ext-<queue>:<tag>`.
+3. The code worker, by running `code-worker/build.sh` with `IMAGE=<prefix>m3-code-worker:<tag>`.
+4. The console, with every pack's `ui/`, as `<prefix>m3-console-extensions:<tag>`.
+5. Each worker of the packs, by running its own `build.sh` with
+   `IMAGE=<prefix>m3-ext-<queue>:<tag>`.
 
-It lists the packs' images last: the console's and each worker's.
+It lists the deployment's images last: the code worker's, the console's and each pack worker's.
 
 | variable | does |
 |---|---|
@@ -241,8 +237,9 @@ It lists the packs' images last: the console's and each worker's.
 ## Running the packs on one host
 
 `examples/extensions/compose.yaml` runs m3-factory with the folder's packs on one host, alone:
-neorc's manager and scheduler, Keycloak, the upload of every flow, m3-factory's neorc worker, a
-worker per queue of the packs, the console with the packs' screens, and oneberth's shell. **It
+neorc's manager and scheduler, Keycloak, the upload of every flow, the code worker of
+`code-worker/`, a worker per queue of the packs, the console with the packs' screens, and
+oneberth's shell. **It
 builds nothing**: it runs the images that `build.sh` built, under the names of the same
 `M3_IMAGE_PREFIX` and `M3_IMAGE_TAG`, and pulls none of them.
 
@@ -254,7 +251,7 @@ The folder holds all it runs, copied from `examples/docker` where they are the s
 
 | file | holds |
 |---|---|
-| `compose.yaml` | the services; `ext-<queue>` for each worker of the packs |
+| `compose.yaml` | the services; `worker`, the code worker, and `ext-<queue>` for each worker of the packs |
 | `neorc/oneberth.toml`, `neorc/roles.toml` | neorc's callers and roles: m3-factory's, and `worker-<queue>` for each worker, whose role works its queue alone |
 | `test.env` | the secrets of every caller, for the tests alone |
 | `keycloak/realm.json`, `catalog.toml`, `shell.toml` | Keycloak's realm, the lists of "+ Code Task", the shell's rail |
@@ -263,8 +260,8 @@ A worker of your own takes four lines in three files: its service in `compose.ya
 `oneberth.toml`, its role in `roles.toml`, and its secret in `test.env`.
 `tests/test_extensions_example.py` checks that they agree with the folders of `workers/`.
 
-A coding worker there has the stand-in runner `receipt`, as `examples/docker`'s worker has.
-`M3_EXTENSIONS_RUNNER=fabric-openshell` names the agent, with the settings that
+The code worker there has the stand-in runner `receipt` as its default, and acme's runner wraps
+it too. `M3_EXTENSIONS_RUNNER=fabric-openshell` names the agent for both, with the settings that
 `examples/docker/agent.yaml` gives m3-factory's worker.
 
 ## A deployment
@@ -274,6 +271,7 @@ A deployment runs the packs' images that `build.sh` built and its pipeline pushe
 
 | on one host | in a deployment |
 |---|---|
+| `worker`, on `m3-code-worker` | the code worker, on the same image, in place of m3-factory's |
 | `ext-<queue>`, on `m3-ext-<queue>` | a worker process per queue, on the same image, with `M3_NEORC_QUEUE`, `NEORC_MANAGER_ADDRESS` and `M3_NEORC_TOKEN_FILE` |
 | `console`, on `m3-console-extensions` | the console, on the same image |
 | a caller and a role per worker, in `neorc/oneberth.toml` and `neorc/roles.toml` | the same, in the neorc deployment's |

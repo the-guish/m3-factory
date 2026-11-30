@@ -105,34 +105,27 @@ async def count_words(task: Task, deadline: datetime) -> Outcome:
 
 ### Naming it
 
-Two names reach a runner, wherever the image holds it.
+The worker's image chooses its runners, and a task picks one of them by name.
 
-| the name | the runner | in the image |
-|---|---|---|
-| `module:attribute` | a class or a function of a module on the import path | the module's folder, with `PYTHONPATH` naming it |
-| a plain name, such as `acme` | an adapter under `m3.runners` | a package of its own, installed with `uv pip install` |
+| the image offers | by the name |
+|---|---|
+| each runner a package installed under `m3.runners`: `fabric-openshell`, `receipt` | its entry point's name |
+| each runner that `M3_RUNNERS` lists, `name=module:attribute`, split by commas | that name |
 
-- `M3_RUNNER` takes either name, for the worker's own loop and for the neorc handlers that name
-  none. It replaces the `fabric-openshell` runner for every task of that process.
-- A neorc handler names its runner itself, for its own flow alone, with `run_task`. The code task
-  keeps the worker's runner:
-
-```python
-# neorc-code/acme_tasks.py, the handler of the flow acme_word_count
-from m3_worker_neorc import run_task
-
-
-async def count_words(run_id: str, text: str, deadline: datetime) -> Any:
-    return await run_task(
-        {"text": text}, run_id=run_id, deadline=deadline, runner="acme_runner:count_words"
-    )
-```
-
+- `M3_RUNNER` is the default: a name the image offers, or an import path, `module:attribute`. It
+  runs the worker's own loop, and the neorc tasks that name no runner.
+- A neorc task names its runner with `run_task(..., runner=name)`. The code task's handler takes
+  it from the flow's input `runner`: `""` is the default.
+- **A task names a runner the image offers, never an import path**: a run's inputs come from
+  whoever starts it. Another name raises `RunnerRefusedError`, which fails the task and names the
+  runners the worker offers.
+- A module of runners sits on the import path, with `PYTHONPATH` naming its folder. A package of
+  runners is installed with `uv pip install`, and registers under `m3.runners`.
 - `run_task` returns the runner's result, which is the neorc task's result. The runner's error
   raises `RunFailedError`, or the error that `failed` names, and fails the neorc task.
-- A name that loads no runner fails the task, and the next task that names it tries again.
-- `examples/extensions/acme/workers/acme-coder/` holds the whole of it: a runner, a handler and
-  the image; its flow is in `examples/extensions/acme/flows/` ([extensions.md](extensions.md)).
+- A runner that does not load fails the task, and the next task that names it tries again.
+- `examples/extensions/code-worker/` holds the whole of it: a runner, and an image that offers it
+  as `acme-checked` ([extensions.md](extensions.md), "The code worker").
 
 ### What a runner of your own leaves out
 
@@ -185,7 +178,7 @@ A Redis adapter follows the same steps, with a Redis list or stream in place of 
 | `m3-core` | the models (`Task`, `Lease`, `Outcome`), the ports, the adapter loader, `runner` | `components/core/` |
 | `m3-worker` | the runners `fabric-openshell` and `receipt`, and the worker's own loop | `components/worker/` |
 | `m3-worker-basic` | the command `m3-worker-basic`: neorc's worker, with no agent | `components/worker-basic/` |
-| `m3-worker-neorc` | the code task of neorc's flow, `run_task` for other flows, the command `m3-worker-neorc` | `components/worker-neorc/` |
+| `m3-worker-neorc` | the code task of neorc's flow, on the runner it names, and the command `m3-worker-neorc` | `components/worker-neorc/` |
 | `m3-console` | the console, with "+ Code Task" | `components/console/` |
 | `m3-cred-authz` | `cred-authz`, with `file` | `components/cred-authz/` |
 | `m3-aws-secrets` | `SecretSource` on AWS Secrets Manager, to come | `components/adapters/aws-secrets/` |

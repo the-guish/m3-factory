@@ -11,7 +11,7 @@
       "id": "quick-fix",
       "title": "Quick fix",
       "module": "quick-fix.ts",
-      "flows": ["acme_code_task"],
+      "flows": ["m3_code_task"],
       "styles": ["acme.css"]
     }
   ]

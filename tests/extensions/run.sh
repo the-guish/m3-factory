@@ -5,8 +5,9 @@
 # screens. Then, through the console's API:
 #
 # - acme's tools worker runs the executable of acme_word_count, and its result is the run's;
-# - acme's coding worker runs acme_code_task on acme's runner, over the stand-in runner;
+# - the code worker runs m3_code_task on the runner the task names, acme-checked, its image's own;
 # - acme's runner refuses a short prompt, and the run fails with its reason;
+# - a runner the code worker does not offer fails the task;
 # - the console starts no flow that a screen does not name;
 #
 # and in Chromium, a person counts the words of a text on the screen "Word count". The journey
@@ -126,8 +127,8 @@ step "start neorc, upload every pack's flows, start the workers and the console"
 compose up --detach --wait --scale keycloak=0
 printf 'the services are up, and the uploads of the flows ended\n'
 
-step "the manager holds acme's flows, on acme's queues"
-for flow in acme_word_count:acme-tools acme_code_task:acme-coder; do
+step "the manager holds acme's flow and the code task's, each on its queue"
+for flow in acme_word_count:acme-tools m3_code_task:m3-code; do
     answer=$(curl --silent --show-error "$manager/neorc/flows/${flow%%:*}" \
         --header "Authorization: Bearer $scheduler" --write-out '\n%{http_code}')
     [ "$(status_of "$answer")" = 200 ] || fail "GET /neorc/flows/${flow%%:*} answered $answer"
@@ -151,9 +152,9 @@ done
 printf 'GET /api/extensions: word-count, quick-fix; their modules: 200\n'
 
 step 'the console starts no flow that a screen does not name'
-answer=$(start_run m3_code_task '{}')
-[ "$(status_of "$answer")" = 404 ] || fail "m3_code_task through a screen's route got $answer"
-printf 'POST /api/flows/m3_code_task/runs: 404\n'
+answer=$(start_run acme_other '{}')
+[ "$(status_of "$answer")" = 404 ] || fail "acme_other through a screen's route got $answer"
+printf 'POST /api/flows/acme_other/runs: 404\n'
 
 step "acme's tools worker counts the words, with its executable"
 run=$(started acme_word_count '{"text": "one two three\nfour"}')
@@ -165,13 +166,13 @@ case $answer in
 esac
 printf 'the run %s succeeded, with {"words": 4, "lines": 2}\n' "$run"
 
-step "acme's coding worker runs a code task on acme's runner"
+step "the code worker runs a code task on the runner it names, acme-checked"
 deadline=$(date -u -d '+30 minutes' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v+30M +%Y-%m-%dT%H:%M:%SZ)
 code_task() {
-    printf '{"repository": "acme/web", "base_branch": "main", "prompt": "%s", "deadline": {"$datetime": "%s"}}' \
-        "$1" "$deadline"
+    printf '{"repository": "acme/web", "base_branch": "main", "prompt": "%s", "harness": "nvidia.fabric.claude", "reasoning_effort": "", "model_provider": "anthropic", "model": "claude-sonnet-5-5", "deadline": {"$datetime": "%s"}, "runner": "%s"}' \
+        "$1" "$deadline" "$2"
 }
-run=$(started acme_code_task "$(code_task 'Fix the typo in the README.')")
+run=$(started m3_code_task "$(code_task 'Fix the typo in the README.' acme-checked)")
 answer=$(ended "$run")
 case $answer in
 *'"status":"succeeded"'*) ;;
@@ -181,12 +182,12 @@ case $answer in
 *'"output":{"checked_by":"acme","run":"received"}'*) ;;
 *) fail "the run $run holds no output of acme's runner: $answer" ;;
 esac
-compose logs --no-color ext-acme-coder 2>&1 | grep -q "task received $run" ||
-    fail "acme's coding worker printed no 'task received $run'"
+compose logs --no-color worker 2>&1 | grep -q "task received $run" ||
+    fail "the code worker printed no 'task received $run'"
 printf 'the run %s succeeded, with {"checked_by": "acme", "run": "received"}\n' "$run"
 
 step "acme's runner refuses a short prompt"
-run=$(started acme_code_task "$(code_task 'Fix it')")
+run=$(started m3_code_task "$(code_task 'Fix it' acme-checked)")
 answer=$(ended "$run")
 case $answer in
 *'"status":"failed"'*) ;;
@@ -195,6 +196,17 @@ esac
 task_error "$run" | grep -q 'acme asks for 3 words at least' ||
     fail "the run $run failed without acme's reason: $(task_error "$run")"
 printf 'the run %s failed: prompt: acme asks for 3 words at least\n' "$run"
+
+step "a runner the code worker does not offer fails the task"
+run=$(started m3_code_task "$(code_task 'Fix the typo in the README.' 'os:system')")
+answer=$(ended "$run")
+case $answer in
+*'"status":"failed"'*) ;;
+*) fail "the run $run did not fail: $answer" ;;
+esac
+task_error "$run" | grep -q 'this worker offers no such runner' ||
+    fail "the run $run failed without the worker's refusal: $(task_error "$run")"
+printf 'the run %s failed: runner=os:system: this worker offers no such runner\n' "$run"
 
 step 'a person counts the words of a text on the screen "Word count", in Chromium'
 M3_NEORC_TOKEN=$scheduler M3_NEORC_URL=$manager \

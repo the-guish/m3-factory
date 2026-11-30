@@ -56,8 +56,7 @@ files = [
     "components/*/src",
     "components/*/tests",
     "components/worker-neorc/neorc-code",
-    "examples/extensions/acme/workers/acme-coder/neorc-code",
-    "examples/extensions/acme/workers/acme-coder/runners",
+    "examples/extensions/code-worker/runners",
     "tests",
 ]
 mypy_path = "tests/support"
