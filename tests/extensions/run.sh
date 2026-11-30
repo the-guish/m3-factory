@@ -187,6 +187,29 @@ for expected in '"status":"succeeded"' '"touches_security":false' \
 done
 printf 'the run %s succeeded: touches nothing, reviewed by claude-opus-5-5 at medium\n' "$run"
 
+step "the console reads neorc's queues and the run's tasks, over HTTP"
+queues=$(curl --silent --show-error --fail "$console/api/queues")
+for queue in m3-code sec-triage-functions; do
+    case $queues in
+    *"\"name\":\"$queue\""*) ;;
+    *) fail "GET /api/queues lists no queue $queue: $queues" ;;
+    esac
+done
+listed=$(curl --silent --show-error --fail "$console/api/tasks")
+task=$(printf '%s\n' "$listed" |
+    sed -n "s/.*\"id\":\"\([^\"]*\)\",\"run_id\":\"$run\".*/\1/p")
+[ -n "$task" ] || fail "GET /api/tasks lists no task of the run $run: $listed"
+answer=$(curl --silent --show-error --fail "$console/api/tasks/$task")
+for expected in "\"run_id\":\"$run\"" '"status":"succeeded"' \
+    'https://github.com/example/web/pull/8'; do
+    case $answer in
+    *"$expected"*) ;;
+    *) fail "GET /api/tasks/$task holds no $expected: $answer" ;;
+    esac
+done
+printf 'GET /api/queues: m3-code, sec-triage-functions; GET /api/tasks/%s: succeeded, with its inputs\n' \
+    "$task"
+
 step "a runner the code worker does not offer fails the task"
 run=$(started sec_triage "$(triage https://github.com/example/web/pull/7 os:system)")
 answer=$(ended "$run")
