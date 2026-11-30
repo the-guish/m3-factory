@@ -1,16 +1,18 @@
-"""Other sites cannot publish through a person's browser, and the console answers its own names."""
+"""Other sites cannot start runs through a person's browser; the console answers its own names."""
 
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
-from console_testing import FakeQueue, client_for, new_task
+from console_testing import CATALOG, FakeNeorc, client_for, code_task
 
 from m3_console import Settings, create_app
 from m3_console.app import CONTENT_SECURITY_POLICY
 from m3_console.guard import host_name
 
-TASK = b'{"inputs": {"x": 1}, "deadline": "2100-01-01T00:00:00Z"}'
+TASK = json.dumps(code_task()).encode()
 
 
 @pytest.mark.parametrize(
@@ -18,15 +20,15 @@ TASK = b'{"inputs": {"x": 1}, "deadline": "2100-01-01T00:00:00Z"}'
     [None, "text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x"],
 )
 async def test_a_write_that_is_not_json_is_refused(
-    console: httpx.AsyncClient, fake_queue: FakeQueue, content_type: str | None
+    console: httpx.AsyncClient, fake_neorc: FakeNeorc, content_type: str | None
 ) -> None:
     """What a form, or a fetch that needs no preflight, can send from another site."""
     headers = {"content-type": content_type} if content_type else {}
 
-    response = await console.post("/api/tasks", content=TASK, headers=headers)
+    response = await console.post("/api/code-tasks", content=TASK, headers=headers)
 
     assert response.status_code == 415
-    assert fake_queue.received == []
+    assert fake_neorc.received == []
 
 
 @pytest.mark.parametrize(
@@ -43,14 +45,14 @@ async def test_a_write_that_is_not_json_is_refused(
     ],
 )
 async def test_a_write_from_another_site_is_refused(
-    console: httpx.AsyncClient, fake_queue: FakeQueue, headers: dict[str, str], status: int
+    console: httpx.AsyncClient, fake_neorc: FakeNeorc, headers: dict[str, str], status: int
 ) -> None:
     response = await console.post(
-        "/api/tasks", content=TASK, headers={"content-type": "application/json", **headers}
+        "/api/code-tasks", content=TASK, headers={"content-type": "application/json", **headers}
     )
 
     assert response.status_code == status
-    assert len(fake_queue.received) == (1 if status == 201 else 0)
+    assert len(fake_neorc.received) == (1 if status == 201 else 0)
 
 
 @pytest.mark.parametrize("path", ["/ui/", "/api/config", "/api/openapi.json"])
@@ -63,17 +65,17 @@ async def test_another_host_name_is_refused(console: httpx.AsyncClient, path: st
     assert response.headers["content-security-policy"] == CONTENT_SECURITY_POLICY
 
 
-async def test_a_write_to_another_host_name_never_reaches_the_task_queue(
-    console: httpx.AsyncClient, fake_queue: FakeQueue
+async def test_a_write_to_another_host_name_never_reaches_neorc(
+    console: httpx.AsyncClient, fake_neorc: FakeNeorc
 ) -> None:
     response = await console.post(
-        "/api/tasks",
-        json=new_task(x=1),
+        "/api/code-tasks",
+        json=code_task(),
         headers={"host": "evil.example:8081", "origin": "http://evil.example:8081"},
     )
 
     assert response.status_code == 400
-    assert fake_queue.received == []
+    assert fake_neorc.received == []
 
 
 async def test_a_probe_reaches_health_by_any_address(console: httpx.AsyncClient) -> None:
@@ -124,25 +126,28 @@ async def test_no_docs_page_runs_beside_the_api(console: httpx.AsyncClient, path
 async def test_the_spec_stays_under_the_policy(console: httpx.AsyncClient) -> None:
     response = await console.get("/api/openapi.json")
 
-    assert response.status_code == 200 and "/api/tasks" in response.json()["paths"]
+    assert response.status_code == 200 and "/api/code-tasks" in response.json()["paths"]
     assert response.headers["content-security-policy"] == CONTENT_SECURITY_POLICY
 
 
 async def test_behind_a_proxy_that_rewrites_host_the_console_s_page_still_writes(
-    fake_queue: FakeQueue,
+    fake_neorc: FakeNeorc,
 ) -> None:
     """nginx sends its upstream's name as Host; the browser names the console's public one."""
     app = create_app(
         Settings(
-            queue_url="http://q", queue_token="t", allowed_hosts=("console", "console.example")
+            neorc_url="http://n",
+            neorc_token="t",
+            catalog=CATALOG,
+            allowed_hosts=("console", "console.example"),
         ),
         ui=False,
-        transport=httpx.MockTransport(fake_queue.handle),
+        transport=httpx.MockTransport(fake_neorc.handle),
     )
     proxied = {"host": "console:8081", "content-type": "application/json"}
     async for http in client_for(app):
         own = await http.post(
-            "/api/tasks",
+            "/api/code-tasks",
             content=TASK,
             headers={
                 **proxied,
@@ -151,7 +156,7 @@ async def test_behind_a_proxy_that_rewrites_host_the_console_s_page_still_writes
             },
         )
         other = await http.post(
-            "/api/tasks", content=TASK, headers={**proxied, "origin": "https://evil.example"}
+            "/api/code-tasks", content=TASK, headers={**proxied, "origin": "https://evil.example"}
         )
 
     assert own.status_code != 403
@@ -174,3 +179,14 @@ async def test_settings_given_in_code_drop_the_port_too() -> None:
         response = await http.get("/api/config", headers={"host": "console.example:8443"})
 
         assert response.status_code == 200
+
+
+@pytest.mark.parametrize(
+    "headers", [{"origin": "https://evil.example"}, {"sec-fetch-site": "cross-site"}]
+)
+async def test_another_site_reads_no_list(
+    console: httpx.AsyncClient, headers: dict[str, str]
+) -> None:
+    response = await console.get("/api/code-task/options", headers=headers)
+
+    assert response.status_code == 403

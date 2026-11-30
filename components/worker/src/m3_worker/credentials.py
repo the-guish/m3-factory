@@ -36,6 +36,8 @@ class SandboxToken:
         least_seconds: float = 1.0,
     ) -> None:
         access = settings.credentials
+        assert access is not None, "a sandbox without credentials takes no token"
+        self._access = access
         self._least_seconds = least_seconds
         """The shortest wait before an extension, as a token nears its end."""
         self._settings = settings
@@ -88,7 +90,7 @@ class SandboxToken:
         await self._http.aclose()
 
     def _deadline(self) -> str:
-        hours = self._settings.credentials.token_hours
+        hours = self._access.token_hours
         return (datetime.now(UTC) + timedelta(hours=hours)).isoformat()
 
     async def _extend(self, ends: datetime) -> None:
@@ -143,6 +145,7 @@ def create_provider(
 ) -> None:
     """Give the gateway the token, as a provider that the sandbox gets a placeholder of."""
     access = settings.credentials
+    assert access is not None, "a sandbox without credentials takes no token"
     request = openshell_pb2.CreateProviderRequest(
         workspace_scope=datamodel_pb2.WorkspaceSelector(workspace=workspace),
         provider=datamodel_pb2.Provider(

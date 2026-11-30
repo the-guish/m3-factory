@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "m3-worker"
 version = "0.1.0"
-description = "m3-factory's worker: takes tasks from the task queue and runs them"
+description = "m3-factory's worker: the runners of a task, and a loop for a queue of your own"
 requires-python = ">=3.12"
 classifiers = ["Private :: Do Not Upload"]
 dependencies = [
@@ -23,9 +23,9 @@ dependencies = [
 [project.scripts]
 m3-worker = "m3_worker.__main__:main"
 
-# The base adapter of the worker's task source (docs/architecture/ports-and-adapters.md).
-[project.entry-points."m3.task_sources"]
-http = "m3_worker.sources:HttpTaskSource"
+# The worker ships no adapter of a queue: m3-factory's tasks come through neorc
+# (components/worker-neorc/). A package of your own registers a queue's adapters under
+# m3.task_apis and m3.task_sources (docs/architecture/ports-and-adapters.md).
 
 # The runners. `receipt` stands in for a run where no OpenShell gateway is.
 [project.entry-points."m3.runners"]

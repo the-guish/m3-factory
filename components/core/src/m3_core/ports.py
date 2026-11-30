@@ -1,4 +1,4 @@
-"""The ports: what the task queue, the worker and cred-authz need from queues, runs and secrets.
+"""The ports: what the worker and cred-authz need from queues, runs and secrets.
 
 A port is an abstract base class, and an adapter implements it
 (docs/architecture/ports-and-adapters.md). An adapter reads its own settings from variables.
@@ -15,12 +15,19 @@ from m3_core.models import Lease, Outcome, Task
 
 
 class TaskApi(ABC):
-    """The task queue's API, as a worker uses it. The API is the lock on every task.
+    """A queue's API, as the worker's own loop uses it. The API is the lock on every task.
+
+    m3-factory ships no adapter of it: its tasks reach the worker through neorc, whose worker
+    keeps the leases itself (docs/architecture/ports-and-adapters.md, "The neorc worker").
+    Whoever runs the worker's loop on another queue writes the adapter.
 
     ``heartbeat`` and ``report`` raise ``TaskNotFoundError`` or ``TaskStateError`` when the task
     is no longer under the lease: the lease lapsed, or the task has ended. Every method raises
-    ``AccessError`` when the task queue refuses the token.
+    ``AccessError`` when the queue refuses the token.
     """
+
+    async def close(self) -> None:  # noqa: B027  an API that keeps nothing closes nothing
+        """End what the API keeps, such as its connections, as the worker stops."""
 
     @abstractmethod
     async def claim(self, task_id: str) -> Lease | None:
@@ -39,7 +46,8 @@ class TaskSource(ABC):
     """Where a worker learns of its next task.
 
     A source that learns of a task elsewhere, such as a message queue, claims it through the
-    ``TaskApi``. So a source's factory takes the worker's ``TaskApi``.
+    ``TaskApi``. So a source's factory takes the worker's ``TaskApi``. A queue whose API finds a
+    task and leases it in one call serves both ports with one object.
     """
 
     @abstractmethod
@@ -56,21 +64,6 @@ class Runner(ABC):
 
     async def close(self) -> None:  # noqa: B027  a runner that keeps nothing closes nothing
         """End what the runner keeps between tasks, as the worker stops."""
-
-
-# In the task queue.
-
-
-class Delivery(ABC):
-    """The doorbell: tells workers that a task may be free.
-
-    A duplicate or a lost announcement changes no task: every worker still claims through the
-    task queue's API.
-    """
-
-    @abstractmethod
-    async def announce(self, task_id: str) -> None:
-        """Tell workers that this task is queued."""
 
 
 # In cred-authz.

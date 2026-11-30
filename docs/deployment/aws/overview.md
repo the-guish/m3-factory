@@ -24,8 +24,9 @@ Each part is its own pod, so each runs in its own VM.
 
 | part | kind | what it runs | what it holds |
 |---|---|---|---|
-| `task-queue` | Deployment | the task queue ([components.md](../../architecture/components.md)) | the hashes of the admin's and the workers' tokens |
-| `worker` | Deployment | the task loop, with the SDKs of NeMo Fabric and OpenShell | its token for the task queue and `cred-authz` |
+| `neorc-manager`, `neorc-scheduler` | Deployments | neorc's manager and scheduler, as neorc's documentation deploys them | the flows and their runs; the secrets of neorc's callers |
+| `console` | Deployment | the console ([components.md](../../architecture/components.md)) | the secret of its neorc caller, which starts runs |
+| `worker` | Deployment | the neorc worker, with the SDKs of NeMo Fabric and OpenShell | the secret of its neorc caller, and its token for `cred-authz` |
 | `openshell-gateway` | Deployment, from OpenShell's Helm chart | the OpenShell gateway, with the `kubernetes` compute driver | the sandbox policies, and a provider per sandbox |
 | `sandbox-<worker>` | one pod per worker, created by the gateway | the OpenShell supervisor and the workload: Fabric's runtime server, the three harnesses, the clones and the workspaces | placeholders |
 | `cred-proxy` | Deployment, 2 replicas or more | Envoy, as a reverse proxy | the TLS certificate of `cred-proxy` |
@@ -34,17 +35,19 @@ Each part is its own pod, so each runs in its own VM.
 - The Agent Sandbox controller (kubernetes-sigs/agent-sandbox) runs beside the gateway. The
   gateway's `kubernetes` driver needs it.
 - A Fargate profile selects every namespace of m3-factory.
-- The task queue keeps its tasks and their results in PostgreSQL, on Amazon RDS.
+- neorc's manager keeps the flows, the runs and their tasks in PostgreSQL, on Amazon RDS.
+- neorc's deployment holds m3-factory's queue, flow and three callers
+  ([components/worker-neorc/README.md](../../../components/worker-neorc/README.md)).
 - `cred-authz` reads its secrets from AWS Secrets Manager, through its `SecretSource` adapter for
   AWS and EKS Pod Identity ([ports-and-adapters.md](../../architecture/ports-and-adapters.md)).
 
 ```
- task-queue ──► worker ───────► openshell-gateway ──creates──► sandbox-<worker>
-          │  Fabric SDK                                         │  supervisor
-          │  its token ───► cred-authz                           │  workload: Fabric runtime,
-          │                    ▲                                │            the harnesses
-          ▼                    │ ext_authz                      │
-   task-queue (results)    cred-proxy (Envoy) ◄─────HTTPS───────┘
+ console ──► neorc-manager ◄──► worker ───► openshell-gateway ──creates──► sandbox-<worker>
+                 ▲               │  Fabric SDK                           │  supervisor
+   neorc-scheduler               │  its token ───► cred-authz             │  workload: Fabric runtime,
+                                 │                    ▲                  │            the harnesses
+                                 │                    │ ext_authz        │
+                                 │                cred-proxy (Envoy) ◄─HTTPS─┘
                                │
                                └──HTTPS──► api.anthropic.com, api.openai.com, github.com,
                                            api.github.com
@@ -62,7 +65,8 @@ A worker makes its sandbox at its first task, and keeps it.
 
 Each task then takes these steps.
 
-1. The worker claims a task from the task queue.
+1. A person starts a code task in the console, which starts a run of the neorc flow
+   `m3_code_task`. The neorc worker receives and claims the run's task from the manager.
 2. The worker reserves a workspace in the sandbox, and checks the task's repositories out there.
 3. The worker runs a code task's `prepare_env_exec`, then its `run_tests_exec`, in the workspace.
    A review leaves both to its agent.
@@ -70,7 +74,7 @@ Each task then takes these steps.
    workspace. The harness reaches its model through `cred-proxy`.
 5. Fabric returns the invocation result. The worker pushes the branches of a code task, and opens
    its draft pull requests, through `cred-proxy`.
-6. The worker reports the result to the task queue, and frees the workspace.
+6. The worker reports the result to neorc's manager, and frees the workspace.
 
 The worker revokes the token, deletes the provider and ends the sandbox as it stops.
 [components.md](../../architecture/components.md) describes each step, under "Worker".
@@ -160,7 +164,7 @@ the fence between the pods.
 | `sandbox-sg` | `sandbox-<worker>` | `cred-proxy-sg` on 443, the gateway's supervisor port, DNS |
 | `cred-proxy-sg` | `cred-proxy` | `cred-authz-sg` on its port, the internet on 443 |
 | `cred-authz-sg` | `cred-authz` | Secrets Manager and GitHub's API on 443 |
-| `worker-sg` | `worker` | the task queue, the gateway and `cred-authz` |
+| `worker-sg` | `worker` | neorc's manager, the gateway and `cred-authz` |
 | `gateway-sg` | `openshell-gateway` | the Kubernetes API |
 
 - The sandbox reaches the internet only through `cred-proxy`. OpenShell's policy allows
@@ -186,8 +190,8 @@ the fence between the pods.
   Kubernetes over TCP. The pod layout of the supervisor and the workload comes from the driver.
 - **NeMo Relay.** Relay sets `ANTHROPIC_BASE_URL` for its own gateway. Enabling Relay chains it
   before `cred-proxy`.
-- **The task queue's database.** The task queue needs PostgreSQL on Amazon RDS. The instance, its
-  security group and the task queue's credentials for it are yet to be described.
+- **neorc's database.** neorc's manager needs PostgreSQL on Amazon RDS. The instance, its
+  security group and the manager's credentials for it are yet to be described.
 
 ## Sources
 

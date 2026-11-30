@@ -262,7 +262,7 @@ function tasksScreen() {
   const rows = body.slice(from, from + PAGE).map((cells, i) => `<tr data-href="#/tasks/${sorted[from + i].id}">${cells}</tr>`).join("");
 
   view.innerHTML = `
-    <header class="page"><h1>Tasks</h1><a class="btn" href="#/submit">Submit a task</a></header>
+    <header class="page"><h1>Tasks</h1><a class="btn" href="#/code-task">+ Code Task</a></header>
     <section class="card">
       <div class="filters">
         <input id="q" type="search" placeholder="Search id, repository, prompt, worker" value="${esc(p.q)}">
@@ -299,8 +299,6 @@ function tasksScreen() {
 }
 
 function taskScreen(id) {
-  // A task's id from the task queue is a UUID; the mock's ids are not.
-  if (TASK_ID.test(id)) return realTaskScreen(id);
   const t = byId[id];
   if (!t) {
     view.innerHTML = `<header class="page"><h1>Task not found</h1></header><p><a href="#/tasks">Back to the tasks</a></p>`;
@@ -323,7 +321,7 @@ function taskScreen(id) {
     <header class="page">
       <h1><span class="mono">${t.id}</span> ${badge(t)}</h1>
       <div class="actions">
-        <a class="btn ghost" href="#/submit?from=${t.id}">Run again</a>
+        <a class="btn ghost" href="#/code-task?from=${t.id}">Run again</a>
       </div>
     </header>
 
@@ -332,16 +330,14 @@ function taskScreen(id) {
         <h2>Inputs</h2>
         <dl>
           <dt>queue</dt><dd>${t.queue ? queueLink(t.queue) : "—"}</dd>
-          ${t.inputsText ? "" : `<dt>repository</dt><dd class="mono">${esc(t.repository)}</dd>
-          <dt>base branch</dt><dd class="mono">${esc(t.baseBranch)}</dd>`}
+          <dt>repository</dt><dd class="mono">${esc(t.repository)}</dd>
+          <dt>base branch</dt><dd class="mono">${esc(t.baseBranch)}</dd>
           <dt>created at</dt><dd>${clock(created(t))}</dd>
           <dt>deadline</dt><dd>${t.deadline ? `${clock(t.deadline)} <span class="muted" data-ago="${t.deadline}">(${ago(t.deadline)})</span>` : "—"}</dd>
           ${t.after.length ? `<dt>after</dt><dd>${t.after.map(taskLink).join(" ")}</dd>` : ""}
           ${dependents.length ? `<dt>before</dt><dd>${dependents.map((d) => taskLink(d.id)).join(" ")}</dd>` : ""}
         </dl>
-        ${t.inputsText
-          ? `<h3>Inputs</h3><pre class="prompt-box">${esc(formatJson(t.inputsText))}</pre>`
-          : `<h3>Prompt</h3><pre class="prompt-box">${esc(t.prompt)}</pre>`}
+        <h3>Prompt</h3><pre class="prompt-box">${esc(t.prompt)}</pre>
       </section>
 
       <section class="card">
@@ -384,334 +380,237 @@ function taskScreen(id) {
   view.querySelectorAll(".tab").forEach((b) => (b.onclick = () => setParams({ log: b.dataset.tab })));
 }
 
-// ---------- a task from the task queue ----------
-
-// A task's id, as the task queue makes it: a UUID in lower case. The console's API takes no other.
-const TASK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const POLL_MS = 1500; // how often the Task screen reads a task that has not finished
-const RETRY_MAX_MS = 30000; // the longest wait before another read, after reads that failed
-let shown = 0; // counts the screens shown, so the polls of a screen left behind stop
-const seen = {}; // the real tasks read in this visit, by id: "Run again" takes their inputs
-
-// The members of a JSON object's text, each value as its own text. Like formatJson, it reads
-// no number: the inputs and the result keep every digit as the task queue sent them.
-function members(text) {
-  const out = {};
-  let depth = 0, inString = false, escaped = false, key = null;
-  let start = text.indexOf("{") + 1;
-  for (let i = start; i < text.length; i++) {
-    const c = text[i];
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (c === "\\") escaped = true;
-      else if (c === '"') inString = false;
-      continue;
-    }
-    if (c === '"') inString = true;
-    else if (c === "{" || c === "[") depth++;
-    else if ((c === "}" || c === "]") && depth > 0) depth--;
-    else if (depth === 0 && c === ":" && key === null) { key = JSON.parse(text.slice(start, i)); start = i + 1; }
-    else if (depth === 0 && (c === "," || c === "}")) {
-      if (key !== null) out[key] = text.slice(start, i).trim();
-      key = null;
-      start = i + 1;
-      if (c === "}") break;
-    }
-  }
-  return out;
-}
-
-// The answer of GET /api/tasks/<id>: {"task": {"id", "inputs", "deadline"}, "state", "outcome"},
-// with the outcome null until the task's run has ended. The inputs and the result stay text.
-function readTask(text) {
-  const top = members(text);
-  const task = members(top.task);
-  const outcome = top.outcome && top.outcome !== "null" ? members(top.outcome) : null;
-  const error = outcome ? JSON.parse(outcome.error ?? "null") : null;
-  return {
-    id: JSON.parse(task.id), deadline: JSON.parse(task.deadline), inputsText: task.inputs,
-    state: JSON.parse(top.state), ended: outcome !== null, error,
-    resultText: outcome && error === null ? outcome.result : null,
-  };
-}
-
-// The hooks of a browser test: #task-state carries data-state, and #task-result carries
-// data-outcome: "pending" until the run has ended, then "result" or "error".
-function realTaskView(r) {
-  const verdict = !r.ended ? "" : r.error !== null ? "err" : "ok";
-  const result = !r.ended
-    ? `<p class="muted" id="task-result" data-testid="task-result" data-outcome="pending">No result yet: the task is ${esc(r.state)}.</p>`
-    : r.error !== null
-      ? `<pre class="err-box" id="task-result" data-testid="task-result" data-outcome="error">${esc(r.error)}</pre>`
-      : `<pre class="prompt-box" id="task-result" data-testid="task-result" data-outcome="result">${esc(formatJson(r.resultText))}</pre>`;
-  return `
-    <nav class="crumbs"><a href="#/tasks">Tasks</a> / <span class="mono">${esc(r.id)}</span></nav>
-    <header class="page">
-      <h1><span class="mono">${esc(r.id)}</span>
-        <span class="badge s-${esc(r.state)} ${verdict}" id="task-state" data-testid="task-state" data-state="${esc(r.state)}">${esc(r.state)}${r.error !== null ? " · error" : ""}</span></h1>
-      <div class="actions">
-        <a class="btn ghost" href="#/submit?from=${esc(r.id)}">Run again</a>
-      </div>
-    </header>
-    <p class="conn muted small" id="task-problem" data-testid="task-problem" role="status"></p>
-    <div class="grid2">
-      <section class="card">
-        <h2>Inputs</h2>
-        <dl>
-          <dt>deadline</dt><dd>${clock(r.deadline)} <span class="muted" data-ago="${esc(r.deadline)}">(${ago(r.deadline)})</span></dd>
-        </dl>
-        <h3>Inputs</h3><pre class="prompt-box">${esc(formatJson(r.inputsText))}</pre>
-      </section>
-      <section class="card">
-        <h2>Result</h2>
-        ${result}
-        <p class="muted small">${r.ended ? "From the task queue." : "From the task queue. The page reads the task again until it finishes."}</p>
-      </section>
-    </div>`;
-}
-
-// A task the task queue holds. The screen reads it again every POLL_MS until its run has ended,
-// or until another screen is shown. A hidden page reads nothing, and a read that fails is tried
-// again after twice as long each time, up to RETRY_MAX_MS.
-function realTaskScreen(id) {
-  const mine = shown;
-  let last = null;
-  let failures = 0; // the reads that failed in a row
-  view.innerHTML = `
-    <nav class="crumbs"><a href="#/tasks">Tasks</a> / <span class="mono">${esc(id)}</span></nav>
-    <header class="page"><h1><span class="mono">${esc(id)}</span></h1></header>
-    <p class="conn muted small" id="task-problem" data-testid="task-problem" role="status">Reading the task from the task queue…</p>`;
-  // Reads again after `ms`. A hidden page waits until it shows, and reads then.
-  const later = (ms) => setTimeout(() => {
-    if (mine !== shown) return;
-    if (document.hidden) document.addEventListener("visibilitychange", () => poll(), { once: true });
-    else poll();
-  }, ms);
-  const poll = async () => {
-    if (mine !== shown) return;
-    let text, r;
-    try {
-      // The answer is read anew each time: no cache keeps a task's result.
-      text = await apiText(`tasks/${id}`, { cache: "no-store" });
-      try { r = readTask(text); } catch (e) { throw new Error("The console's answer holds no task."); }
-    } catch (e) {
-      if (mine !== shown) return;
-      if (e.status === 404) {
-        view.innerHTML = `<header class="page"><h1>Task not found</h1></header>
-          <p class="muted" data-testid="task-missing">${esc(e.message)}</p><p><a href="#/tasks">Back to the tasks</a></p>`;
-        return;
-      }
-      const el = view.querySelector("#task-problem");
-      if (el) { el.textContent = e.message; el.classList.add("st-warn"); }
-      failures++;
-      if (e.status !== 503) later(Math.min(POLL_MS * 2 ** failures, RETRY_MAX_MS));
-      return;
-    }
-    if (mine !== shown) return;
-    failures = 0;
-    if (text !== last) {
-      last = text;
-      seen[r.id] = { id: r.id, inputsText: r.inputsText };
-      view.innerHTML = realTaskView(r);
-    } else {
-      // The task is as it was, so the page stays. The line of a read that failed goes.
-      const el = view.querySelector("#task-problem");
-      if (el) { el.textContent = ""; el.classList.remove("st-warn"); }
-    }
-    if (!r.ended) later(POLL_MS);
-  };
-  poll();
-}
-
-// ---------- submit a task ----------
+// ---------- + Code Task ----------
 
 // The console's own API, next to the UI: /ui/ serves the page, ../api/ resolves to /api/, and both
 // keep working under a path prefix.
 const API = new URL("../api/", location.href);
 
+// The answer's JSON. A refusal throws an error with its detail, and with the answer's status, 0
+// when the API did not answer.
 async function api(path, init) {
-  const text = await apiText(path, { headers: { "content-type": "application/json" }, ...init });
-  try { return JSON.parse(text); } catch (e) { return {}; }
-}
-
-// The text of an answer, unread: JSON.parse would round its big integers. A refusal throws an
-// error with its detail, and with the answer's status, 0 when the API did not answer.
-async function apiText(path, init) {
   let res;
   try {
-    res = await fetch(new URL(path, API), init);
+    res = await fetch(new URL(path, API), { headers: { "content-type": "application/json" }, ...init });
   } catch (e) {
     throw Object.assign(new Error("The console's API is not reachable."), { status: 0 });
   }
   const text = await res.text().catch(() => "");
+  let body = {};
+  try { body = JSON.parse(text); } catch (e) {}
   if (!res.ok) {
-    let body = {};
-    try { body = JSON.parse(text); } catch (e) {}
-    throw Object.assign(new Error(problem(body?.detail) || `The console answered ${res.status}.`), { status: res.status });
+    throw Object.assign(new Error(problem(body?.detail) || `The console answered ${res.status}.`), { status: res.status, detail: body?.detail });
   }
-  return text;
+  return body;
 }
 
 // A refusal's detail: a sentence, or FastAPI's list of fields and what is wrong with each.
 function problem(detail) {
   if (typeof detail === "string") return detail;
-  if (Array.isArray(detail)) return detail.map((e) => `${(e.loc ?? []).join(".") || "task"}: ${e.msg}`).join("; ");
+  if (Array.isArray(detail)) return detail.map((e) => `${(e.loc ?? []).filter((l) => l !== "body").join(".") || "task"}: ${e.msg}`).join("; ");
   return "";
 }
 
-// A task's inputs are any JSON object: the kinds of task are not settled yet. The task queue
-// stores them unread, and the code that runs the task reads them.
-const EXAMPLE = { kind: "example", repository: "acme/web", prompt: "Add a health endpoint at /healthz, with a test." };
-const DEADLINES = [["30", "30 minutes"], ["60", "1 hour"], ["120", "2 hours"], ["240", "4 hours"], ["1440", "1 day"]];
-// Re-indents JSON text without reading its values, so a number keeps every digit as typed:
-// JSON.parse rounds integers past 2^53, and JSON.stringify writes 1.0 as 1. The text must be
-// valid JSON already.
-function formatJson(text, indent = "  ") {
-  let out = "";
-  let depth = 0;
-  let inString = false;
-  let escaped = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (inString) {
-      out += c;
-      if (escaped) escaped = false;
-      else if (c === "\\") escaped = true;
-      else if (c === '"') inString = false;
-      continue;
+let shown = 0; // counts the screens shown, so an answer for a screen left behind changes nothing
+const FLOW = "m3_code_task"; // the neorc flow that the console's server starts a run of
+const minutesLabel = (m) => (m % 60 === 0 ? `${m / 60} hour${m === 60 ? "" : "s"}` : `${m} minutes`);
+const agentLabel = (a) => a.label || a.harness;
+const modelLabel = (m) => m.label || `${m.model} (${m.provider})`;
+const options = (items, value, label, selected) =>
+  items.map((it, i) => `<option value="${esc(value(it, i))}" ${value(it, i) === selected ? "selected" : ""}>${esc(label(it))}</option>`).join("");
+
+// The lists come from the console's catalog, or the repositories from GitHub: the repositories with their branches, the agents
+// with their efforts and models, and the time limits. The form offers nothing else, and the
+// console's server checks each value again.
+function codeTaskScreen() {
+  const mine = shown;
+  const from = byId[params().from];
+  view.innerHTML = `
+    <header class="page"><h1>+ Code Task</h1></header>
+    <p class="muted">An agent changes a repository from a branch, and the worker opens its work as a draft pull request.</p>
+    <p class="conn muted small" id="conn" role="status">Reading the lists…</p>
+    <div id="code-task"></div>`;
+  Promise.all([api("config"), api("code-task/options")]).then(
+    ([config, lists]) => mine === shown && codeTaskForm(config, lists, from),
+    (e) => {
+      if (mine !== shown) return;
+      const el = view.querySelector("#conn");
+      el.textContent = e.message;
+      el.classList.add("st-warn");
     }
-    if (c === '"') { inString = true; out += c; continue; }
-    if (c === " " || c === "\n" || c === "\r" || c === "\t") continue;
-    if (c === "{" || c === "[") {
-      const close = c === "{" ? "}" : "]";
-      let j = i + 1;
-      while (j < text.length && " \n\r\t".includes(text[j])) j++;
-      if (text[j] === close) { out += c + close; i = j; continue; }
-      depth++;
-      out += c + "\n" + indent.repeat(depth);
-      continue;
-    }
-    if (c === "}" || c === "]") { depth--; out += "\n" + indent.repeat(depth) + c; continue; }
-    if (c === ",") { out += ",\n" + indent.repeat(depth); continue; }
-    if (c === ":") { out += ": "; continue; }
-    out += c;
-  }
-  return out;
+  );
 }
 
-const deadlineIn = (minutes) => new Date(Date.now() + Number(minutes) * 60000).toISOString().replace(/\.\d{3}Z$/, "Z");
+function codeTaskForm(config, lists, from) {
+  const conn = view.querySelector("#conn");
+  const notes = [];
+  if (!config.neorc_configured) notes.push("No neorc manager is configured: a code task fails until M3_FACTORY_CONSOLE_NEORC_URL is set.");
+  if (!config.catalog_configured) notes.push("The console lists no repository or no agent: set M3_FACTORY_CONSOLE_CATALOG_FILE.");
+  conn.textContent = notes.join(" ") || "Runs start on neorc's manager.";
+  conn.classList.toggle("st-warn", notes.length > 0);
 
-function submitScreen() {
-  const p = params();
-  const from = byId[p.from] ?? seen[p.from];
-  const start = from?.inputsText
-    ? formatJson(from.inputsText)
-    : JSON.stringify(from ? { repository: from.repository, base_branch: from.baseBranch, prompt: from.prompt } : EXAMPLE, null, 2);
-
-  view.innerHTML = `
-    <header class="page"><h1>Submit a task</h1></header>
-    ${from ? `<p class="muted">The inputs of ${taskLink(from.id)}, ready to run again.</p>` : ""}
-    <p class="conn muted small" id="conn">Checking the task queue…</p>
+  const repos = lists.repositories;
+  const agents = lists.agents;
+  const startRepo = repos.find((r) => r.name === from?.repository) ?? repos[0];
+  view.querySelector("#code-task").innerHTML = `
+    ${from ? `<p class="muted">The repository and the prompt of ${taskLink(from.id)}, ready to run again.</p>` : ""}
     <div class="grid2 submit">
       <form class="card form" novalidate>
-        <label for="task-json">Inputs, as JSON</label>
-        <div class="editor">
-          <textarea id="task-json" name="task" rows="16" spellcheck="false" autocomplete="off"
-            aria-describedby="task-hint task-error">${esc(start)}</textarea>
+        <div class="row2">
+          <div class="field">
+            <label for="ct-repository">Repository</label>
+            <select name="repository" id="ct-repository" ${repos.length ? "" : "disabled"}>${options(repos, (r) => r.name, (r) => r.name, startRepo?.name)}</select>
+          </div>
+          <div class="field">
+            <label for="ct-branch">Starting branch</label>
+            <select name="base_branch" id="ct-branch"></select>
+          </div>
         </div>
-        <span class="hint" id="task-hint">Any JSON object. The task queue stores it unread, and the code that runs the task reads it.</span>
-        <span class="error" id="task-error" role="alert"></span>
-        <label>Deadline
-          <select name="deadline">${DEADLINES.map(([m, l]) => `<option value="${m}" ${m === "60" ? "selected" : ""}>${l}</option>`).join("")}</select>
-          <span class="hint">A task past its deadline finishes with the error <span class="mono">deadline</span>.</span>
-        </label>
+        <div class="field">
+          <label for="ct-prompt">Task description</label>
+          <textarea id="ct-prompt" name="prompt" rows="8" aria-describedby="ct-prompt-hint"
+            placeholder="What should the agent change, and how will it know the change works?">${esc(from?.prompt ?? "")}</textarea>
+          <span class="hint" id="ct-prompt-hint">The agent reads it as its task, and commits its work on the task's branch.</span>
+        </div>
+        <div class="row2">
+          <div class="field">
+            <label for="ct-agent">Agent</label>
+            <select name="harness" id="ct-agent" ${agents.length ? "" : "disabled"}>${options(agents, (a) => a.harness, agentLabel, agents[0]?.harness)}</select>
+          </div>
+          <div class="field">
+            <label for="ct-model">Model</label>
+            <select name="model" id="ct-model"></select>
+          </div>
+        </div>
+        <div class="row2">
+          <div class="field">
+            <label for="ct-effort">Reasoning effort</label>
+            <select name="reasoning_effort" id="ct-effort" aria-describedby="ct-effort-hint"></select>
+            <span class="hint" id="ct-effort-hint"></span>
+          </div>
+          <div class="field">
+            <label for="ct-time">Time limit</label>
+            <select name="time_limit_minutes" id="ct-time" aria-describedby="ct-time-hint">${options(lists.time_limits, (m) => String(m), minutesLabel, String(lists.time_limits.includes(60) ? 60 : lists.time_limits[0]))}</select>
+            <span class="hint" id="ct-time-hint">The run ends then, whatever the agent has done. The drafts take its last minute.</span>
+          </div>
+        </div>
+        <span class="error" id="ct-error" role="alert"></span>
         <div class="formbar">
-          <button class="btn ghost" type="button" id="format">Format</button>
-          <span class="spacer"></span>
           <a class="btn ghost" href="#/tasks">Cancel</a>
-          <button class="btn" type="submit" id="send">Submit task</button>
+          <button class="btn" type="submit" id="ct-start" ${config.catalog_configured ? "" : "disabled"}>Start code task</button>
         </div>
       </form>
-      <section class="card">
-        <h2>Request</h2>
-        <p class="muted small">The console's server sends this to the task queue, with the console's admin key.</p>
-        <pre class="prompt-box" id="req"></pre>
+      <section class="card" id="ct-side">
+        <h2>Run</h2>
+        <p class="muted small">The console's server starts a run of the neorc flow <span class="mono">${FLOW}</span> with these inputs, with its own secret. A neorc worker takes the run's one task.</p>
+        <pre class="prompt-box" id="ct-preview"></pre>
+        <div id="ct-started"></div>
       </section>
     </div>`;
 
   const form = view.querySelector("form");
-  const ta = form.elements.task;
-  const err = view.querySelector("#task-error");
-  const parse = () => {
-    let v;
-    try {
-      v = JSON.parse(ta.value);
-    } catch (e) {
-      return { error: `Not valid JSON: ${e.message}` };
-    }
-    if (v === null || typeof v !== "object" || Array.isArray(v)) return { error: "The inputs are a JSON object, between { and }." };
-    return { value: v };
+  const el = form.elements;
+  const err = view.querySelector("#ct-error");
+  const repo = () => repos.find((r) => r.name === el.repository.value);
+  const agent = () => agents.find((a) => a.harness === el.harness.value);
+  // With GitHub's list, a repository comes with its default branch alone: the rest load when a
+  // person picks it, once per repository.
+  const fetched = {};
+  const putBranches = (branches, wanted) => {
+    el.base_branch.innerHTML = options(branches, (b) => b, (b) => b, branches.includes(wanted) ? wanted : branches[0]);
   };
-  // The body holds the inputs as they were typed: parsing them only checks them.
-  const deadline = () => deadlineIn(form.elements.deadline.value);
-  const bodyText = () => `{"inputs": ${ta.value.trim()}, "deadline": "${deadline()}"}`;
+  const fillBranches = (wanted) => {
+    const name = el.repository.value;
+    putBranches(fetched[name] ?? repo()?.branches ?? [], wanted);
+    if (config.repositories_from !== "github" || fetched[name] || !name) return;
+    api(`code-task/branches?repository=${encodeURIComponent(name)}`).then(
+      (answer) => {
+        fetched[name] = answer.branches;
+        if (el.repository.value !== name) return;
+        putBranches(answer.branches, el.base_branch.value);
+        show();
+      },
+      (e) => { err.textContent = `The branches of ${name}: ${e.message}`; }
+    );
+  };
+  const fillAgent = () => {
+    const a = agent();
+    el.model.innerHTML = options(a?.models ?? [], (m, i) => String(i), modelLabel, "0");
+    const efforts = a?.efforts ?? [];
+    el.reasoning_effort.innerHTML = `<option value="">The agent's default</option>` + options(efforts, (x) => x, (x) => x, "");
+    el.reasoning_effort.disabled = efforts.length === 0;
+    view.querySelector("#ct-effort-hint").textContent = efforts.length ? "" : "This agent takes no effort.";
+  };
+  // The body of POST /api/code-tasks. The console's server adds the deadline.
+  const body = () => {
+    const model = agent()?.models[Number(el.model.value)];
+    return {
+      repository: el.repository.value,
+      base_branch: el.base_branch.value,
+      prompt: el.prompt.value.trim(),
+      harness: el.harness.value,
+      model_provider: model?.provider ?? "",
+      model: model?.model ?? "",
+      reasoning_effort: el.reasoning_effort.value,
+      time_limit_minutes: Number(el.time_limit_minutes.value),
+    };
+  };
   const show = () => {
-    const { value, error } = parse();
-    view.querySelector("#req").textContent = `POST /tasks\n\n${value ? formatJson(bodyText()) : "…"}`;
-    if (!error) { err.textContent = ""; ta.setAttribute("aria-invalid", "false"); }
-    return { value, error };
+    const { time_limit_minutes, ...inputs } = body();
+    const deadline = new Date(Date.now() + time_limit_minutes * 60000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const sent = { inputs: { ...inputs, deadline: { $datetime: deadline } } };
+    view.querySelector("#ct-preview").textContent = `POST /neorc/flows/${FLOW}/runs\n\n${JSON.stringify(sent, null, 2)}`;
   };
-  form.addEventListener("input", show);
+
+  fillBranches(from?.baseBranch);
+  fillAgent();
   show();
-
-  view.querySelector("#format").onclick = () => {
-    const { value, error } = parse();
-    if (error) { err.textContent = error; ta.setAttribute("aria-invalid", "true"); return; }
-    ta.value = formatJson(ta.value);
-    show();
-  };
-
-  api("config").then(
-    (c) => {
-      const el = view.querySelector("#conn");
-      if (!el) return;
-      el.textContent = c.queue_configured ? "Connected to the task queue." : "No task queue is configured: Submit task fails until M3_FACTORY_CONSOLE_QUEUE_URL is set.";
-      el.classList.toggle("st-warn", !c.queue_configured);
-    },
-    (e) => {
-      const el = view.querySelector("#conn");
-      if (el) { el.textContent = e.message; el.classList.add("st-warn"); }
-    }
-  );
+  el.repository.onchange = () => { fillBranches(el.base_branch.value); show(); };
+  el.harness.onchange = () => { fillAgent(); show(); };
+  form.addEventListener("input", show);
+  form.addEventListener("change", show);
 
   form.onsubmit = async (e) => {
     e.preventDefault();
-    const { value, error } = parse();
-    if (error) { err.textContent = error; ta.setAttribute("aria-invalid", "true"); ta.focus(); return; }
-    const send = view.querySelector("#send");
-    send.disabled = true;
-    send.textContent = "Submitting…";
+    const sent = body();
+    if (!sent.prompt) {
+      err.textContent = "Describe the task: the agent reads it as its task.";
+      el.prompt.setAttribute("aria-invalid", "true");
+      el.prompt.focus();
+      return;
+    }
+    el.prompt.setAttribute("aria-invalid", "false");
+    err.textContent = "";
+    const start = view.querySelector("#ct-start");
+    start.disabled = true;
+    start.textContent = "Starting…";
     try {
-      const inputsText = ta.value.trim();
-      const due = deadline();
-      const { id } = await api("tasks", { method: "POST", body: `{"inputs": ${inputsText}, "deadline": "${due}"}` });
-      // The task queue has no endpoint that lists tasks yet, so the mock's list holds the new
-      // task itself. Its page reads the task from the task queue.
-      const t = {
-        id, queue: typeof value.queue === "string" ? value.queue : null, flow: null, after: [], inputsText,
-        repository: value.repository, baseBranch: value.base_branch, prompt: value.prompt,
-        state: "queued", published: new Date().toISOString(), deadline: due, attempts: 0, result: null,
-      };
-      tasks.unshift(t);
-      byId[t.id] = t;
-      toast(`Task ${id} submitted.`);
-      location.hash = `#/tasks/${id}`;
+      const run = await api("code-tasks", { method: "POST", body: JSON.stringify(sent) });
+      view.querySelector("#ct-started").innerHTML = startedRun(run, sent);
+      toast(`Run ${run.run_id} started.`);
     } catch (x) {
       err.textContent = x.message;
-      send.disabled = false;
-      send.textContent = "Submit task";
+    } finally {
+      start.disabled = false;
+      start.textContent = "Start code task";
     }
   };
+}
+
+// The hook of a browser test: #run-started carries data-run-id.
+function startedRun(run, sent) {
+  return `
+    <section class="started" id="run-started" data-testid="run-started" data-run-id="${esc(run.run_id)}" role="status">
+      <h3>Run started</h3>
+      <dl>
+        <dt>run</dt><dd class="mono">${esc(run.run_id)}</dd>
+        <dt>status</dt><dd>${esc(run.status || "—")}</dd>
+        <dt>repository</dt><dd class="mono">${esc(sent.repository)}, from ${esc(sent.base_branch)}</dd>
+        <dt>branch</dt><dd class="mono">${esc(run.branch)}</dd>
+        <dt>deadline</dt><dd>${clock(run.deadline)}</dd>
+      </dl>
+      ${run.run_url ? `<p><a class="btn ghost" href="${esc(run.run_url)}" target="_blank" rel="noopener noreferrer">Open the run in neorc</a></p>` : ""}
+    </section>`;
 }
 
 function toast(msg) {
@@ -847,7 +746,7 @@ function route() {
   document.querySelector(".profile")?.classList.toggle("on", section === "preferences");
   if (top === "tasks" && id) taskScreen(id);
   else if (top === "tasks") tasksScreen();
-  else if (top === "submit") submitScreen();
+  else if (top === "code-task") codeTaskScreen();
   else if (top === "workers") workersScreen();
   else if (top === "preferences") preferencesScreen();
   else queuesScreen();

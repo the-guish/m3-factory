@@ -1,6 +1,6 @@
-// Mock data for the console. Nothing here comes from a server: the task queue reads one task,
-// and lists none yet (components/console/README.md, "Open"). Times are relative to page load, so
-// leases and heartbeats look alive.
+// Mock data for the console. Nothing here comes from a server: the console's secret starts neorc
+// runs and reads none yet (components/console/README.md, "Open"). Times are relative to page load,
+// so leases and heartbeats look alive.
 
 const now = Date.now();
 const s = (sec) => new Date(now + sec * 1000).toISOString();
@@ -122,7 +122,7 @@ export const tasks = [
   },
 ];
 
-// Events of a task, newest last. A real console reads them from the task queue.
+// Events of a task, newest last. A real console reads them from neorc.
 export function events(task) {
   const ev = [];
   if (!task.published) return [{ at: null, kind: "waiting", text: `waits for ${task.after.join(", ")}` }];

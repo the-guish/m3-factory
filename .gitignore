@@ -6,3 +6,6 @@ __pycache__/
 .ruff_cache/
 *.sqlite3
 *.sqlite3-journal
+
+# Local secrets, such as examples/docker/.env: never in git.
+.env

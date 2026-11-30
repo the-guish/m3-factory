@@ -2,29 +2,43 @@
 All rights reserved: see [LICENSE](LICENSE) and [docs/legal/licensing.md](docs/legal/licensing.md).
 Contributions follow [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Run it locally
+## The Compose project of the tests
 
-The task queue, its PostgreSQL, a worker and the console run in Docker Compose:
+m3-factory runs in the cloud. `examples/docker/` holds the Compose project of the tests: neorc's
+manager and scheduler, Keycloak, the upload of the flows, the neorc worker and the console. The
+tests start it on one host, and a person starts it the same way. The neorc worker's image starts
+from the worker's, which Compose does not build:
 
-    deploy/compose/make-secrets.sh
-    docker compose --project-directory deploy/compose up --build
+    docker build -f components/worker/Dockerfile -t m3-worker .
+    docker compose --project-directory examples/docker --env-file examples/docker/test.env up --build
 
-An admin publishes a task, and the worker prints `task received` with its id:
+The console serves on http://127.0.0.1:8081. Its "+ Code Task" offers the repositories, their
+branches, the agents and their models of `examples/docker/catalog.toml`, and starts a run of the
+neorc flow `m3_code_task` on the manager. The neorc worker runs the run's one task, and prints
+`task received` with the run's id: the worker there has the stand-in runner.
 
-    curl -X POST http://127.0.0.1:8080/tasks \
-        -H "Authorization: Bearer $(cat deploy/compose/secrets/admin-token)" \
+The console's API starts one the same way:
+
+    curl -X POST http://127.0.0.1:8081/api/code-tasks \
         -H 'Content-Type: application/json' \
-        -d '{"inputs": {"kind": "example"}, "deadline": "2100-01-01T00:00:00Z"}'
+        -d '{"repository": "acme/web", "base_branch": "main", "prompt": "Add a health check.",
+             "harness": "nvidia.fabric.claude", "model_provider": "anthropic",
+             "model": "claude-opus-5-5", "reasoning_effort": "high", "time_limit_minutes": 60}'
 
-The admin then claims the result, and acknowledges it with the task's id:
+neorc's manager answers on http://127.0.0.1:8420. The scheduler's secret, in
+`examples/docker/test.env`, reads a run:
 
-    curl -X POST 'http://127.0.0.1:8080/results/claim?wait=30' \
-        -H "Authorization: Bearer $(cat deploy/compose/secrets/admin-token)"
-    curl -X POST http://127.0.0.1:8080/results/<id>/ack \
-        -H "Authorization: Bearer $(cat deploy/compose/secrets/admin-token)"
+    secret=$(sed -n 's/^NEORC_CALLER_SCHEDULER_SECRET=//p' examples/docker/test.env)
+    curl http://127.0.0.1:8420/neorc/runs/<run id> -H "Authorization: Bearer $secret"
 
-The console serves on http://127.0.0.1:8081, and publishes tasks with the admin's token. Its
-other screens show fixed data for now ([components/console/README.md](components/console/README.md)).
+The console's link "Open the run in neorc" opens the run in neorc's UI. Click "Sign in" there, and
+sign in at the Keycloak of the tests as `ada`, with the password `ada`. Keycloak is part of the
+tests alone. A deployment of neorc brings its own identity provider.
 
-[docs/architecture/components.md](docs/architecture/components.md) describes the components and
-the task queue's endpoints.
+The console's other screens show fixed data for now
+([components/console/README.md](components/console/README.md)).
+
+[docs/architecture/components.md](docs/architecture/components.md) describes the components, and
+[docs/architecture/ports-and-adapters.md](docs/architecture/ports-and-adapters.md) the neorc
+worker and the worker alone. [components/worker-neorc/README.md](components/worker-neorc/README.md)
+lists what m3-factory needs of a neorc deployment.

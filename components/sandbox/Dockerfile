@@ -13,6 +13,11 @@ ARG FABRIC_VERSION=0.7.0
 # adapter does not run from a nested one.
 FROM node:22-bookworm-slim AS opencode
 ARG FABRIC_VERSION
+# node-gyp builds the native modules that ship no binary for this platform, such as
+# tree-sitter-powershell. The tools stay in this stage.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends g++ make python3 \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /opt/opencode
 RUN npm install --omit=dev --no-audit --no-fund \
         "nemo-fabric-adapters-opencode@${FABRIC_VERSION}" \
@@ -44,6 +49,30 @@ RUN uv venv /opt/fabric \
 # The worker's settings name this folder in sandbox.task_discovery_paths:
 # /opt/opencode/node_modules/nemo-fabric-adapters-opencode
 COPY --from=opencode /opt/opencode /opt/opencode
+# fabric-agent-ctl is a script that sets what Fabric and the harnesses read, then runs Fabric's
+# own, renamed fabric-agent-ctl-real. The script takes both places, /usr/local/bin and
+# /opt/fabric/bin, so it runs on OpenShell's PATH and on the image's.
+#
+# Claude Code signs in to a subscription from its credentials file, and Fabric's adapter hands it
+# no CLAUDE_CODE_OAUTH_TOKEN. So with that variable, the script writes the file: the variable
+# holds the gateway's placeholder, which the gateway swaps for the token on its way to Anthropic.
+RUN mv /opt/fabric/bin/fabric-agent-ctl /opt/fabric/bin/fabric-agent-ctl-real
+COPY --chmod=0755 <<'EOF' /usr/local/bin/fabric-agent-ctl
+#!/bin/sh
+export PATH="/opt/fabric/bin:$PATH" ADAPTER_PYTHON=/opt/fabric/bin/python TMPDIR=/sandbox/tmp
+if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+    export CLAUDE_CONFIG_DIR=/sandbox/.claude
+    mkdir -p "$CLAUDE_CONFIG_DIR"
+    (
+        umask 077
+        printf '{"claudeAiOauth":{"accessToken":"%s","refreshToken":null,"expiresAt":4102444800000,"scopes":["user:inference","user:profile"]}}\n' \
+            "$CLAUDE_CODE_OAUTH_TOKEN" >"$CLAUDE_CONFIG_DIR/.credentials.json"
+    )
+fi
+exec /opt/fabric/bin/fabric-agent-ctl-real "$@"
+EOF
+RUN cp /usr/local/bin/fabric-agent-ctl /opt/fabric/bin/fabric-agent-ctl
+# The same environment, for a container that Docker starts by itself.
 ENV PATH=/opt/fabric/bin:$PATH \
     ADAPTER_PYTHON=/opt/fabric/bin/python \
     TMPDIR=/sandbox/tmp

@@ -1,29 +1,33 @@
 #!/bin/sh
-# The journey of a task through the images: an admin publishes tasks, the worker receives them,
-# and the admin claims their results. A person publishes one more through the console, and reads
-# its result there. It runs the local Compose project: the task queue, its PostgreSQL, a worker
-# and the console.
+# The journey of a code task through the images: a person starts one with the console's
+# "+ Code Task", the console starts a run of the neorc flow m3_code_task on neorc's manager,
+# and the neorc worker runs the run's one task. It runs the Compose project of the tests: neorc's
+# manager and scheduler, the upload of the flows, the neorc worker with the receipt runner, and
+# the console. The journey runs without Keycloak: neorc's callers need no identity provider.
 #
 #     tests/e2e/run.sh
 #
-# It needs Docker with Compose, and curl. Two variables change the run:
+# It needs Docker with Compose, and curl. Variables change the run:
 #
-#     M3_QUEUE_PORT        the host's port for the task queue, 18080 by default
+#     M3_NEORC_PORT        the host's port for neorc's manager, 18420 by default
 #     M3_CONSOLE_PORT      the host's port for the console, 18081 by default
+#     M3_KEYCLOAK_PORT     the host's port for Keycloak, 18080 by default
 #     M3_E2E_BUILD_ARGS    more arguments for `docker build`, such as --build-context
+#     M3_E2E_NO_BUILD      1 to run the images already built, under their tags
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$root"
 
-export M3_QUEUE_PORT="${M3_QUEUE_PORT:-18080}"
+export M3_NEORC_PORT="${M3_NEORC_PORT:-18420}"
 export M3_CONSOLE_PORT="${M3_CONSOLE_PORT:-18081}"
+export M3_KEYCLOAK_PORT="${M3_KEYCLOAK_PORT:-18080}"
 console="http://127.0.0.1:$M3_CONSOLE_PORT"
-export M3_FACTORY_WORKER_MAX_CONCURRENCY=2
-url="http://127.0.0.1:$M3_QUEUE_PORT"
+manager="http://127.0.0.1:$M3_NEORC_PORT"
 
 compose() {
-    docker compose --project-name m3-factory-e2e --project-directory deploy/compose "$@"
+    docker compose --project-name m3-factory-e2e --project-directory examples/docker \
+        --env-file examples/docker/test.env "$@"
 }
 
 step() {
@@ -39,24 +43,15 @@ finish() {
     status=$?
     if [ "$status" -ne 0 ]; then
         step 'the services said'
-        compose logs --no-color 2>&1 | tail -n 60 || true
+        compose logs --no-color 2>&1 | tail -n 80 || true
     fi
     compose down --volumes --timeout 10 >/dev/null 2>&1 || true
     if [ "$status" -eq 0 ]; then
-        printf '\nPASS the journey of a task through the console, the task queue and the worker\n'
+        printf '\nPASS the journey of a code task through the console, neorc and the worker\n'
     fi
     exit "$status"
 }
 trap finish EXIT
-
-# POST as a role. Prints the response's body, then its status on a last line.
-post() {
-    token=$1
-    path=$2
-    shift 2
-    curl --silent --show-error --max-time 60 --request POST "$url$path" \
-        --header "Authorization: Bearer $token" --write-out '\n%{http_code}' "$@"
-}
 
 status_of() {
     printf '%s\n' "$1" | tail -n 1
@@ -66,52 +61,45 @@ body_of() {
     printf '%s\n' "$1" | sed '$d'
 }
 
-publish() {
-    answer=$(post "$admin" /tasks --header 'Content-Type: application/json' --data "$1")
-    [ "$(status_of "$answer")" = 201 ] || fail "POST /tasks answered $answer"
-    body_of "$answer" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p'
+# The console's POST /api/code-tasks with this body. Prints the body, then the status.
+code_task() {
+    curl --silent --show-error --max-time 30 --request POST "$console/api/code-tasks" \
+        --header 'Content-Type: application/json' --write-out '\n%{http_code}' --data "$1"
 }
 
-# Claims one result, checks that it belongs to a published task and says "received", and
-# acknowledges it.
-claim_result() {
-    answer=$(post "$admin" '/results/claim?wait=30')
-    [ "$(status_of "$answer")" = 200 ] || fail "POST /results/claim answered $answer"
-    body=$(body_of "$answer")
-    task=$(printf '%s' "$body" | sed -n 's/.*"task_id":"\([^"]*\)".*/\1/p')
-    case " $published " in
-    *" $task "*) ;;
-    *) fail "the result $body belongs to no published task" ;;
-    esac
-    case $body in
-    *'"outcome":{"result":"received","error":null}'*) ;;
-    *) fail "the result $body is not the worker's" ;;
-    esac
-    answer=$(post "$admin" "/results/$task/ack")
-    [ "$(status_of "$answer")" = 204 ] || fail "POST /results/$task/ack answered $answer"
-    printf 'result of %s: received, and acknowledged\n' "$task"
+CODE_TASK='{"repository": "acme/web", "base_branch": "release/1.x",
+    "prompt": "Add a health endpoint at /healthz, with a test.",
+    "harness": "nvidia.fabric.claude", "model_provider": "anthropic",
+    "model": "claude-opus-5-5", "reasoning_effort": "high", "time_limit_minutes": 60}'
+
+# Starts a code task through the console, and prints the run's id.
+start_code_task() {
+    answer=$(code_task "$CODE_TASK")
+    [ "$(status_of "$answer")" = 201 ] || fail "the console's POST /api/code-tasks answered $answer"
+    body_of "$answer" | sed -n 's/.*"run_id":"\([^"]*\)".*/\1/p'
 }
 
-# Reads the task through the console until it is in the state given, up to 30 seconds, and
-# checks that it holds the worker's result.
-read_through_console() {
+# Reads the run with the scheduler's secret until it has succeeded, up to 60 seconds, and checks
+# that its output is the receipt runner's result.
+run_succeeds() {
     tries=0
     while :; do
-        answer=$(curl --silent --show-error --max-time 30 "$console/api/tasks/$1" \
-            --write-out '\n%{http_code}')
-        [ "$(status_of "$answer")" = 200 ] || fail "the console's GET /api/tasks/$1 answered $answer"
+        answer=$(curl --silent --show-error --max-time 30 "$manager/neorc/runs/$1" \
+            --header "Authorization: Bearer $scheduler" --write-out '\n%{http_code}')
+        [ "$(status_of "$answer")" = 200 ] || fail "GET /neorc/runs/$1 answered $answer"
         case $(body_of "$answer") in
-        *"\"state\":\"$2\""*) break ;;
+        *'"status":"succeeded"'*) break ;;
+        *'"status":"failed"'* | *'"status":"cancelled"'*) fail "the run $1 ended: $answer" ;;
         esac
         tries=$((tries + 1))
-        [ "$tries" -lt 30 ] || fail "the task $1 is not $2 after 30 seconds: $answer"
+        [ "$tries" -lt 60 ] || fail "the run $1 has not succeeded after 60 seconds: $answer"
         sleep 1
     done
     case $(body_of "$answer") in
-    *'"outcome":{"result":"received","error":null}'*) ;;
-    *) fail "the console read $answer, without the worker's result" ;;
+    *'"output":"received"'*) ;;
+    *) fail "the run $1 holds no output of the worker: $answer" ;;
     esac
-    printf 'the console reads %s: %s, with the result received\n' "$1" "$2"
+    printf 'the run %s succeeded, with the output "received"\n' "$1"
 }
 
 worker_received() {
@@ -121,82 +109,65 @@ worker_received() {
 }
 
 step 'build the images'
-# shellcheck disable=SC2086  # the extra arguments split on purpose
-docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f components/task-queue/Dockerfile -t m3-task-queue .
-# shellcheck disable=SC2086
-docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f components/worker/Dockerfile -t m3-worker .
-# shellcheck disable=SC2086
-docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f components/console/Dockerfile -t m3-console .
+if [ "${M3_E2E_NO_BUILD:-}" != 1 ]; then
+    # shellcheck disable=SC2086  # the extra arguments split on purpose
+    docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f examples/docker/neorc/Dockerfile -t m3-neorc .
+    # shellcheck disable=SC2086
+    docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f components/worker/Dockerfile -t m3-worker .
+    # shellcheck disable=SC2086
+    docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f components/worker-neorc/Dockerfile \
+        -t m3-worker-neorc .
+    # shellcheck disable=SC2086
+    docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f components/console/Dockerfile -t m3-console .
+fi
 
-step 'start the task queue, its PostgreSQL, a worker and the console'
-deploy/compose/make-secrets.sh
-admin=$(cat deploy/compose/secrets/admin-token)
-worker=$(cat deploy/compose/secrets/worker-token)
-compose up --detach --no-build --wait
+# The scheduler's secret reads flows and runs: the journey checks the manager's side with it.
+scheduler=$(sed -n 's/^NEORC_CALLER_SCHEDULER_SECRET=//p' examples/docker/test.env)
+[ -n "$scheduler" ] || fail "examples/docker/test.env holds no scheduler's secret"
 
-step 'the spec is served'
-curl --silent --show-error --fail "$url/openapi.json" | grep -q '"/tasks/claim"' ||
-    fail 'GET /openapi.json holds no /tasks/claim'
-printf 'GET /openapi.json: 200\n'
+step "start neorc's manager and scheduler, upload the flows, start the neorc worker and the console"
+compose up --detach --no-build --wait --scale keycloak=0
+printf 'the services are up, and the upload of the flows ended\n'
 
-step 'each role has its endpoints alone'
-answer=$(post "$worker" /results/claim)
-[ "$(status_of "$answer")" = 403 ] || fail "a worker on /results/claim got $answer"
-answer=$(post "$admin" /tasks/claim)
-[ "$(status_of "$answer")" = 403 ] || fail "an admin on /tasks/claim got $answer"
-answer=$(post 'a-token-nobody-holds' /tasks/claim)
-[ "$(status_of "$answer")" = 401 ] || fail "an unknown token got $answer"
-printf 'another role: 403, an unknown token: 401\n'
+step "the manager holds the flow, and answers a known secret alone"
+answer=$(curl --silent --show-error "$manager/neorc/flows/m3_code_task" \
+    --header "Authorization: Bearer $scheduler" --write-out '\n%{http_code}')
+[ "$(status_of "$answer")" = 200 ] || fail "GET /neorc/flows/m3_code_task answered $answer"
+case $(body_of "$answer") in
+*'"m3-code"'*) ;;
+*) fail "the flow names no queue m3-code: $answer" ;;
+esac
+answer=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+    "$manager/neorc/flows/m3_code_task" --header 'Authorization: Bearer a-secret-nobody-holds')
+[ "$answer" = 401 ] || fail "an unknown secret got $answer"
+printf 'the flow m3_code_task, on the queue m3-code; an unknown secret: 401\n'
 
-step 'three tasks go to the worker and come back'
-published=''
-for kind in code review note; do
-    task=$(publish "{\"inputs\": {\"kind\": \"$kind\"}, \"deadline\": \"2100-01-01T00:00:00Z\"}")
-    [ -n "$task" ] || fail 'POST /tasks returned no id'
-    printf 'published %s\n' "$task"
-    published="$published $task"
-done
-for task in $published; do
-    claim_result
-done
-for task in $published; do
-    worker_received "$task"
-done
-answer=$(post "$admin" /results/claim)
-[ "$(status_of "$answer")" = 204 ] || fail "an acknowledged result came again: $answer"
-printf 'an acknowledged result is handed over no more\n'
-
-step 'a person publishes a task through the console, and reads its result there'
+step "the console offers its lists, and refuses a value off them"
 headers=$(curl --silent --show-error --fail --location --dump-header - --output /dev/null "$console/")
 printf '%s' "$headers" | grep -qi '^content-security-policy: default-src .self.' ||
     fail "the console's UI came without its Content-Security-Policy"
-printf 'GET /: the UI, under its Content-Security-Policy\n'
-answer=$(curl --silent --show-error --max-time 30 --request POST "$console/api/tasks" \
-    --header 'Content-Type: application/json' --write-out '\n%{http_code}' \
-    --data '{"inputs": {"kind": "from the console", "nested": {"n": 1}}, "deadline": "2100-01-01T00:00:00Z"}')
-[ "$(status_of "$answer")" = 201 ] || fail "the console's POST /api/tasks answered $answer"
-task=$(body_of "$answer" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
-[ -n "$task" ] || fail 'the console returned no id'
-printf 'published %s through the console\n' "$task"
-published="$published $task"
-read_through_console "$task" finished
-claim_result
-worker_received "$task"
-read_through_console "$task" delivered
-answer=$(curl --silent --show-error --max-time 30 "$console/api/tasks/claim" --write-out '\n%{http_code}')
-[ "$(status_of "$answer")" = 404 ] || fail "the console read an id that is no UUID: $answer"
-printf 'GET /api/tasks/claim: 404, since a task id is a UUID\n'
+curl --silent --show-error --fail "$console/api/code-task/options" | grep -q '"acme/web"' ||
+    fail "the console's lists hold no acme/web"
+answer=$(code_task "$(printf '%s' "$CODE_TASK" | sed 's/release\/1.x/develop/')")
+[ "$(status_of "$answer")" = 422 ] || fail "a branch off the list got $answer"
+printf 'GET /api/code-task/options: the catalog; a branch off the list: 422\n'
 
-step 'a task outlives the task queue: PostgreSQL holds it'
+step 'a person starts a code task through the console, and the worker runs it'
+run=$(start_code_task)
+[ -n "$run" ] || fail 'the console returned no run'
+printf 'the console started the run %s\n' "$run"
+run_succeeds "$run"
+worker_received "$run"
+
+step "a run outlives the manager's restart: its database holds it"
 compose stop worker >/dev/null 2>&1
 stopped=$(docker inspect --format '{{.State.ExitCode}}' "$(compose ps --all --quiet worker)")
 [ "$stopped" = 0 ] || fail "the stopped worker exited with $stopped"
 printf 'the worker stopped with 0\n'
-task=$(publish '{"inputs": {"kind": "kept"}, "deadline": "2100-01-01T00:00:00Z"}')
-published="$published $task"
-printf 'published %s, with no worker\n' "$task"
-compose restart task-queue >/dev/null 2>&1
-compose up --detach --no-build --wait >/dev/null 2>&1
-printf 'restarted the task queue, and started the worker\n'
-claim_result
-worker_received "$task"
+run=$(start_code_task)
+printf 'the console started the run %s, with no worker\n' "$run"
+compose restart neorc-manager >/dev/null 2>&1
+compose up --detach --no-build --wait --scale keycloak=0 >/dev/null 2>&1
+printf "restarted the manager, and started the worker\n"
+run_succeeds "$run"
+worker_received "$run"

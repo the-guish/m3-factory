@@ -1,0 +1,59 @@
+{
+  "realm": "m3",
+  "enabled": true,
+  "groups": [
+    {
+      "name": "m3-users"
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "neorc",
+      "description": "The neorc manager of the tests: a confidential client that signs people in. Keycloak reads its secret from NEORC_CLIENT_SECRET, which examples/docker/test.env sets.",
+      "publicClient": false,
+      "secret": "${NEORC_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "http://127.0.0.1:8420/auth/callback"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "claim.name": "groups",
+            "full.path": "false",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "ada",
+      "enabled": true,
+      "email": "ada@example.com",
+      "emailVerified": true,
+      "firstName": "Ada",
+      "lastName": "Lovelace",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "ada",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "/m3-users"
+      ]
+    }
+  ]
+}

@@ -34,7 +34,8 @@ from nemo_fabric import (
 from nemo_fabric_adapter_catalog import get_adapter_descriptor
 
 from m3_core import DEADLINE_ERROR, Outcome, Runner, Task
-from m3_worker.sandbox import HOME, OpenShellSandbox, Sandbox, environment_settings
+from m3_worker.answers import CODE_ANSWER, REVIEW_ANSWER, AnswerRefusedError, read
+from m3_worker.sandbox import HOME, Again, OpenShellSandbox, Sandbox, environment_settings
 from m3_worker.settings import SETTINGS_VARIABLE, Settings
 from m3_worker.tasks import (
     CodeTask,
@@ -158,6 +159,7 @@ def code_input(task: CodeTask, workspace: Workspace, branch: str) -> str:
         f"{_tests(task, workspace)}"
         "Commit your work on those branches. Do not push: the worker pushes each branch and "
         "opens its draft pull request.\n\n"
+        f"{CODE_ANSWER}\n\n"
         f"{task.prompt}"
     )
 
@@ -170,7 +172,7 @@ def review_input(task: ReviewTask, workspace: Workspace, pull_request: PullReque
         f"Its head is checked out in the folder {folder}, in {workspace.folder}. "
         f"Its base is the branch origin/{pull_request.base_branch}.\n\n"
         f"{_on_demand(task, workspace)}"
-        "Change no file. Your answer is the review."
+        f"Change no file. {REVIEW_ANSWER}"
     )
 
 
@@ -204,18 +206,45 @@ def _on_demand(task: ReviewTask, workspace: Workspace) -> str:
     )
 
 
-def outcome_of(result: RunResult) -> Outcome:
-    """The task's outcome of Fabric's result: the agent's response, or the run's error."""
+def outcome_of(result: RunResult, *, summary: bool = False) -> Outcome:
+    """The task's outcome of Fabric's result: the agent's answer, or the run's error.
+
+    The answer is a JSON object, with a ``summary`` when ``summary`` asks for one. A run whose
+    answer is refused ends with an error.
+    """
     # The plain form: a result holds only the fields that its adapter filled.
     data = result.to_mapping()
     if data.get("status") == "succeeded":
-        output = data.get("output")
-        response = output.get("response") if isinstance(output, dict) else output
+        try:
+            response = read(_response(data), summary=summary)
+        except AnswerRefusedError as refused:
+            return Outcome(error=f"the agent's answer is refused: {refused}")
         return Outcome(result={"response": response, "usage": data.get("usage")})
     error = data.get("error")
     if not isinstance(error, dict):
         return Outcome(error=f"the run ended as {data.get('status')}")
     return Outcome(error=f"{error.get('code')}: {error.get('message')}")
+
+
+def asks_again(*, summary: bool) -> Again:
+    """What the agent is asked once more, when the worker refuses its first answer."""
+
+    def again(result: RunResult) -> str | None:
+        data = result.to_mapping()
+        if data.get("status") != "succeeded":
+            return None
+        try:
+            read(_response(data), summary=summary)
+        except AnswerRefusedError as refused:
+            return f"Your answer is refused: {refused}. {CODE_ANSWER if summary else REVIEW_ANSWER}"
+        return None
+
+    return again
+
+
+def _response(data: Mapping[str, Any]) -> object:
+    output = data.get("output")
+    return output.get("response") if isinstance(output, dict) else output
 
 
 class FabricOpenShellRunner(Runner):
@@ -333,7 +362,10 @@ class FabricOpenShellRunner(Runner):
             if seconds <= 0:
                 raise TimeoutError
             config = self._config(task, f"m3-task-{job}", workspace.folder, seconds)
-            outcome = outcome_of(await self._sandbox.run_agent(config, text))
+            # The agent answers a second time, when its first answer is refused.
+            again = asks_again(summary=code_task)
+            ended = await self._sandbox.run_agent(config, text, again)
+            outcome = outcome_of(ended, summary=code_task)
             if outcome.error is not None or not isinstance(task, CodeTask):
                 return outcome
             return await self._open_drafts(task, workspace, branch, outcome)
@@ -349,8 +381,10 @@ class FabricOpenShellRunner(Runner):
         draft that opened and each failure, since an opened draft stays on GitHub.
         """
         assert isinstance(outcome.result, dict)
-        response = outcome.result.get("response")
-        body = response[:MAX_BODY] if isinstance(response, str) else ""
+        # The answer's summary, which its reading has checked.
+        answer = outcome.result["response"]
+        assert isinstance(answer, dict)
+        body = str(answer["summary"])[:MAX_BODY]
         pull_requests: list[dict[str, str]] = []
         uncommitted: list[str] = []
         failed: list[dict[str, str]] = []
