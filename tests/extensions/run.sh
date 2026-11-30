@@ -118,9 +118,9 @@ task_error() {
 step 'write the overlay of the packs, which runs the images the build made'
 python3 scripts/extensions-compose.py "$extensions"
 
-step "build every image with the packs' build.sh, and neorc's for examples/docker"
+step "build every image with the packs' build.sh"
 if [ "${M3_E2E_NO_BUILD:-}" != 1 ]; then
-    "$extensions/build.sh" --with-neorc
+    "$extensions/build.sh"
 fi
 
 # The scheduler's secret reads flows and runs: the journey checks the manager's side with it.

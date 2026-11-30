@@ -215,21 +215,26 @@ your packs, and adapt them. The packs' `build.sh` builds, in order:
 
 1. m3-factory's base images, from the checkout in `M3_FACTORY_DIR`: `m3-worker`,
    `m3-worker-neorc` and `m3-worker-basic`.
-2. The console, with every pack's `ui/`, as `<prefix>m3-console-extensions:<tag>`.
-3. Each worker, by running its own `build.sh` with `IMAGE=<prefix>m3-ext-<queue>:<tag>`.
+2. `m3-neorc`, neorc's manager and scheduler for the local Compose project. A deployment runs
+   neorc as neorc's own documentation says, so this image stays local.
+3. The console, with every pack's `ui/`, as `<prefix>m3-console-extensions:<tag>`.
+4. Each worker, by running its own `build.sh` with `IMAGE=<prefix>m3-ext-<queue>:<tag>`.
 
-| variable or argument | does |
+It lists the packs' images last: the console's and each worker's.
+
+| variable | does |
 |---|---|
 | `M3_FACTORY_DIR` | the checkout of m3-factory; `../..` of the sample by default |
 | `M3_IMAGE_PREFIX` | put before each image's name, such as `registry.example/team/` |
 | `M3_IMAGE_TAG` | each image's tag, `latest` by default |
 | `M3_BUILD_ARGS` | more arguments for `docker build`, such as `--platform linux/amd64` |
-| `--push` | pushes the console's image and each worker's |
-| `--with-neorc` | builds `m3-neorc` too, the neorc of `examples/docker`, to run the packs locally |
 
 - **A worker's `build.sh` is the pack's own.** It builds the image any way it likes, with build
   arguments, secrets or more contexts, as long as it tags the image that `IMAGE` names. The
   sample runs `docker build` on the worker's folder.
+- **`build.sh` builds, and pushes nothing.** A deployment's own pipeline logs in to its registry
+  and pushes the packs' images, under the names that `M3_IMAGE_PREFIX` and `M3_IMAGE_TAG` gave
+  them.
 - The base images stay local: each worker's image holds its base's layers, so a deployment pulls
   the packs' images alone.
 
@@ -239,7 +244,7 @@ your packs, and adapt them. The packs' `build.sh` builds, in order:
 packs. It needs Python 3.11 or later alone. **It builds nothing**: it runs the images that the
 packs' `build.sh` built, under the names of the same `M3_IMAGE_PREFIX` and `M3_IMAGE_TAG`.
 
-    examples/extensions/build.sh --with-neorc
+    examples/extensions/build.sh
     python3 scripts/extensions-compose.py examples/extensions
     docker compose --project-directory examples/docker -f examples/docker/compose.yaml \
         -f examples/extensions/.generated/compose.yaml --env-file examples/docker/test.env \
@@ -262,7 +267,8 @@ declares, two workers on one queue, a worker without a `build.sh`, a pack's name
 
 ## A deployment
 
-A deployment runs the images of `build.sh --push`, as the overlay runs them on one host:
+A deployment runs the packs' images that `build.sh` built and its pipeline pushed, as the overlay
+runs them on one host:
 
 | on one host | in a deployment |
 |---|---|

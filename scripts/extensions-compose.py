@@ -21,7 +21,7 @@ images a deployment runs. It writes <extensions>/.generated/, which git ignores:
 
 Then, from the repository's root:
 
-    examples/extensions/build.sh --with-neorc
+    examples/extensions/build.sh
     docker compose --project-directory examples/docker -f examples/docker/compose.yaml \\
         -f <extensions>/.generated/compose.yaml --env-file examples/docker/test.env up --no-build
 

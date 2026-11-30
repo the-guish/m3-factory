@@ -14,7 +14,7 @@ A folder of extension packs, with one pack, `acme`, run on the Compose project o
 
 From the repository's root, build every image, write the overlay that runs them, and run it:
 
-    examples/extensions/build.sh --with-neorc
+    examples/extensions/build.sh
     python3 scripts/extensions-compose.py examples/extensions
     docker compose --project-directory examples/docker -f examples/docker/compose.yaml \
         -f examples/extensions/.generated/compose.yaml --env-file examples/docker/test.env \
@@ -33,13 +33,15 @@ From the repository's root, build every image, write the overlay that runs them,
 
 ## The builds
 
-`build.sh` builds m3-factory's base images, the console with every pack's `ui/`, and then each
-worker with the worker's own `build.sh`. A worker's `build.sh` tags the image that `IMAGE` names:
-`m3-ext-<queue>`, with `M3_IMAGE_PREFIX` before it and `M3_IMAGE_TAG` after.
+`build.sh` builds m3-factory's base images, the local neorc of `examples/docker`, the console
+with every pack's `ui/`, and then each worker with the worker's own `build.sh`. A worker's
+`build.sh` tags the image that `IMAGE` names: `m3-ext-<queue>`, with `M3_IMAGE_PREFIX` before it
+and `M3_IMAGE_TAG` after.
 
-A deployment builds the same images, and pushes them:
+A deployment builds the same images under its registry's names, and its own pipeline pushes the
+packs' images that `build.sh` lists last:
 
-    M3_IMAGE_PREFIX=registry.example/acme/ M3_IMAGE_TAG=1.4.0 examples/extensions/build.sh --push
+    M3_IMAGE_PREFIX=registry.example/acme/ M3_IMAGE_TAG=1.4.0 examples/extensions/build.sh
 
 ## A folder of your own
 

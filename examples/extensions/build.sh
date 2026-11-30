@@ -1,17 +1,20 @@
 #!/bin/sh
-# Builds every image of a folder of extension packs: the images that the local Compose project
-# runs are the images a deployment runs (docs/architecture/extensions.md, "Images").
+# Builds every image of a folder of extension packs, and tags each under a known name. The images
+# that the local Compose project runs are the images a deployment runs: the deployment's own
+# pipeline pushes them to its registry (docs/architecture/extensions.md, "Images").
 #
-#     ./build.sh                    build them, as m3-ext-<queue> and m3-console-extensions
-#     ./build.sh --with-neorc       and neorc's image of examples/docker, to run them locally
-#     ./build.sh --push             and push the packs' images, with M3_IMAGE_PREFIX
+#     ./build.sh
 #
 # Copy it beside your own packs, and adapt it. It builds, in order:
 #
 # 1. m3-factory's base images, from the checkout in M3_FACTORY_DIR: m3-worker, m3-worker-neorc
 #    and m3-worker-basic, which the workers' Dockerfiles start FROM.
-# 2. The console, with the screens of every pack's ui/, as <prefix>m3-console-extensions.
-# 3. Each worker, with its own workers/<queue>/build.sh, as <prefix>m3-ext-<queue>.
+# 2. m3-neorc, neorc's manager and scheduler for the local Compose project of examples/docker.
+#    A deployment runs neorc as neorc's own documentation says, so this image stays local.
+# 3. The console, with the screens of every pack's ui/, as <prefix>m3-console-extensions:<tag>.
+# 4. Each worker, with its own workers/<queue>/build.sh, as <prefix>m3-ext-<queue>:<tag>.
+#
+# It prints the images of the packs last: the ones a deployment pushes and runs.
 #
 # Variables:
 #
@@ -27,15 +30,6 @@ packs=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 m3=$(CDPATH= cd -- "${M3_FACTORY_DIR:-$packs/../..}" && pwd)
 prefix=${M3_IMAGE_PREFIX:-}
 tag=${M3_IMAGE_TAG:-latest}
-with_neorc=0
-push=0
-for argument in "$@"; do
-    case $argument in
-    --with-neorc) with_neorc=1 ;;
-    --push) push=1 ;;
-    *) echo "build.sh: unknown argument $argument" >&2; exit 2 ;;
-    esac
-done
 
 build() {
     printf '== %s\n' "$1"
@@ -44,16 +38,13 @@ build() {
     docker build --quiet ${M3_BUILD_ARGS:-} "$@" >/dev/null
 }
 
-built=""
-
 build 'm3-factory: m3-worker' -f "$m3/components/worker/Dockerfile" -t m3-worker "$m3"
 build 'm3-factory: m3-worker-neorc' -f "$m3/components/worker-neorc/Dockerfile" \
     -t m3-worker-neorc "$m3"
 build 'm3-factory: m3-worker-basic' -f "$m3/components/worker-basic/Dockerfile" \
     -t m3-worker-basic "$m3"
-if [ "$with_neorc" = 1 ]; then
-    build 'neorc, for examples/docker' -f "$m3/examples/docker/neorc/Dockerfile" -t m3-neorc "$m3"
-fi
+build 'neorc, for the local Compose project' -f "$m3/examples/docker/neorc/Dockerfile" \
+    -t m3-neorc "$m3"
 
 console="${prefix}m3-console-extensions:$tag"
 build "the console, with the packs' screens: $console" -f "$m3/components/console/Dockerfile" \
@@ -69,10 +60,7 @@ for script in "$packs"/*/workers/*/build.sh; do
     built="$built $image"
 done
 
-if [ "$push" = 1 ]; then
-    for image in $built; do
-        printf '== push %s\n' "$image"
-        docker push --quiet "$image"
-    done
-fi
-printf '\nbuilt:%s\n' "$(printf ' %s' $built)"
+printf "\nThe packs' images:\n"
+for image in $built; do
+    printf '  %s\n' "$image"
+done
