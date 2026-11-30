@@ -40,12 +40,15 @@ and the run's output. The runner's error fails the neorc task, with the error.
 | `NEORC_ALLOW_INSECURE_HTTP` | `1` to send the secret over plain HTTP to a host that is not this one, on a network nobody else reads |
 | `M3_NEORC_CODE_LOCATION` | the handlers, `/app/neorc-code` by default |
 | `M3_NEORC_QUEUE` | the queue, `m3-code` by default |
-| `M3_RUNNER` | the runner, `fabric-openshell` by default, or `receipt` |
+| `M3_RUNNER` | the runner, `fabric-openshell` by default, or `receipt`, or a runner of your own: a name under `m3.runners`, or an import path, `module:attribute` |
 | `M3_FABRIC_OPENSHELL_SETTINGS_FILE` | the settings of the `fabric-openshell` runner (docs/architecture/components.md, "Settings") |
 
 - The arguments of `m3-worker-neorc` go on to `neorc worker start`, such as `--poll-timeout`.
 - The process makes its runner at its first task, and keeps it. A wrong setting of the runner
   fails that task, and the next task tries again.
+- A flow of your own has its handler in the code location, which calls `run_task` with the
+  runner it names (docs/architecture/ports-and-adapters.md, "A runner of your own";
+  `examples/custom-runner/`). Its queue has a worker of its own, with `M3_NEORC_QUEUE`.
 - neorc's worker runs one task at a time.
 
 ## What m3-factory needs of a neorc deployment

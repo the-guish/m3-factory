@@ -73,9 +73,73 @@ async def code_task(run_id, repository, base_branch, prompt, harness,
   twice, after a lost lease, pushes over the branch of its first run.
 - `M3_RUNNER` names the runner, as for the worker's own loop. The process makes one runner at its
   first task, and keeps it: the runner keeps the worker's sandbox between two tasks.
+- A handler may name a runner of its own instead ("A runner of your own", below). The process then
+  keeps one runner per name.
 - neorc's worker runs one task at a time. A worker that runs more starts more processes.
 
 `components/worker-neorc/README.md` holds the worker's settings.
+
+## A runner of your own
+
+A deployment changes what a task does with a runner of its own: a `Runner` subclass, or a plain
+`async` function of a task and its deadline. It is Python in the worker's image, and the
+deployment's own code: it runs in the worker's process, with the worker's settings and
+credentials.
+
+```python
+# acme_runner.py, on the image's import path
+from datetime import datetime
+
+from m3_core import Outcome, Task
+
+
+async def count_words(task: Task, deadline: datetime) -> Outcome:
+    return Outcome(result={"words": len(task.inputs["text"].split())})
+```
+
+- A function is enough for a runner that keeps nothing between two tasks. A runner that keeps
+  something, such as a sandbox or a client, is a `Runner` subclass, and ends it in `close()`.
+  `m3_core.runner(function)` makes the class of a function.
+- `run` returns an `Outcome`: a result, or an error. An error fails the task with it.
+- `run` ends by `deadline`. Nothing stops a runner that does not.
+
+### Naming it
+
+Two names reach a runner, wherever the image holds it.
+
+| the name | the runner | in the image |
+|---|---|---|
+| `module:attribute` | a class or a function of a module on the import path | the module's folder, with `PYTHONPATH` naming it |
+| a plain name, such as `acme` | an adapter under `m3.runners` | a package of its own, installed with `uv pip install` |
+
+- `M3_RUNNER` takes either name, for the worker's own loop and for the neorc handlers that name
+  none. It replaces the `fabric-openshell` runner for every task of that process.
+- A neorc handler names its runner itself, for its own flow alone, with `run_task`. The code task
+  keeps the worker's runner:
+
+```python
+# neorc-code/acme_tasks.py, the handler of the flow acme_word_count
+from m3_worker_neorc import run_task
+
+
+async def count_words(run_id: str, text: str, deadline: datetime) -> Any:
+    return await run_task(
+        {"text": text}, run_id=run_id, deadline=deadline, runner="acme_runner:count_words"
+    )
+```
+
+- `run_task` returns the runner's result, which is the neorc task's result. The runner's error
+  raises `RunFailedError`, or the error that `failed` names, and fails the neorc task.
+- A name that loads no runner fails the task, and the next task that names it tries again.
+- `examples/custom-runner/` holds the whole of it: a runner, a flow, its handler and its image.
+
+### What a runner of your own leaves out
+
+A runner of its own replaces the whole run. The `fabric-openshell` runner's steps are not parts
+it can call: the workspace, the clones, the two executables, the agent and the drafts stay inside
+that runner. A runner that wants an agent's task as it is runs it on a task of the `m3_code_task`
+flow, as a sub-flow, or holds a `FabricOpenShellRunner` of its own, with a sandbox of its own,
+and calls its `run`.
 
 ## The worker alone
 
@@ -117,9 +181,9 @@ A Redis adapter follows the same steps, with a Redis list or stream in place of 
 
 | package | holds | folder |
 |---|---|---|
-| `m3-core` | the models (`Task`, `Lease`, `Outcome`), the ports, the adapter loader | `components/core/` |
+| `m3-core` | the models (`Task`, `Lease`, `Outcome`), the ports, the adapter loader, `runner` | `components/core/` |
 | `m3-worker` | the runners `fabric-openshell` and `receipt`, and the worker's own loop | `components/worker/` |
-| `m3-worker-neorc` | the code task of neorc's flow, the command `m3-worker-neorc` | `components/worker-neorc/` |
+| `m3-worker-neorc` | the code task of neorc's flow, `run_task` for other flows, the command `m3-worker-neorc` | `components/worker-neorc/` |
 | `m3-console` | the console, with "+ Code Task" | `components/console/` |
 | `m3-cred-authz` | `cred-authz`, with `file` | `components/cred-authz/` |
 | `m3-aws-secrets` | `SecretSource` on AWS Secrets Manager, to come | `components/adapters/aws-secrets/` |
@@ -142,6 +206,9 @@ Each adapter registers under an entry-point group of its port:
 - An adapter reads its own settings from variables, such as `M3_SQS_QUEUE_URL`.
 - A name without an installed adapter stops the process at start. The error lists the installed
   adapters. A port without a default stops it the same way when its variable is empty.
+- A name with a `:` is an import path, `module:attribute`, of an adapter that no package
+  installed. A module that does not import, or has no such attribute, stops the process the same
+  way. For the `Runner`, the attribute may be a plain `async` function ("A runner of your own").
 - An adapter for a cloud takes its identity from the cloud SDK's default chain, such as EKS Pod
   Identity. `m3-core` holds no code for identities.
 

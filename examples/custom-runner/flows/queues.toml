@@ -1,0 +1,3 @@
+# The queue of this example's flow. `neorc flows upload` declares it before the flow.
+[queues.acme]
+kind = "worker"

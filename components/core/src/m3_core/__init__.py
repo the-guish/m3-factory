@@ -15,6 +15,7 @@ from m3_core.models import (
     Task,
 )
 from m3_core.ports import Runner, SecretSource, TaskApi, TaskSource
+from m3_core.runners import RunFunction, runner
 
 __all__ = [
     "DEADLINE_ERROR",
@@ -24,6 +25,7 @@ __all__ = [
     "Lease",
     "M3Error",
     "Outcome",
+    "RunFunction",
     "Runner",
     "SecretSource",
     "Task",
@@ -31,4 +33,5 @@ __all__ = [
     "TaskNotFoundError",
     "TaskSource",
     "TaskStateError",
+    "runner",
 ]
