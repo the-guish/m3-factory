@@ -200,7 +200,8 @@ with no gateway, for local runs and the tests.
 `queues.toml` first.
 
 - Each worker's caller has a role with `neorc/queues/<queue>:work`, for its queue alone.
-- The console's caller holds `neorc/runs:start`, which starts a run of any flow.
+- The console's caller holds `neorc/runs:start`, which starts a run of any flow, and reads with
+  `neorc/runs:read` and `neorc/queues:read`.
 
 ## Screens
 
@@ -372,8 +373,8 @@ A deployment runs the packs' images that `build.sh` built and its pipeline pushe
 
 ## Open
 
-- **A screen's runs.** A screen starts runs, and reads none: the console's caller holds
-  `neorc/runs:start` alone. A run's state on a screen takes `neorc/runs:read`.
+- **A screen's runs.** A screen starts runs, and reads none. The console's caller holds
+  `neorc/runs:read`, so a run's state on a screen takes a route of the console's API.
 - **Steps of the agent's run.** A runner of one's own replaces the whole run of an agent, or
   wraps it. The clone, the executables, the agent and the drafts are not parts it can call.
 - **One build per change.** A pack's change rebuilds its images, and a new flow or handler

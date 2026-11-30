@@ -4,14 +4,14 @@ The console is the interface of m3-factory for people. It starts code tasks, and
 the workers, the tasks, and each task's result and logs.
 
 The console is a FastAPI service, `m3-console`, and the web UI it serves. "+ Code Task" starts a
-run of the neorc flow `m3_code_task` for real; the other screens show fixed data, from
-`src/m3_console/static/data.js`.
+run of the neorc flow `m3_code_task`. Queues and Tasks show neorc's queues and their tasks. Workers
+stays empty: neorc reports no workers yet.
 
 ## The service
 
 The service serves the UI and a small API of its own. The UI calls the console's API alone, and the
-console calls neorc's manager as one caller, with its secret. The caller's role holds
-`neorc/runs:start` ([components/worker-neorc/README.md](../worker-neorc/README.md), "What m3-factory
+console calls neorc's manager over HTTP as one caller, with its secret. The caller's role holds
+`neorc/runs:start`, `neorc/runs:read` and `neorc/queues:read` ([components/worker-neorc/README.md](../worker-neorc/README.md), "What m3-factory
 needs of a neorc deployment"). The person in front of the console signs in nowhere yet.
 
 | method and path | does |
@@ -23,6 +23,9 @@ needs of a neorc deployment"). The person in front of the console signs in nowhe
 | `GET /api/config` | whether a neorc manager is configured, and whether the lists hold a repository and an agent |
 | `GET /api/extensions` | the screens of the extensions' packs: each with its `module`, its `styles` and the `flows` it may start |
 | `POST /api/flows/{flow}/runs` | takes `{"inputs": {...}}`, and starts a run of a flow that a screen names; `404` for any other flow; answers `201` with `run_id`, `status` and `run_url` |
+| `GET /api/queues` | neorc's queues, each with its `name` and `kind` |
+| `GET /api/tasks` | the tasks of every queue that changed in the last 24 hours, up to 500 per queue, the last published first: each with its `id`, `run_id`, `run_url`, `flow`, `queue`, `handler`, `status`, `attempts`, `lease_expires_at`, `created_at`, `started_at`, `finished_at`, `result` and `error` |
+| `GET /api/tasks/{id}` | one task, as above, with its `inputs`; `404` when neorc holds no such task |
 | `GET /extensions/<pack>/...` | the compiled files of a pack's screens |
 | `GET /health` | `200` while the service answers |
 | `GET /api/openapi.json` | the API's spec |
@@ -238,9 +241,8 @@ routing and node shapes, and a gallery of the themes on that graph.
 The mock shows more than neorc lets the console read. Each gap needs a decision before the console
 reads real data.
 
-- **A caller that reads.** The console's caller starts runs, and reads none. The Tasks and Queues
-  screens, and a run's state in place, need `neorc/runs:read` and `neorc/queues:read` on the
-  caller's role.
+- **Older tasks.** Tasks reads the tasks that changed in the last 24 hours, up to 500 per queue.
+  A task left pending for longer drops out of the list.
 - **Workers.** neorc knows a worker through its leases. The Workers screen needs the worker's id
   on each claim and heartbeat, or a registry.
 - **Worker resources.** A heartbeat carries no CPU or memory. The Workers screen needs them on the

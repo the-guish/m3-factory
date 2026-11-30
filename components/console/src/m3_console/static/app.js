@@ -1,8 +1,29 @@
-import { me, queues, workers, tasks, events, logs } from "./data.js";
+import { me } from "./data.js";
 
-const STATES = ["waiting", "queued", "leased", "finished", "delivered"];
-const byId = Object.fromEntries(tasks.map((t) => [t.id, t]));
+// neorc's statuses of a task, in the order of its life.
+const STATES = ["pending", "received", "running", "succeeded", "failed"];
 const view = document.getElementById("view");
+
+// neorc's queues and tasks, through the console's API. neorc reports no workers yet.
+let queues = [], tasks = [], byId = {}, loadError = "", loaded = false;
+const workers = [];
+
+async function load() {
+  try {
+    const [q, t] = await Promise.all([api("queues"), api("tasks")]);
+    queues = q.queues;
+    tasks = t.tasks;
+    byId = { ...byId, ...Object.fromEntries(tasks.map((x) => [x.id, { ...byId[x.id], ...x }])) };
+    loadError = "";
+  } catch (e) {
+    loadError = e.message;
+  }
+  loaded = true;
+}
+
+const loadNote = () =>
+  loadError ? `<p class="st-warn" role="status">neorc could not be read: ${esc(loadError)}</p>`
+  : loaded ? "" : '<p class="muted small" role="status">Reading neorc…</p>';
 
 // ---------- themes and preferences ----------
 
@@ -47,17 +68,11 @@ function ago(iso) {
 }
 
 const clock = (iso) => (iso ? new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—");
-const created = (t) => t.created ?? t.published;
+const created = (t) => t.created_at;
 
-function outcome(t) {
-  if (!t.result) return "";
-  return t.result.status === "success" ? "ok" : "err";
-}
+const badge = (t) => `<span class="badge s-${esc(t.status)}">${esc(t.status)}</span>`;
 
-const badge = (t) =>
-  `<span class="badge s-${t.state} ${outcome(t)}">${t.state}${t.result?.error ? " · error" : ""}</span>`;
-
-const taskLink = (id) => `<a class="mono" href="#/tasks/${id}">${id}</a>`;
+const taskLink = (id) => `<a class="mono" href="#/tasks/${encodeURIComponent(id)}" title="${esc(id)}">${esc(String(id).slice(0, 8))}</a>`;
 const queueLink = (q) => `<a href="#/tasks?queue=${encodeURIComponent(q)}">${esc(q)}</a>`;
 
 function params() {
@@ -110,18 +125,18 @@ function meter(frac, label) {
 
 // ---------- queues ----------
 
-// The figures of one queue. Completed and errors count the results of the last hour: a
-// completed task finished with success, an error finished with an error (the deadline included).
+// The figures of one queue. Completed and errors count the tasks that ended in the
+// last hour, succeeded or failed. Running counts the received tasks and the running ones.
 const HOUR = 3600 * 1000;
 function queueStats(q) {
   const mine = tasks.filter((t) => t.queue === q.name);
-  const recent = mine.filter((t) => t.finishedAt && Date.now() - Date.parse(t.finishedAt) <= HOUR);
+  const recent = mine.filter((t) => t.finished_at && Date.now() - Date.parse(t.finished_at) <= HOUR);
   return {
     name: q.name,
-    queued: mine.filter((t) => t.state === "queued").length,
-    running: mine.filter((t) => t.state === "leased").length,
-    completed: recent.filter((t) => t.result?.status === "success").length,
-    errors: recent.filter((t) => t.result?.status === "error").length,
+    queued: mine.filter((t) => t.status === "pending").length,
+    running: mine.filter((t) => t.status === "received" || t.status === "running").length,
+    completed: recent.filter((t) => t.status === "succeeded").length,
+    errors: recent.filter((t) => t.status === "failed").length,
   };
 }
 
@@ -138,6 +153,7 @@ function ticks(max) {
 
 // A horizontal bar chart of the queued tasks, one bar per queue, in lexicographical order.
 function queuedChart(stats) {
+  if (!stats.length) return `<section class="card chart"><h2>Queued tasks by queue</h2><div class="chart-box"><p class="muted">No queues yet.</p></div></section>`;
   const rows = [...stats].sort((a, b) => a.name.localeCompare(b.name));
   const tk = ticks(Math.max(...rows.map((r) => r.queued)));
   const top = tk.at(-1);
@@ -200,6 +216,7 @@ function queuesScreen() {
 
   view.innerHTML = `
     <header class="page"><h1>Queues</h1></header>
+    ${loadNote()}
     ${queuedChart(stats)}
     <section class="card scroll">
       <table class="tasks qtable">
@@ -245,15 +262,15 @@ function tasksScreen() {
   const p = params();
   const list = tasks
     .filter((t) => !p.queue || t.queue === p.queue)
-    .filter((t) => !p.state || t.state === p.state)
-    .filter((t) => !p.q || `${t.id} ${t.repository ?? ""} ${t.prompt ?? ""} ${t.worker ?? ""} ${t.inputsText ?? ""}`.toLowerCase().includes(p.q.toLowerCase()));
+    .filter((t) => !p.state || t.status === p.state)
+    .filter((t) => !p.q || `${t.id} ${t.run_id ?? ""} ${t.flow ?? ""} ${t.handler ?? ""}`.toLowerCase().includes(p.q.toLowerCase()));
   const cols = [
     { k: "id", label: "task", get: (t) => t.id, cell: (t) => taskLink(t.id) },
     { k: "created", label: "created at", get: (t) => (created(t) ? Date.parse(created(t)) : null), cell: (t) => `<span class="nowrap">${clock(created(t))}</span> <span class="muted small">${ago(created(t))}</span>` },
     { k: "queue", label: "queue", get: (t) => t.queue, cell: (t) => (t.queue ? queueLink(t.queue) : '<span class="muted">—</span>') },
-    { k: "worker", label: "worker", get: (t) => t.worker ?? null, cell: (t) => (t.worker ? `<span class="mono">${esc(t.worker)}</span>` : '<span class="muted">—</span>') },
-    { k: "state", label: "status", get: (t) => STATES.indexOf(t.state) * 2 + (t.result?.error ? 1 : 0), cell: badge },
-    { k: "repository", label: "repository", get: (t) => t.repository ?? null, cell: (t) => (t.repository ? `<span class="mono">${esc(t.repository)}</span>` : '<span class="muted">—</span>') },
+    { k: "flow", label: "flow", get: (t) => t.flow ?? null, cell: (t) => (t.flow ? esc(t.flow) : '<span class="muted">—</span>') },
+    { k: "handler", label: "handler", get: (t) => t.handler ?? null, cell: (t) => `<span class="mono">${esc(t.handler)}</span>` },
+    { k: "state", label: "status", get: (t) => STATES.indexOf(t.status), cell: badge },
   ];
   const { sorted, head, body } = sortable(list, cols, p, { sort: "created", dir: "desc" });
   const pages = Math.max(1, Math.ceil(sorted.length / PAGE));
@@ -263,9 +280,10 @@ function tasksScreen() {
 
   view.innerHTML = `
     <header class="page"><h1>Tasks</h1><a class="btn" href="#/code-task">+ Code Task</a></header>
+    ${loadNote()}
     <section class="card">
       <div class="filters">
-        <input id="q" type="search" placeholder="Search id, repository, prompt, worker" value="${esc(p.q)}">
+        <input id="q" type="search" placeholder="Search id, run, flow, handler" value="${esc(p.q)}">
         <select id="queue" aria-label="Queue">
           <option value="">all queues</option>
           ${[...queues].sort((a, b) => a.name.localeCompare(b.name)).map((q) => `<option ${p.queue === q.name ? "selected" : ""}>${esc(q.name)}</option>`).join("")}
@@ -299,85 +317,70 @@ function tasksScreen() {
 }
 
 function taskScreen(id) {
-  const t = byId[id];
-  if (!t) {
-    view.innerHTML = `<header class="page"><h1>Task not found</h1></header><p><a href="#/tasks">Back to the tasks</a></p>`;
-    return;
-  }
-  const tab = params().log || "worker";
-  const lg = logs(t);
-  const dependents = tasks.filter((x) => x.after.includes(t.id));
+  const mine = shown;
+  if (!byId[id]?.inputs) view.innerHTML = `<nav class="crumbs"><a href="#/tasks">Tasks</a> / <span class="mono">${esc(id)}</span></nav><p class="muted small" role="status">Reading neorc…</p>`;
+  else taskView(byId[id]);
+  api(`tasks/${encodeURIComponent(id)}`).then(
+    (t) => {
+      // What "Run again" takes from a code task's inputs.
+      const repo = t.inputs?.repositories?.[0];
+      const task = { ...t, repository: t.inputs?.repository ?? repo?.name, baseBranch: t.inputs?.base_branch ?? repo?.base_branch, prompt: t.inputs?.prompt };
+      byId[id] = task;
+      if (mine === shown) taskView(task);
+    },
+    (e) => {
+      if (mine !== shown) return;
+      view.innerHTML = e.status === 404
+        ? `<header class="page"><h1>Task not found</h1></header><p><a href="#/tasks">Back to the tasks</a></p>`
+        : `<nav class="crumbs"><a href="#/tasks">Tasks</a> / <span class="mono">${esc(id)}</span></nav><p class="st-warn" role="status">neorc could not be read: ${esc(e.message)}</p>`;
+    }
+  );
+}
 
-  const logBody = {
-    worker: lg.worker.map(([at, lvl, msg]) => `<div class="ln"><span class="ts">${at}</span><span class="lvl l-${lvl}">${lvl}</span>${esc(msg)}</div>`).join(""),
-    sandbox: lg.sandbox.map(([at, who, msg]) => `<div class="ln"><span class="ts">${at}</span><span class="lvl l-${who}">${who}</span>${esc(msg)}</div>`).join(""),
-    proxy: `<table class="proxy"><thead><tr><th>time</th><th>route</th><th>method</th><th>path</th><th>status</th></tr></thead><tbody>${lg.proxy
-      .map(([at, r, m, path, st]) => `<tr><td class="ts">${at}</td><td>${r}</td><td>${m}</td><td>${esc(path)}</td><td class="${st >= 400 ? "st-bad" : "st-ok"}">${st}</td></tr>`)
-      .join("")}</tbody></table>`,
-  }[tab];
+const json = (v) => esc(JSON.stringify(v, null, 2));
+const leased = (t) => t.status === "received" || t.status === "running";
 
+function taskView(t) {
+  const timeline = [
+    ["published", t.created_at], ["started", t.started_at], [t.status === "failed" ? "failed" : "succeeded", t.finished_at],
+  ].filter(([, at]) => at);
   view.innerHTML = `
-    <nav class="crumbs"><a href="#/tasks">Tasks</a> / <span class="mono">${t.id}</span></nav>
+    <nav class="crumbs"><a href="#/tasks">Tasks</a> / <span class="mono">${esc(t.id)}</span></nav>
     <header class="page">
-      <h1><span class="mono">${t.id}</span> ${badge(t)}</h1>
+      <h1><span class="mono">${esc(t.id)}</span> ${badge(t)}</h1>
       <div class="actions">
-        <a class="btn ghost" href="#/code-task?from=${t.id}">Run again</a>
+        ${t.run_url ? `<a class="btn ghost" href="${esc(t.run_url)}" target="_blank" rel="noopener">Open the run in neorc</a>` : ""}
+        ${t.prompt && t.repository ? `<a class="btn ghost" href="#/code-task?from=${encodeURIComponent(t.id)}">Run again</a>` : ""}
       </div>
     </header>
 
     <div class="grid2">
       <section class="card">
-        <h2>Inputs</h2>
+        <h2>Task</h2>
         <dl>
           <dt>queue</dt><dd>${t.queue ? queueLink(t.queue) : "—"}</dd>
-          <dt>repository</dt><dd class="mono">${esc(t.repository)}</dd>
-          <dt>base branch</dt><dd class="mono">${esc(t.baseBranch)}</dd>
-          <dt>created at</dt><dd>${clock(created(t))}</dd>
-          <dt>deadline</dt><dd>${t.deadline ? `${clock(t.deadline)} <span class="muted" data-ago="${t.deadline}">(${ago(t.deadline)})</span>` : "—"}</dd>
-          ${t.after.length ? `<dt>after</dt><dd>${t.after.map(taskLink).join(" ")}</dd>` : ""}
-          ${dependents.length ? `<dt>before</dt><dd>${dependents.map((d) => taskLink(d.id)).join(" ")}</dd>` : ""}
+          <dt>handler</dt><dd class="mono">${esc(t.handler)}</dd>
+          <dt>run</dt><dd class="mono">${esc(t.run_id)}</dd>
+          <dt>attempts</dt><dd>${esc(t.attempts)}</dd>
+          <dt>created at</dt><dd>${clock(t.created_at)}</dd>
+          ${leased(t) ? `<dt>lease ends</dt><dd data-ago="${esc(t.lease_expires_at)}">${ago(t.lease_expires_at)}</dd>` : ""}
         </dl>
-        <h3>Prompt</h3><pre class="prompt-box">${esc(t.prompt)}</pre>
+        <h3>Inputs</h3><pre class="prompt-box">${json(t.inputs ?? {})}</pre>
       </section>
 
       <section class="card">
+        <h2>Result</h2>
         ${
-          t.state === "leased"
-            ? `<h2>Lease</h2>
-               <dl><dt>worker</dt><dd class="mono"><a href="#/workers">${t.worker}</a></dd>
-               <dt>attempt</dt><dd>${t.attempts}</dd>
-               <dt>lease ends</dt><dd data-ago="${t.leaseEnd}">${ago(t.leaseEnd)}</dd></dl>
-               <div class="lease"><i id="leasebar"></i></div>`
-            : `<h2>Result</h2>
-               ${
-                 t.result
-                   ? `<dl><dt>status</dt><dd class="${t.result.error ? "st-bad" : "st-ok"}">${t.result.status}</dd>
-                      <dt>branch</dt><dd class="mono">${esc(t.result.branch ?? "—")}</dd>
-                      <dt>worker</dt><dd class="mono">${esc(t.worker)}</dd>
-                      <dt>attempts</dt><dd>${t.attempts}</dd></dl>
-                      ${t.result.error ? `<pre class="err-box">${esc(t.result.error)}</pre>` : `<pre class="prompt-box">${esc(t.result.output)}</pre>`}`
-                   : `<p class="muted">No result yet.</p>`
-               }`
+          t.error ? `<pre class="err-box">${esc(t.error)}</pre>`
+          : t.result != null ? `<pre class="prompt-box">${json(t.result)}</pre>`
+          : '<p class="muted">No result yet.</p>'
         }
         <h3>Timeline</h3>
         <ol class="timeline">
-          ${events(t).map((e) => `<li class="ev-${e.kind}"><span>${esc(e.text)}</span><span class="muted small">${e.at ? new Date(e.at).toLocaleTimeString() : ""}</span></li>`).join("")}
+          ${timeline.map(([what, at]) => `<li><span>${what}</span><span class="muted small">${clock(at)}</span></li>`).join("")}
         </ol>
       </section>
-    </div>
-
-    <section class="card">
-      <div class="tabs">
-        ${[["worker", "Worker"], ["sandbox", "Sandbox"], ["proxy", "cred-proxy requests"]]
-          .map(([k, l]) => `<button class="tab ${tab === k ? "on" : ""}" data-tab="${k}">${l}</button>`)
-          .join("")}
-        <span class="spacer"></span>
-        ${t.state === "leased" ? '<span class="live">live</span>' : ""}
-      </div>
-      <div class="log">${logBody || '<p class="muted">No log: the task has not run.</p>'}</div>
-    </section>`;
-
-  view.querySelectorAll(".tab").forEach((b) => (b.onclick = () => setParams({ log: b.dataset.tab })));
+    </div>`;
 }
 
 // ---------- + Code Task ----------
@@ -659,7 +662,7 @@ function workersScreen() {
         <tbody>${body.map((cells) => `<tr>${cells}</tr>`).join("")}</tbody>
       </table>
     </section>
-    <p class="muted small">A worker without a heartbeat for more than ${LATE} s shows as late. CPU and memory meters turn amber at 70% and red at 90%.</p>`;
+    <p class="muted small">neorc reports no workers yet, so this list stays empty. A worker without a heartbeat for more than ${LATE} s shows as late. CPU and memory meters turn amber at 70% and red at 90%.</p>`;
   bindSort(p);
 }
 
@@ -808,6 +811,26 @@ async function extensionScreen(pack, id) {
 
 // ---------- router ----------
 
+// A screen of neorc's queues and tasks: shown with what the console has, then again once neorc
+// answers. It reads neorc again every 5 s, and shows the answer unless the person is typing.
+const REFRESH_MS = 5000;
+let refreshTimer;
+function listScreen(screen) {
+  const mine = shown;
+  screen();
+  const again = () =>
+    load().then(() => {
+      if (mine !== shown) return;
+      if (!view.contains(document.activeElement) || !document.activeElement.matches("input, select")) {
+        screen();
+        view.querySelectorAll("[data-w]").forEach((el) => (el.style.width = `${el.dataset.w}%`));
+      }
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => mine === shown && again(), REFRESH_MS);
+    });
+  again();
+}
+
 function route() {
   shown++;
   if (leaveScreen) {
@@ -820,38 +843,24 @@ function route() {
   document.querySelectorAll(".nav a").forEach((a) => a.classList.toggle("on", a.dataset.top === section));
   document.querySelector(".profile")?.classList.toggle("on", section === "preferences");
   if (top === "tasks" && id) taskScreen(id);
-  else if (top === "tasks") tasksScreen();
+  else if (top === "tasks") listScreen(tasksScreen);
   else if (top === "code-task") codeTaskScreen();
-  else if (top === "workers") workersScreen();
+  else if (top === "workers") listScreen(workersScreen);
   else if (top === "preferences") preferencesScreen();
   else if (top === "x") extensionScreen(id, part);
-  else queuesScreen();
+  else listScreen(queuesScreen);
   view.querySelectorAll("[data-w]").forEach((el) => (el.style.width = `${el.dataset.w}%`));
   view.focus({ preventScroll: true });
 }
 
 // Live bits: relative times and the lease bar tick without a re-render.
 setInterval(() => {
-  // The mock's heartbeats: every 20 s a leased task's lease goes back to 60 s.
-  tasks.forEach((t) => {
-    if (t.state === "leased" && Date.parse(t.leaseEnd) - Date.now() < 40000) {
-      t.leaseEnd = new Date(Date.now() + 60000).toISOString();
-      const dd = document.querySelector(`dd[data-ago]`);
-      if (dd && location.hash.includes(t.id) && dd.previousElementSibling?.textContent === "lease ends") dd.dataset.ago = t.leaseEnd;
-    }
-  });
   document.querySelectorAll("[data-ago]").forEach((el) => {
     const iso = el.dataset.ago;
     if (!iso) return;
     const txt = ago(iso);
     el.textContent = el.classList.contains("muted") ? `(${txt})` : txt;
   });
-  const bar = document.getElementById("leasebar");
-  if (bar) {
-    const t = byId[location.hash.split("/")[2]?.split("?")[0]];
-    const left = Math.max(0, (Date.parse(t.leaseEnd) - Date.now()) / 1000);
-    bar.style.width = `${(left / 60) * 100}%`;
-  }
 }, 1000);
 
 // A row with data-href opens it, unless the click was on a link or a button inside the row.

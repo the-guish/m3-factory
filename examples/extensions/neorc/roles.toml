@@ -34,9 +34,9 @@ applications = ["m3-ci"]
 permissions = ["neorc/queues/m3-code:work"]
 applications = ["m3-worker"]
 
-# The console starts runs, and reads nothing.
+# The console starts runs, and reads the queues and their tasks.
 [roles.m3-console]
-permissions = ["neorc/runs:start"]
+permissions = ["neorc/runs:start", "neorc/runs:read", "neorc/queues:read"]
 applications = ["m3-console"]
 
 # The workers of the packs, each on its own queue alone.

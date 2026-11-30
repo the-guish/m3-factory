@@ -48,8 +48,9 @@ person ──► console ──start a run──► neorc's manager ◄── ne
   sends a secret of its own. [components/worker-neorc/README.md](../../components/worker-neorc/README.md)
   lists what a neorc deployment holds for m3-factory ("What m3-factory needs of a neorc
   deployment").
-- The console starts a run as the caller `m3-console`, with `neorc/runs:start` alone. A person
-  follows the run in neorc's UI.
+- The console starts a run as the caller `m3-console`, with `neorc/runs:start`. It reads the
+  queues and their tasks with `neorc/queues:read` and `neorc/runs:read`. A person follows a run
+  in neorc's UI.
 - `neorc flows upload components/worker-neorc/flows`, as the caller `m3-ci`, declares the queue
   and uploads the flow. A new version cancels the flow's active runs, as neorc does for any flow.
 - The neorc worker calls as `m3-worker`, with `neorc/queues/m3-code:work`.
@@ -532,7 +533,7 @@ the tasks, and each task's result and logs.
 - `M3_FACTORY_CONSOLE_NEORC_URL` holds the manager's address, and
   `M3_FACTORY_CONSOLE_NEORC_TOKEN_FILE` names the file with the secret of the console's neorc
   caller. Nobody signs in to the console yet.
-- The other screens show fixed data. [components/console/README.md](../../components/console/README.md)
+- Queues and Tasks read neorc's queues and tasks. Workers stays empty. [components/console/README.md](../../components/console/README.md)
   lists them.
 
 ## Folders
@@ -610,9 +611,8 @@ pyproject.toml  the uv workspace of the Python packages, with uv.lock
   gateway. A hook for neorc's stop would call `close_runner`.
 - **One task per neorc worker.** neorc's worker runs one task at a time. More tasks at once take
   more workers, and each keeps its own sandbox.
-- **A run's state in the console.** The console's caller holds `neorc/runs:start` alone. The
-  console links to the run in neorc's UI. A run's state in the console takes `neorc/runs:read` on
-  the caller's role, and the screen.
+- **Workers in the console.** neorc has no list of workers. The Workers screen needs the worker's
+  id on each claim and heartbeat, or a registry, in neorc.
 - **Effort on OpenCode.** OpenCode sets its reasoning through a model's variant. Fabric's
   OpenCode adapter exposes no variant yet.
 - **A first task on a gateway.** No task has run on an OpenShell gateway yet. A first run
