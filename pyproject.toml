@@ -20,8 +20,8 @@ m3-worker-neorc = { workspace = true }
 # runs the handlers of components/worker-neorc/. neorc is not on PyPI, so uv builds it from a
 # commit of its repository. m3-factory takes neorc's HTTP clients alone, which need no
 # oneberth-access: that sits in neorc's manager extra.
-neorc = { git = "https://github.com/the-guish/neorc", rev = "b6bab6a93f13c08fb60812305e0ca77de7de41d7", subdirectory = "python/neorc" }
-neorc-core = { git = "https://github.com/the-guish/neorc", rev = "b6bab6a93f13c08fb60812305e0ca77de7de41d7", subdirectory = "python/neorc-core" }
+neorc = { git = "https://github.com/open-shipyard/neorc", rev = "dda1bcb2c1fa40b4f8f8eb8fab134252e545e93c", subdirectory = "python/neorc" }
+neorc-core = { git = "https://github.com/open-shipyard/neorc", rev = "dda1bcb2c1fa40b4f8f8eb8fab134252e545e93c", subdirectory = "python/neorc-core" }
 
 [dependency-groups]
 dev = [
