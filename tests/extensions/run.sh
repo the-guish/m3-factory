@@ -132,13 +132,13 @@ step "the manager holds sec_triage, on the code worker's queue and the pack's"
 answer=$(curl --silent --show-error "$manager/neorc/flows/sec_triage" \
     --header "Authorization: Bearer $scheduler" --write-out '\n%{http_code}')
 [ "$(status_of "$answer")" = 200 ] || fail "GET /neorc/flows/sec_triage answered $answer"
-for queue in m3-code sec-triage-tools; do
+for queue in m3-code sec-triage-functions; do
     case $(body_of "$answer") in
     *"\"$queue\""*) ;;
     *) fail "the flow sec_triage names no queue $queue: $answer" ;;
     esac
 done
-printf 'the flow sec_triage, on the queues m3-code and sec-triage-tools\n'
+printf 'the flow sec_triage, on the queues m3-code and sec-triage-functions\n'
 
 step "the console lists sec-triage's screen, and serves its module"
 screens=$(curl --silent --show-error --fail "$console/api/extensions")

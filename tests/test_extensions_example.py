@@ -1,7 +1,7 @@
 """examples/extensions: the pack sec-triage and the code worker, in neorc's cluster.
 
 neorc's cluster runs in this process, with one code location that holds both workers' code: the
-executables of sec-triage-tools, and m3-factory's handlers, which the code worker runs. The code
+executables of sec-triage-functions, and m3-factory's handlers, which the code worker runs. The code
 worker's runners are on the import path and in M3_RUNNERS, as its image puts them, and they ask
 the stand-in agent, as the example's Compose project does without a gateway.
 """
@@ -47,7 +47,7 @@ def triage_of(pull_request: str) -> dict[str, JsonValue]:
 async def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[LocalCluster]:
     code = tmp_path / "neorc-code"
     shutil.copytree(ROOT / "components" / "worker-neorc" / "neorc-code", code)
-    shutil.copytree(PACK / "workers" / "sec-triage-tools" / "executables", code / "executables")
+    shutil.copytree(PACK / "workers" / "sec-triage-functions" / "executables", code / "executables")
     monkeypatch.syspath_prepend(str(CODE_WORKER / "runners"))
     monkeypatch.setenv("M3_RUNNERS", _image_env()["M3_RUNNERS"])
     monkeypatch.setenv("M3_RUNNER", "receipt")
@@ -144,7 +144,7 @@ def test_pick_reviewer_names_the_deep_review_for_security_alone() -> None:
     import json
     import subprocess
 
-    script = PACK / "workers" / "sec-triage-tools" / "executables" / "pick-reviewer"
+    script = PACK / "workers" / "sec-triage-functions" / "executables" / "pick-reviewer"
     for touches, runner in ((True, "sec-review-deep"), (False, "sec-review")):
         done = subprocess.run(
             [script],

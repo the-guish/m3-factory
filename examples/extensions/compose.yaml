@@ -14,7 +14,7 @@
 # | http://127.0.0.1:8081    | the console, with sec-triage's screen on its rail     |
 # | http://127.0.0.1:8420    | neorc's manager and its UI; sign in as ada, password ada |
 #
-# A worker of your own is a service like ext-sec-triage-tools: its image, its queue, and its caller's
+# A worker of your own is a service like ext-sec-triage-functions: its image, its queue, and its caller's
 # secret, which neorc/oneberth.toml and neorc/roles.toml name. test.env holds the secrets, for
 # the tests alone. `docker compose down --volumes` forgets neorc's database.
 
@@ -49,7 +49,7 @@ services:
       NEORC_CALLER_M3_CI_SECRET: ${NEORC_CALLER_M3_CI_SECRET:?pass --env-file test.env}
       NEORC_CALLER_M3_WORKER_SECRET: ${NEORC_CALLER_M3_WORKER_SECRET:?pass --env-file test.env}
       NEORC_CALLER_M3_CONSOLE_SECRET: ${NEORC_CALLER_M3_CONSOLE_SECRET:?pass --env-file test.env}
-      NEORC_CALLER_WORKER_SEC_TRIAGE_TOOLS_SECRET: ${NEORC_CALLER_WORKER_SEC_TRIAGE_TOOLS_SECRET:?pass --env-file test.env}
+      NEORC_CALLER_WORKER_SEC_TRIAGE_FUNCTIONS_SECRET: ${NEORC_CALLER_WORKER_SEC_TRIAGE_FUNCTIONS_SECRET:?pass --env-file test.env}
     volumes:
       - neorc-manager:/data
       - ./neorc:/etc/neorc:ro
@@ -136,19 +136,19 @@ services:
       - neorc-worker
 
   # sec-triage's worker without an agent: the executables of
-  # sec-triage/workers/sec-triage-tools/, which route the triage and write the report.
-  ext-sec-triage-tools:
+  # sec-triage/workers/sec-triage-functions/, which route the triage and write the report.
+  ext-sec-triage-functions:
     <<: *built
-    image: ${M3_IMAGE_PREFIX:-}m3-ext-sec-triage-tools:${M3_IMAGE_TAG:-latest}
+    image: ${M3_IMAGE_PREFIX:-}m3-ext-sec-triage-functions:${M3_IMAGE_TAG:-latest}
     depends_on:
       flows-upload:
         condition: service_completed_successfully
     environment:
       <<: *neorc-client
-      M3_NEORC_QUEUE: sec-triage-tools
-      M3_NEORC_TOKEN_FILE: /run/secrets/worker-sec-triage-tools
+      M3_NEORC_QUEUE: sec-triage-functions
+      M3_NEORC_TOKEN_FILE: /run/secrets/worker-sec-triage-functions
     secrets:
-      - worker-sec-triage-tools
+      - worker-sec-triage-functions
 
   # The console, with every pack's screens compiled in.
   console:
@@ -188,8 +188,8 @@ secrets:
     environment: NEORC_CALLER_M3_WORKER_SECRET
   neorc-console:
     environment: NEORC_CALLER_M3_CONSOLE_SECRET
-  worker-sec-triage-tools:
-    environment: NEORC_CALLER_WORKER_SEC_TRIAGE_TOOLS_SECRET
+  worker-sec-triage-functions:
+    environment: NEORC_CALLER_WORKER_SEC_TRIAGE_FUNCTIONS_SECRET
 
 volumes:
   neorc-manager:

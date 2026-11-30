@@ -40,6 +40,6 @@ permissions = ["neorc/runs:start"]
 applications = ["m3-console"]
 
 # The workers of the packs, each on its own queue alone.
-[roles.worker-sec-triage-tools]
-permissions = ["neorc/queues/sec-triage-tools:work"]
-applications = ["worker-sec-triage-tools"]
+[roles.worker-sec-triage-functions]
+permissions = ["neorc/queues/sec-triage-functions:work"]
+applications = ["worker-sec-triage-functions"]

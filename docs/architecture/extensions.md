@@ -20,7 +20,7 @@ extensions/
     runners/                    the deployment's runners, beside the built-in ones
   sec-triage/                   a pack: its name is lowercase letters, digits and '-'
     workers/
-      sec-triage-tools/         a worker without an agent, on the queue sec-triage-tools
+      sec-triage-functions/         a worker without an agent, on the queue sec-triage-functions
         Dockerfile              FROM m3-worker-basic
         build.sh
         executables/            its tasks, in any language
@@ -33,8 +33,8 @@ extensions/
   another-pack/
 ```
 
-- **A worker serves the queue of its folder's name.** `workers/sec-triage-tools/` serves
-  `sec-triage-tools`.
+- **A worker serves the queue of its folder's name.** `workers/sec-triage-functions/` serves
+  `sec-triage-functions`.
   A queue has one pack's worker alone, and the pack's `flows/queues.toml` declares it.
 - **There is one code worker**, `code-worker/`, and it replaces m3-factory's. The packs bring
   their runners to it, and their screens start `m3_code_task` with one of them.
@@ -69,7 +69,7 @@ output as one JSON value. An exit code other than 0 fails the task, and standard
 ```yaml
 steps:
   pick_reviewer:
-    queue: sec-triage-tools
+    queue: sec-triage-functions
     handler: executables/pick-reviewer
     params:
       triage: tasks.triage

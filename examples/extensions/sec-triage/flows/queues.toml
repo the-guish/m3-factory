@@ -1,5 +1,5 @@
-# The queues of sec-triage's flows. sec-triage-tools is a worker queue, served by the pack's
-# worker of the same name (workers/sec-triage-tools/). The agent's tasks run on the code
+# The queues of sec-triage's flows. sec-triage-functions is a worker queue, served by the pack's
+# worker of the same name (workers/sec-triage-functions/). The agent's tasks run on the code
 # worker's queue, m3-code. `neorc flows upload` declares the queues before the flows.
-[queues.sec-triage-tools]
+[queues.sec-triage-functions]
 kind = "worker"

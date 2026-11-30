@@ -11,7 +11,7 @@ effort, when it does not. The run ends with a report of the findings, in Markdow
 | part | what |
 |---|---|
 | `code-worker/` | the one code worker, `FROM m3-worker-neorc`, in place of m3-factory's: the built-in runners, and sec-triage's `sec-triage`, `sec-review` and `sec-review-deep`, which ask the agent one question in a JSON Schema and run no tests |
-| `sec-triage/workers/sec-triage-tools/` | a worker without an agent, `FROM m3-worker-basic`: `pick-reviewer` turns the triage into the reviewer's runner, and `report` writes the report |
+| `sec-triage/workers/sec-triage-functions/` | a worker without an agent, `FROM m3-worker-basic`: `pick-reviewer` turns the triage into the reviewer's runner, and `report` writes the report |
 | `sec-triage/flows/` | `sec_triage`: triage, pick_reviewer, review and report; and `queues.toml` |
 | `sec-triage/ui/` | the screen "Security triage", which takes a pull request's link |
 
