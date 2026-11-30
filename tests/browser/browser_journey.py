@@ -1,10 +1,11 @@
 """A person's journey in the console, in a real browser.
 
 The person starts a code task on the "+ Code Task" screen, from the console's lists, and the
-neorc worker runs it. tests/browser/run.sh starts the Compose project, and runs this file with
+neorc worker runs it. The person then opens the run in neorc's UI, and signs in at the Keycloak
+of the tests as ada. tests/browser/run.sh starts the Compose project, and runs this file with
 the console's address, and the manager's address and a secret that reads runs:
 
-    M3_NEORC_URL=http://127.0.0.1:28420 M3_NEORC_TOKEN=... \
+    M3_NEORC_URL=http://127.0.0.1:8420 M3_NEORC_TOKEN=... \
         uv run pytest tests/browser/browser_journey.py --base-url http://127.0.0.1:28081
 
 The file's name keeps it out of `uv run pytest`, which has no console and no browser.
@@ -61,6 +62,17 @@ def test_a_person_starts_a_code_task_and_the_worker_runs_it(page: Page) -> None:
     assert run["inputs"]["model"] == "claude-sonnet-5-5"
     assert run["output"] == "received"
 
+    # The link opens the run in neorc's UI, in a new tab. Signed in as ada, the person sees it.
+    with page.context.expect_page() as opened:
+        link.click()
+    neorc = opened.value
+    neorc.get_by_role("button", name="Sign in").click()
+    _sign_in_at_keycloak(neorc, "ada")
+    expect(neorc).to_have_url(f"{os.environ['M3_NEORC_URL']}/ui/#/runs/{run_id}")
+    title = neorc.get_by_role("heading", level=1)
+    expect(title).to_contain_text("m3_code_task")
+    expect(title).to_contain_text("succeeded")
+
 
 def test_an_agent_without_efforts_offers_none(page: Page) -> None:
     page.goto("/ui/#/code-task")
@@ -110,6 +122,14 @@ def test_run_again_brings_a_task_s_repository_and_prompt(page: Page) -> None:
     page.get_by_role("link", name="Run again").click()
 
     expect(page.get_by_label("Task description")).to_have_value(prompt)
+
+
+def _sign_in_at_keycloak(page: Page, person: str) -> None:
+    """Sign in at Keycloak's form. A password of the realm of the tests is the user name."""
+    expect(page.get_by_role("heading", name="Sign in to your account")).to_be_visible()
+    page.get_by_label("Username or email").fill(person)
+    page.get_by_label("Password", exact=True).fill(person)
+    page.get_by_role("button", name="Sign In", exact=True).click()
 
 
 def _run_when_ended(run_id: str) -> dict[str, Any]:

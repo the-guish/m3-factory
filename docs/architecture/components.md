@@ -528,7 +528,8 @@ components/
   console/      Dockerfile, pyproject.toml, src/: the console, with its UI in src/m3_console/static/
 deploy/
   compose/      the Compose project of the tests: compose.yaml, its secrets in .env, the
-                console's catalog, neorc/: neorc's image and its configuration
+                console's catalog, neorc/: neorc's image and its configuration, keycloak/: the
+                realm of the tests
   aws/          the EKS manifests, and images/: the AWS images of the worker and cred-authz
   openshell/    the provider profile of a sandbox's token, for the gateway of any deployment
 docs/
@@ -548,6 +549,7 @@ pyproject.toml  the uv workspace of the Python packages, with uv.lock
 | service | runs |
 |---|---|
 | `neorc-manager` | neorc's manager, on a SQLite file in a volume of its own, at `http://127.0.0.1:8420` |
+| `keycloak` | the identity provider of the tests, with the realm `m3`, at `http://localhost:8080` |
 | `neorc-scheduler` | neorc's scheduler |
 | `flows-upload` | once, as `m3-ci`: declares the queue `m3-code` and uploads the flows |
 | `worker` | the neorc worker, with the `receipt` runner |
@@ -559,8 +561,15 @@ pyproject.toml  the uv workspace of the Python packages, with uv.lock
   are neorc's scheduler, `m3-ci`, `m3-worker` and `m3-console`.
 - `deploy/compose/.env` holds the secrets, for the tests on one host alone. Compose hands the
   worker and the console each its own secret as a file, under `/run/secrets/`.
-- The tests sign nobody in. The identity provider of `oneberth.toml` is a placeholder, and no
-  role holds people.
+- The identity provider of `oneberth.toml` is the Keycloak of the tests. Its realm, in
+  `deploy/compose/keycloak/realm.json`, holds one person, `ada`, of the group `m3-users`.
+- The role `user` holds the group `m3-users`. `tests/browser/run.sh` signs in to neorc's UI as
+  `ada`, and `tests/e2e/run.sh` runs without Keycloak.
+- The manager and the browser reach Keycloak at one address. Keycloak shares the manager's
+  network, and the manager publishes the port 8080.
+- A sign-in needs the two fixed addresses of `oneberth.toml`. The manager takes the host's port
+  8420, and Keycloak the port 8080.
+- A deployment of neorc brings its own identity provider. Keycloak is part of the tests alone.
 - The worker has the `receipt` runner until an OpenShell gateway joins the project.
 - The image `m3-worker-neorc` starts from `m3-worker`, which Compose does not build.
 

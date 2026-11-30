@@ -5,9 +5,9 @@ Contributions follow [CONTRIBUTING.md](CONTRIBUTING.md).
 ## The Compose project of the tests
 
 m3-factory runs in the cloud. `deploy/compose/` holds the Compose project of the tests: neorc's
-manager and scheduler, the upload of the flows, the neorc worker and the console. The tests
-start it on one host, and a person starts it the same way. The neorc worker's image starts from
-the worker's, which Compose does not build:
+manager and scheduler, Keycloak, the upload of the flows, the neorc worker and the console. The
+tests start it on one host, and a person starts it the same way. The neorc worker's image starts
+from the worker's, which Compose does not build:
 
     docker build -f components/worker/Dockerfile -t m3-worker .
     docker compose --project-directory deploy/compose up --build
@@ -30,6 +30,10 @@ neorc's manager answers on http://127.0.0.1:8420. The scheduler's secret, in
 
     secret=$(sed -n 's/^NEORC_CALLER_SCHEDULER_SECRET=//p' deploy/compose/.env)
     curl http://127.0.0.1:8420/neorc/runs/<run id> -H "Authorization: Bearer $secret"
+
+The console's link "Open the run in neorc" opens the run in neorc's UI. Click "Sign in" there, and
+sign in at the Keycloak of the tests as `ada`, with the password `ada`. Keycloak is part of the
+tests alone. A deployment of neorc brings its own identity provider.
 
 The console's other screens show fixed data for now
 ([components/console/README.md](components/console/README.md)).

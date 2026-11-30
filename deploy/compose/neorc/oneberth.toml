@@ -8,12 +8,14 @@ session_secret_env = "NEORC_SESSION_SECRET"
 # The roles, and the callers that hold each: a path relative to this file.
 roles = "roles.toml"
 
-# The tests sign nobody in, so no provider answers at this issuer. The manager asks the provider
-# only when a person signs in. A deployment names its own provider.
+# The Keycloak of the tests, with the realm of deploy/compose/keycloak/realm.json. The manager and
+# the browser both reach it at this address. The manager asks it only when a person signs in, so
+# the callers need no Keycloak running. A deployment names its own provider.
 [identity_provider]
-issuer = "https://identity.invalid/realms/m3"
+issuer = "http://localhost:8080/realms/m3"
 client_id = "neorc"
 client_secret_env = "NEORC_CLIENT_SECRET"
+groups_claim = "groups"
 
 # The programs that call the manager, each with a secret of its own. Each sends its secret in
 # NEORC_API_TOKEN, or m3-factory's in a file. roles.toml gives each its role.

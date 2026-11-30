@@ -167,7 +167,8 @@ with the Compose project's manager and the console's secret from `deploy/compose
 - `tests/e2e/run.sh` starts a code task through the console's image, and sees the neorc worker
   run it.
 - `tests/browser/run.sh` starts a code task on "+ Code Task", in Chromium, and sees the run
-  succeed.
+  succeed. The person then follows the run's link, signs in to neorc's UI as `ada`, and sees the
+  run there.
 
 ## Screens
 

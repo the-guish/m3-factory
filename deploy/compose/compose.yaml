@@ -9,6 +9,10 @@
 # m3_code_task on the manager, and the neorc worker runs the run's one task. The manager answers
 # on http://127.0.0.1:8420. `docker compose down --volumes` forgets its database.
 #
+# Keycloak signs people in to neorc's UI, at http://localhost:8080. The realm of
+# keycloak/realm.json holds one person, ada, whose password is the user name. The programs need
+# no Keycloak running.
+#
 # The worker's image starts from m3-worker, which Compose does not build: build it first.
 #
 #     docker build -f components/worker/Dockerfile -t m3-worker .
@@ -49,11 +53,43 @@ services:
       - ./neorc/roles.toml:/etc/neorc/roles.toml:ro
     ports:
       - "127.0.0.1:${M3_NEORC_PORT:-8420}:8420"
+      # Keycloak's port, which the manager's network holds.
+      - "127.0.0.1:${M3_KEYCLOAK_PORT:-8080}:8080"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8420/health')"]
       interval: 2s
       timeout: 2s
       retries: 30
+
+  # The identity provider of the tests. A deployment of neorc brings its own provider.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: ["start-dev", "--import-realm"]
+    # The manager and the browser reach Keycloak at one address, http://localhost:8080. Keycloak
+    # shares the manager's network, and the manager publishes Keycloak's port to the host.
+    network_mode: "service:neorc-manager"
+    depends_on:
+      # A restart of the manager cuts Keycloak off its network. Compose then restarts Keycloak too.
+      neorc-manager:
+        condition: service_started
+        restart: true
+    environment:
+      # The realm file reads the client's secret from this variable.
+      NEORC_CLIENT_SECRET: ${NEORC_CLIENT_SECRET}
+    volumes:
+      - ./keycloak/realm.json:/opt/keycloak/data/import/realm.json:ro
+    # The image has no curl. The realm answers once Keycloak has imported it.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          realm=/realms/m3/.well-known/openid-configuration &&
+          exec 3<>/dev/tcp/127.0.0.1/8080 &&
+          printf 'GET %s HTTP/1.0\r\nHost: localhost\r\n\r\n' "$$realm" >&3 &&
+          head -n 1 <&3 | grep -q ' 200 '
+      interval: 2s
+      timeout: 2s
+      retries: 90
 
   neorc-scheduler:
     image: m3-neorc

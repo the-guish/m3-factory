@@ -3,7 +3,7 @@
 # "+ Code Task", the console starts a run of the neorc flow m3_code_task on neorc's manager,
 # and the neorc worker runs the run's one task. It runs the Compose project of the tests: neorc's
 # manager and scheduler, the upload of the flows, the neorc worker with the receipt runner, and
-# the console.
+# the console. The journey runs without Keycloak: neorc's callers need no identity provider.
 #
 #     tests/e2e/run.sh
 #
@@ -11,6 +11,7 @@
 #
 #     M3_NEORC_PORT        the host's port for neorc's manager, 18420 by default
 #     M3_CONSOLE_PORT      the host's port for the console, 18081 by default
+#     M3_KEYCLOAK_PORT     the host's port for Keycloak, 18080 by default
 #     M3_E2E_BUILD_ARGS    more arguments for `docker build`, such as --build-context
 #     M3_E2E_NO_BUILD      1 to run the images already built, under their tags
 set -eu
@@ -20,6 +21,7 @@ cd "$root"
 
 export M3_NEORC_PORT="${M3_NEORC_PORT:-18420}"
 export M3_CONSOLE_PORT="${M3_CONSOLE_PORT:-18081}"
+export M3_KEYCLOAK_PORT="${M3_KEYCLOAK_PORT:-18080}"
 console="http://127.0.0.1:$M3_CONSOLE_PORT"
 manager="http://127.0.0.1:$M3_NEORC_PORT"
 
@@ -123,7 +125,7 @@ scheduler=$(sed -n 's/^NEORC_CALLER_SCHEDULER_SECRET=//p' deploy/compose/.env)
 [ -n "$scheduler" ] || fail "deploy/compose/.env holds no scheduler's secret"
 
 step "start neorc's manager and scheduler, upload the flows, start the neorc worker and the console"
-compose up --detach --no-build --wait
+compose up --detach --no-build --wait --scale keycloak=0
 printf 'the services are up, and the upload of the flows ended\n'
 
 step "the manager holds the flow, and answers a known secret alone"
@@ -164,7 +166,7 @@ printf 'the worker stopped with 0\n'
 run=$(start_code_task)
 printf 'the console started the run %s, with no worker\n' "$run"
 compose restart neorc-manager >/dev/null 2>&1
-compose up --detach --no-build --wait >/dev/null 2>&1
+compose up --detach --no-build --wait --scale keycloak=0 >/dev/null 2>&1
 printf "restarted the manager, and started the worker\n"
 run_succeeds "$run"
 worker_received "$run"

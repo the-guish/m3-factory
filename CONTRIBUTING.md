@@ -62,8 +62,9 @@ The Python packages share one uv workspace, on Python 3.12.
   requests through them to a stand-in for Anthropic, OpenAI, GitHub and the tools server. A
   change to either component runs it before it is done.
 - `tests/browser/run.sh` opens the console of the Compose project of the tests in Chromium,
-  starts a code task on "+ Code Task", and sees the run succeed. A change to the console's UI
-  runs it before it is done.
+  starts a code task on "+ Code Task", and sees the run succeed. The person then signs in to
+  neorc's UI as `ada`, at the Keycloak of the tests, and sees the run there. The script takes the
+  host's ports 8420 and 8080. A change to the console's UI runs it before it is done.
 
 CI runs them on every pull request.
 

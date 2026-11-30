@@ -1,7 +1,11 @@
 #!/bin/sh
 # A person's journey in the console, in a real browser: the person starts a code task on the
-# "+ Code Task" screen, and the neorc worker runs it. It runs the Compose project of the tests:
-# neorc's manager and scheduler, the upload of the flows, the neorc worker and the console.
+# "+ Code Task" screen, and the neorc worker runs it. The person then opens the run in neorc's UI,
+# and signs in at Keycloak as ada. It runs the Compose project of the tests: neorc's manager and
+# scheduler, Keycloak, the upload of the flows, the neorc worker and the console.
+#
+# The sign-in needs the two fixed addresses of deploy/compose/neorc/oneberth.toml. The manager
+# takes the host's port 8420, and Keycloak the port 8080. Both ports must be free.
 #
 #     tests/browser/run.sh
 #
@@ -12,7 +16,6 @@
 # The script's arguments go to pytest, such as --headed or --tracing retain-on-failure. Variables
 # change the run:
 #
-#     M3_NEORC_PORT        the host's port for neorc's manager, 28420 by default
 #     M3_CONSOLE_PORT      the host's port for the console, 28081 by default
 #     M3_E2E_BUILD_ARGS    more arguments for `docker build`, such as --build-context
 #     M3_E2E_NO_BUILD      1 to run the images already built, under their tags
@@ -21,7 +24,7 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$root"
 
-export M3_NEORC_PORT="${M3_NEORC_PORT:-28420}"
+export M3_NEORC_PORT=8420 M3_KEYCLOAK_PORT=8080
 export M3_CONSOLE_PORT="${M3_CONSOLE_PORT:-28081}"
 console="http://127.0.0.1:$M3_CONSOLE_PORT"
 
@@ -60,10 +63,10 @@ if [ "${M3_E2E_NO_BUILD:-}" != 1 ]; then
     docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f components/console/Dockerfile -t m3-console .
 fi
 
-step "start neorc's manager and scheduler, upload the flows, start the neorc worker and the console"
+step "start neorc's manager, scheduler and Keycloak, upload the flows, start the worker and console"
 compose up --detach --no-build --wait
 
-step 'a person starts a code task in the browser, and the worker runs it'
+step 'a person starts a code task in the browser, the worker runs it, and ada sees it in neorc'
 # The scheduler's secret reads runs: the test checks the run's end with it.
 M3_NEORC_TOKEN=$(sed -n 's/^NEORC_CALLER_SCHEDULER_SECRET=//p' deploy/compose/.env) \
     M3_NEORC_URL="http://127.0.0.1:$M3_NEORC_PORT" \

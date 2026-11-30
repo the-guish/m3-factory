@@ -1,5 +1,18 @@
-# The roles of the neorc manager of the tests: what each caller may do. The tests sign nobody in,
-# so no role holds people.
+# The roles of the neorc manager of the tests: what each caller and each person may do. A person's
+# role comes from a group of the Keycloak of the tests.
+
+# The people of the group m3-users, such as ada.
+[roles.user]
+groups = ["m3-users"]
+permissions = [
+    "neorc/flows:read",
+    "neorc/runs:start",
+    "neorc/runs:read",
+    "neorc/runs:cancel",
+    "neorc/events:read",
+    "neorc/queues:read",
+    "neorc/tasks:complete",
+]
 
 # neorc's own scheduler.
 [roles.scheduler]
