@@ -118,10 +118,11 @@ def test_a_refusal_shows_its_reason_and_the_form_stays(page: Page) -> None:
 def test_run_again_brings_a_task_s_repository_and_prompt(page: Page) -> None:
     page.goto("/ui/#/tasks")
     page.locator("tr[data-href]").first.click()
-    prompt = page.locator("pre.prompt-box").first.inner_text()
+    # The task's screen shows the task's inputs as JSON: the prompt is one of them.
+    inputs = json.loads(page.locator("pre.prompt-box").first.inner_text())
     page.get_by_role("link", name="Run again").click()
 
-    expect(page.get_by_label("Task description")).to_have_value(prompt)
+    expect(page.get_by_label("Task description")).to_have_value(inputs["prompt"])
 
 
 def _sign_in_at_keycloak(page: Page, person: str) -> None:
