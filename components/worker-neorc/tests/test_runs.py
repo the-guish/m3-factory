@@ -1,6 +1,7 @@
 """``run_task`` hands a task to a runner the worker offers, or to ``M3_RUNNER``'s.
 
-The worker offers the runners of ``m3.runners`` and those of the image's ``M3_RUNNERS``. A task
+The worker offers the runners of ``m3.runners``, those of the image's ``M3_RUNNERS``, and those of
+each pack of ``M3_RUNNER_PACKS``. A task
 names one of them, never an import path: its inputs come from whoever starts the run.
 """
 
@@ -10,6 +11,7 @@ import sys
 import types
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
@@ -140,3 +142,82 @@ async def test_a_listed_runner_that_does_not_load_fails_and_the_next_task_tries_
         await run_task({}, run_id="r1", deadline=DEADLINE, runner="missing")
 
     assert await run_task({"text": "a"}, run_id="r2", deadline=DEADLINE, runner="shout") == "A"
+
+
+def _pack(packs: Path, name: str, listing: str, modules: dict[str, str]) -> Path:
+    folder = packs / name / "runners"
+    folder.mkdir(parents=True)
+    (folder / "runners.toml").write_text(listing)
+    for module, text in modules.items():
+        (folder / f"{module}.py").write_text(text)
+    return folder
+
+
+SHOUT_TWICE = """
+from m3_core import Outcome
+
+async def run(task, deadline):
+    return Outcome(result=str(task.inputs["text"]).upper() * 2)
+"""
+
+
+@pytest.fixture
+def packs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """A folder of packs, which ``M3_RUNNER_PACKS`` names; the import path as it was, after."""
+    monkeypatch.setenv("M3_RUNNER_PACKS", str(tmp_path))
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    yield tmp_path
+    for name in ("echo", "loud"):
+        use_runner(None, name)
+        sys.modules.pop(f"{name}_runners", None)
+
+
+async def test_each_pack_brings_the_runners_its_runners_toml_lists(packs: Path) -> None:
+    loud = _pack(
+        packs, "loud", '[runners]\nloud = "loud_runners:run"\n', {"loud_runners": SHOUT_TWICE}
+    )
+    _pack(packs, "echo", '[runners]\necho = "echo_runners:run"\n', {"echo_runners": ""})
+    (packs / "no-runners" / "flows").mkdir(parents=True)
+
+    offered = runner_names()
+
+    assert offered["loud"] == "loud_runners:run"
+    assert offered["echo"] == "echo_runners:run"
+    assert offered["shout"] == "acme_runners:shout"
+    assert str(loud) in sys.path
+    assert await run_task({"text": "a"}, run_id="r1", deadline=DEADLINE, runner="loud") == "AA"
+
+
+@pytest.mark.parametrize("taken", ["receipt", "shout"])
+def test_a_pack_shadows_no_other_runner(packs: Path, taken: str) -> None:
+    _pack(packs, "loud", f'[runners]\n{taken} = "loud_runners:run"\n', {"loud_runners": ""})
+
+    with pytest.raises(AdapterNotFoundError, match=rf"runner {taken}: both .* and the pack loud"):
+        runner_names()
+
+
+def test_two_packs_offer_no_same_name(packs: Path) -> None:
+    _pack(packs, "echo", '[runners]\nsame = "echo_runners:run"\n', {"echo_runners": ""})
+    _pack(packs, "loud", '[runners]\nsame = "loud_runners:run"\n', {"loud_runners": ""})
+
+    with pytest.raises(AdapterNotFoundError, match="both the pack echo and the pack loud"):
+        runner_names()
+
+
+def test_two_packs_hold_no_same_module(packs: Path) -> None:
+    _pack(packs, "echo", '[runners]\necho = "common:run"\n', {"common": ""})
+    _pack(packs, "loud", '[runners]\nloud = "common:run"\n', {"common": ""})
+
+    with pytest.raises(AdapterNotFoundError, match="echo and loud both hold the module common"):
+        runner_names()
+
+
+@pytest.mark.parametrize(
+    "listing",
+    ['[runners]\nLoud = "a:b"\n', '[runners]\nloud = "a"\n', "[runners]\nloud = 1\n", "["],
+)
+def test_a_wrong_runners_toml_says_which(packs: Path, listing: str) -> None:
+    _pack(packs, "loud", listing, {})
+
+    with pytest.raises(AdapterNotFoundError, match=r"^loud/runners/runners.toml: "):
+        runner_names()

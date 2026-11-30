@@ -111,6 +111,7 @@ The worker's image chooses its runners, and a task picks one of them by name.
 |---|---|
 | each runner a package installed under `m3.runners`: `fabric-openshell`, `receipt` | its entry point's name |
 | each runner that `M3_RUNNERS` lists, `name=module:attribute`, split by commas | that name |
+| each runner of a pack, in the folder `M3_RUNNER_PACKS` names: `<pack>/runners/runners.toml` | that name |
 
 - `M3_RUNNER` is the default: a name the image offers, or an import path, `module:attribute`. It
   runs the worker's own loop, and the neorc tasks that name no runner.
@@ -124,7 +125,9 @@ The worker's image chooses its runners, and a task picks one of them by name.
 - `run_task` returns the runner's result, which is the neorc task's result. The runner's error
   raises `RunFailedError`, or the error that `failed` names, and fails the neorc task.
 - A runner that does not load fails the task, and the next task that names it tries again.
-- `examples/extensions/code-worker/` holds the whole of it: sec-triage's runners, which ask an
+- A pack's runner offers a name of its own: a name another runner offers, or a module another
+  pack holds, stops the worker's runners from loading. `M3_RUNNERS` may replace an installed one.
+- `examples/extensions/` holds the whole of it: sec-triage's runners, which ask an
   agent for answers in a JSON Schema, and an image that offers them ([extensions.md](extensions.md),
   "The code worker").
 

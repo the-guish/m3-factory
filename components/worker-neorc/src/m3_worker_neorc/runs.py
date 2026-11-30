@@ -10,7 +10,14 @@ A task may name its runner, by one of the names this worker offers
 - each runner that a package installed under ``m3.runners``: ``fabric-openshell`` and
   ``receipt`` of m3-worker, and any other package's;
 - each runner of the image's own, that ``M3_RUNNERS`` lists as ``name=module:attribute``: a
-  ``Runner`` class or a plain ``async`` function of a task and its deadline.
+  ``Runner`` class or a plain ``async`` function of a task and its deadline;
+- each runner of a pack, in the folder that ``M3_RUNNER_PACKS`` names: each
+  ``<pack>/runners/runners.toml`` lists its pack's runners, as ``name = "module:attribute"`` in
+  its table ``[runners]``, and the pack's ``runners/`` goes on the import path.
+
+``M3_RUNNERS`` may replace an installed runner: the image's owner chooses it. A pack offers names
+of its own alone: a pack's name that another runner already offers stops the worker's runners
+from loading, so that no task runs on a runner that another one shadows.
 
 A task's inputs come from whoever starts its run, so a task names a runner of that list alone,
 never an import path. A task that names none gets the runner of ``M3_RUNNER``: a name of the
@@ -25,15 +32,21 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import sys
+import tomllib
 from collections.abc import Mapping
 from datetime import datetime
 from importlib.metadata import entry_points
+from pathlib import Path
 from typing import Any
 
 from m3_core import AdapterNotFoundError, M3Error, Runner, Task, adapters
 
 RUNNERS_ENV = "M3_RUNNERS"
 """The image's own runners, as ``name=module:attribute``, split by commas."""
+
+PACKS_ENV = "M3_RUNNER_PACKS"
+"""A folder of packs, each with the runners of its ``runners/runners.toml``."""
 
 _NAME = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,62}$")
 
@@ -51,21 +64,84 @@ class RunnerRefusedError(RunFailedError):
 
 def runner_names(environ: Mapping[str, str] = os.environ) -> dict[str, str]:
     """The runners a task may name, each with what loads it: its name under ``m3.runners``, or
-    the import path that ``M3_RUNNERS`` gives it. A wrong ``M3_RUNNERS`` raises
-    ``AdapterNotFoundError``."""
+    the import path that ``M3_RUNNERS`` or a pack of ``M3_RUNNER_PACKS`` gives it. A wrong
+    setting, or a pack's name that another runner offers, raises ``AdapterNotFoundError``."""
     offered = {entry.name: entry.name for entry in entry_points(group="m3.runners")}
+    where = dict.fromkeys(offered, "an installed package, under m3.runners")
     for item in environ.get(RUNNERS_ENV, "").split(","):
         if not item.strip():
             continue
         name, equals, path = (part.strip() for part in item.partition("="))
-        module, colon, attribute = path.partition(":")
-        if not equals or not _NAME.match(name) or not (module and colon and attribute):
+        if not equals or not _valid(name, path):
             raise AdapterNotFoundError(
                 f"{RUNNERS_ENV}: {item.strip()!r} is not name=module:attribute, with a name of "
                 "lowercase letters, digits, '.', '_' and '-'"
             )
         offered[name] = path
+        where[name] = RUNNERS_ENV
+    packs = environ.get(PACKS_ENV, "")
+    if packs:
+        for pack, runners in pack_runners(Path(packs)).items():
+            for name, path in runners.items():
+                _offer(offered, where, name, path, f"the pack {pack}")
     return offered
+
+
+def pack_runners(packs: Path) -> dict[str, dict[str, str]]:
+    """The runners of each pack of the folder ``packs``, by the pack's name: those that its
+    ``runners/runners.toml`` lists. Each pack's ``runners/`` goes on the import path.
+
+    A wrong file, or a module that two packs both hold, raises ``AdapterNotFoundError``.
+    """
+    found: dict[str, dict[str, str]] = {}
+    modules: dict[str, str] = {}
+    for listing in sorted(packs.glob("*/runners/runners.toml")):
+        folder = listing.parent
+        pack = folder.parent.name
+        try:
+            table = tomllib.loads(listing.read_text()).get("runners", {})
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+            raise AdapterNotFoundError(f"{pack}/runners/runners.toml: {error}") from error
+        if not isinstance(table, dict) or not all(
+            isinstance(path, str) and _valid(name, path) for name, path in table.items()
+        ):
+            raise AdapterNotFoundError(
+                f'{pack}/runners/runners.toml: [runners] holds name = "module:attribute", '
+                "with names of lowercase letters, digits, '.', '_' and '-'"
+            )
+        for module in _modules_of(folder):
+            if module in modules:
+                raise AdapterNotFoundError(
+                    f"the packs {modules[module]} and {pack} both hold the module {module}: "
+                    "name a pack's modules after the pack"
+                )
+            modules[module] = pack
+        found[pack] = dict(table)
+        if str(folder) not in sys.path:
+            sys.path.append(str(folder))
+    return found
+
+
+def _valid(name: str, path: str) -> bool:
+    module, colon, attribute = path.partition(":")
+    return bool(_NAME.match(name) and module and colon and attribute)
+
+
+def _offer(offered: dict[str, str], where: dict[str, str], name: str, path: str, by: str) -> None:
+    if name in offered:
+        raise AdapterNotFoundError(f"runner {name}: both {where[name]} and {by} offer it")
+    offered[name] = path
+    where[name] = by
+
+
+def _modules_of(folder: Path) -> set[str]:
+    """The top-level modules of a folder on the import path: its ``.py`` files and packages."""
+    return {
+        child.stem if child.is_file() else child.name
+        for child in folder.iterdir()
+        if (child.is_file() and child.suffix == ".py")
+        or (child.is_dir() and (child / "__init__.py").is_file())
+    }
 
 
 def use_runner(runner: Runner | None, name: str | None = None) -> None:

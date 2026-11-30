@@ -1,0 +1,8 @@
+# The runners that sec-triage brings to the code worker, beside the built-in ones and the
+# deployment's own. Each is name = "module:attribute", a module of this folder: the build puts the
+# folder on the code worker's import path. A runner's name is lowercase letters, digits, '.', '_'
+# and '-', and no other pack, nor the deployment, offers the same name.
+[runners]
+sec-triage = "sec_triage:SecTriage"
+sec-review = "sec_triage:SecReview"
+sec-review-deep = "sec_triage:DeepSecReview"

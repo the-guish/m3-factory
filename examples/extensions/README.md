@@ -1,7 +1,7 @@
 # Extensions on Docker
 
-A folder of extension packs, with one pack, `sec-triage`, the code worker, and all it takes to run
-them on one host ([docs/architecture/extensions.md](../../docs/architecture/extensions.md)).
+A folder of extension packs, `packs/`, with one pack, `sec-triage`, the deployment's own code
+worker, and all it takes to run them on one host ([docs/architecture/extensions.md](../../docs/architecture/extensions.md)).
 
 `sec-triage` triages a pull request for security. Claude Haiku decides whether it touches
 authentication, authorization, roles, sessions, tokens, secrets or cryptography. Then Claude
@@ -10,10 +10,11 @@ effort, when it does not. The run ends with a report of the findings, in Markdow
 
 | part | what |
 |---|---|
-| `code-worker/` | the one code worker, `FROM m3-worker-neorc`, in place of m3-factory's: the built-in runners, and sec-triage's `sec-triage`, `sec-review` and `sec-review-deep`, which ask the agent one question in a JSON Schema and run no tests |
-| `sec-triage/workers/sec-triage-functions/` | a worker without an agent, `FROM m3-worker-basic`: `pick-reviewer` turns the triage into the reviewer's runner, and `report` writes the report |
-| `sec-triage/flows/` | `sec_triage`: triage, pick_reviewer, review and report; and `queues.toml` |
-| `sec-triage/ui/` | the screen "Security triage", which takes a pull request's link |
+| `code-worker/` | the deployment's own code worker, `FROM m3-worker-neorc`, for every pack and every instance: here, it adds `stand-in-agent`, a runner that answers in a question's schema without a gateway |
+| `packs/sec-triage/runners/` | sec-triage's runners, `sec-triage`, `sec-review` and `sec-review-deep`, which ask the agent one question in a JSON Schema and run no tests; `runners.toml` lists them |
+| `packs/sec-triage/workers/sec-triage-functions/` | a worker without an agent, `FROM m3-worker-basic`: `pick-reviewer` turns the triage into the reviewer's runner, and `report` writes the report |
+| `packs/sec-triage/flows/` | `sec_triage`: triage, pick_reviewer, review and report; and `queues.toml` |
+| `packs/sec-triage/ui/` | the screen "Security triage", which takes a pull request's link |
 
 ## Run it
 
@@ -44,9 +45,11 @@ This folder runs alone, with one Compose file: build every image, then run them.
 
 ## The builds
 
-`build.sh` builds m3-factory's base images, the local neorc of `examples/docker`, the code worker
-with `code-worker/build.sh`, the console with every pack's `ui/`, and then each worker of the
-packs with the worker's own `build.sh`. A worker's
+`build.sh` builds m3-factory's base images, the local neorc of `examples/docker`, the code worker,
+the console with every pack's `ui/`, and then each worker of the packs with the worker's own
+`build.sh`. The code worker is two builds: the deployment's own, with `code-worker/build.sh`,
+and then every pack's `runners/` on top of it, with m3-factory's
+`components/worker-neorc/extensions/Dockerfile`. A worker's
 `build.sh` tags the image that `IMAGE` names: `m3-ext-<queue>`, with `M3_IMAGE_PREFIX` before it
 and `M3_IMAGE_TAG` after.
 
@@ -57,8 +60,10 @@ packs' images that `build.sh` lists last:
 
 ## A folder of your own
 
-Copy this folder, replace `sec-triage/` with packs of your own, and set `M3_FACTORY_DIR` to your
-checkout of m3-factory. Each worker's folder
+Copy this folder, replace `packs/sec-triage/` with packs of your own, and set `M3_FACTORY_DIR` to
+your checkout of m3-factory. A pack holds all of its own: its runners, flows, screens and
+workers; `build.sh` loops over `packs/`. `code-worker/` holds what every pack shares. A pack's
+runners go in its `runners/`, which `runners.toml` lists. Each worker's folder
 names its queue, holds a `build.sh` adapted from the samples, and the pack's `flows/queues.toml`
 declares the queue. A new worker takes its service in `compose.yaml`, its caller in
 `neorc/oneberth.toml`, its role in `neorc/roles.toml` and its secret in `test.env`.

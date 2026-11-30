@@ -59,13 +59,15 @@ runner's result is the neorc task's result, and its error fails the task.
 | `M3_NEORC_QUEUE` | the queue, `m3-code` by default |
 | `M3_RUNNER` | the default runner, `fabric-openshell` by default, or `receipt`, or a runner of your own: a name the worker offers, or an import path, `module:attribute` |
 | `M3_RUNNERS` | the image's own runners, beside the built-in ones, as `name=module:attribute`, split by commas: a task's `runner` may name them |
+| `M3_RUNNER_PACKS` | a folder of packs, whose runners a task's `runner` may name: each `<pack>/runners/runners.toml` lists its pack's, and `<pack>/runners/` goes on the import path. `extensions/Dockerfile` sets it |
 | `M3_FABRIC_OPENSHELL_SETTINGS_FILE` | the settings of the `fabric-openshell` runner (docs/architecture/components.md, "Settings") |
 
 - The arguments of `m3-worker-neorc` go on to `neorc worker start`, such as `--poll-timeout`.
 - The process makes each runner at the first task that names it, and keeps it. A wrong setting
   of the runner fails that task, and the next task tries again.
 - A task names a runner the worker offers alone, never an import path. Another name fails it.
-- A deployment's own code worker replaces this one, with runners of its own in `M3_RUNNERS`
+- A deployment's own code worker replaces this one, with runners of its own in `M3_RUNNERS`, and
+  `extensions/Dockerfile` adds every pack's runners on top of it
   (docs/architecture/extensions.md, "The code worker").
 - neorc's worker runs one task at a time.
 

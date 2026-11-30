@@ -1,8 +1,10 @@
-"""``stand-in-agent``: answers sec-triage's questions without an agent, for local runs and tests.
+"""``stand-in-agent``: answers a runner's question without an agent, for local runs and tests.
 
-It reads the question's schema, as an agent would, and answers in it. A pull request of an odd
-number touches authentication, and its review blocks; one of an even number touches nothing, and
-its review finds no issue. SEC_TRIAGE_AGENT=fabric-openshell asks the real agent instead.
+A runner of the deployment's own, in its code worker for every pack: an example of what
+code-worker/ adds. It reads the question's schema, as an agent would, and answers in it: here,
+sec-triage's schemas. A pull request of an odd number touches authentication, and its review
+blocks; one of an even number touches nothing, and its review finds no issue.
+SEC_TRIAGE_AGENT=fabric-openshell asks the real agent instead.
 """
 
 from __future__ import annotations
