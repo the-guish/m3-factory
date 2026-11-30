@@ -1,9 +1,8 @@
 #!/bin/sh
 # The journey of the extensions' packs through the images: examples/extensions, with its pack
-# acme, on the Compose project of the tests. examples/extensions/build.sh builds every image, as
-# a deployment would, and scripts/extensions-compose.py writes the overlay that runs them: a
-# worker per folder of workers/, the upload of every pack's flows, and the console with every
-# pack's screens. Then, through the console's API:
+# acme. Its build.sh builds every image, as a deployment would, and its compose.yaml runs them:
+# a worker per queue of the packs, the upload of every flow, and the console with every pack's
+# screens. Then, through the console's API:
 #
 # - acme's tools worker runs the executable of acme_word_count, and its result is the run's;
 # - acme's coding worker runs acme_code_task on acme's runner, over the stand-in runner;
@@ -15,7 +14,7 @@
 #
 #     tests/extensions/run.sh
 #
-# It needs Docker with Compose, curl, Python 3.11 or later, uv, and Playwright's Chromium:
+# It needs Docker with Compose, curl, uv, and Playwright's Chromium:
 #
 #     uv sync && uv run playwright install chromium
 #
@@ -24,6 +23,7 @@
 #     M3_NEORC_PORT        the host's port for neorc's manager, 38420 by default
 #     M3_CONSOLE_PORT      the host's port for the console, 38081 by default
 #     M3_KEYCLOAK_PORT     the host's port for Keycloak, 38080 by default
+#     M3_SHELL_PORT        the host's port for oneberth's shell, 38000 by default
 #     M3_BUILD_ARGS        more arguments for `docker build`, as build.sh reads them
 #     M3_E2E_NO_BUILD      1 to run the images already built, under their tags
 set -eu
@@ -34,14 +34,14 @@ cd "$root"
 export M3_NEORC_PORT="${M3_NEORC_PORT:-38420}"
 export M3_CONSOLE_PORT="${M3_CONSOLE_PORT:-38081}"
 export M3_KEYCLOAK_PORT="${M3_KEYCLOAK_PORT:-38080}"
+export M3_SHELL_PORT="${M3_SHELL_PORT:-38000}"
 console="http://127.0.0.1:$M3_CONSOLE_PORT"
 manager="http://127.0.0.1:$M3_NEORC_PORT"
 extensions="$root/examples/extensions"
 
 compose() {
-    docker compose --project-name m3-factory-extensions --project-directory examples/docker \
-        -f examples/docker/compose.yaml -f "$extensions/.generated/compose.yaml" \
-        --env-file examples/docker/test.env "$@"
+    docker compose --project-name m3-factory-extensions --project-directory "$extensions" \
+        --env-file "$extensions/test.env" "$@"
 }
 
 step() {
@@ -55,13 +55,11 @@ fail() {
 
 finish() {
     status=$?
-    if [ "$status" -ne 0 ] && [ -f "$extensions/.generated/compose.yaml" ]; then
+    if [ "$status" -ne 0 ]; then
         step 'the services said'
         compose logs --no-color 2>&1 | tail -n 80 || true
     fi
-    if [ -f "$extensions/.generated/compose.yaml" ]; then
-        compose down --volumes --timeout 10 >/dev/null 2>&1 || true
-    fi
+    compose down --volumes --timeout 10 >/dev/null 2>&1 || true
     if [ "$status" -eq 0 ]; then
         printf '\nPASS the journey of the extensions through the console, neorc and their workers\n'
     fi
@@ -115,20 +113,17 @@ task_error() {
         --header "Authorization: Bearer $scheduler"
 }
 
-step 'write the overlay of the packs, which runs the images the build made'
-python3 scripts/extensions-compose.py "$extensions"
-
 step "build every image with the packs' build.sh"
 if [ "${M3_E2E_NO_BUILD:-}" != 1 ]; then
     "$extensions/build.sh"
 fi
 
 # The scheduler's secret reads flows and runs: the journey checks the manager's side with it.
-scheduler=$(sed -n 's/^NEORC_CALLER_SCHEDULER_SECRET=//p' examples/docker/test.env)
-[ -n "$scheduler" ] || fail "examples/docker/test.env holds no scheduler's secret"
+scheduler=$(sed -n 's/^NEORC_CALLER_SCHEDULER_SECRET=//p' "$extensions/test.env")
+[ -n "$scheduler" ] || fail "examples/extensions/test.env holds no scheduler's secret"
 
 step "start neorc, upload every pack's flows, start the workers and the console"
-compose up --detach --no-build --wait --scale keycloak=0
+compose up --detach --wait --scale keycloak=0
 printf 'the services are up, and the uploads of the flows ended\n'
 
 step "the manager holds acme's flows, on acme's queues"

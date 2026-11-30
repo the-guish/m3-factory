@@ -1,7 +1,7 @@
 # Extensions on Docker
 
-A folder of extension packs, with one pack, `acme`, run on the Compose project of
-`examples/docker/` ([docs/architecture/extensions.md](../../docs/architecture/extensions.md)).
+A folder of extension packs, with one pack, `acme`, and all it takes to run them on one host
+([docs/architecture/extensions.md](../../docs/architecture/extensions.md)).
 
 | part | what |
 |---|---|
@@ -12,23 +12,25 @@ A folder of extension packs, with one pack, `acme`, run on the Compose project o
 
 ## Run it
 
-From the repository's root, build every image, write the overlay that runs them, and run it:
+This folder runs alone, with one Compose file: build every image, then run them.
 
-    examples/extensions/build.sh
-    python3 scripts/extensions-compose.py examples/extensions
-    docker compose --project-directory examples/docker -f examples/docker/compose.yaml \
-        -f examples/extensions/.generated/compose.yaml --env-file examples/docker/test.env \
-        up --no-build
+    ./build.sh
+    docker compose --env-file test.env up
 
 | address | what |
 |---|---|
 | `http://127.0.0.1:8081/ui/#/x/acme/word-count` | the screen "Word count" |
 | `http://127.0.0.1:8081/ui/#/x/acme/quick-fix` | the screen "Quick fix" |
 | `http://127.0.0.1:8420` | neorc's manager and its UI; sign in as `ada`, password `ada` |
+| `http://127.0.0.1:8000` | oneberth's shell, over both |
 
+- `compose.yaml` builds nothing, and pulls none of m3-factory's images: it runs what `build.sh`
+  built.
 - The coding worker has the stand-in runner, `receipt`: a code task's run ends with
   `{"checked_by": "acme", "run": "received"}`.
-- A change to a pack builds again, and writes the overlay again.
+- A change to a pack builds again: `./build.sh`, then `docker compose --env-file test.env up`.
+- `M3_FACTORY_DIR` names the checkout of m3-factory, `../..` by default: `build.sh` builds its
+  base images, and the upload of the flows reads m3-factory's own there.
 - `tests/extensions/run.sh` runs all of it, and checks each run.
 
 ## The builds
@@ -45,6 +47,7 @@ packs' images that `build.sh` lists last:
 
 ## A folder of your own
 
-Copy `build.sh` and the layout of `acme/` into a folder of your own, and set `M3_FACTORY_DIR` to
-your checkout of m3-factory. Each worker's folder names its queue, holds a `build.sh` adapted
-from the samples, and the pack's `flows/queues.toml` declares the queue.
+Copy this folder, and set `M3_FACTORY_DIR` to your checkout of m3-factory. Each worker's folder
+names its queue, holds a `build.sh` adapted from the samples, and the pack's `flows/queues.toml`
+declares the queue. A new worker takes its service in `compose.yaml`, its caller in
+`neorc/oneberth.toml`, its role in `neorc/roles.toml` and its secret in `test.env`.

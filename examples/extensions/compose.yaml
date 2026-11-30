@@ -1,0 +1,208 @@
+# m3-factory with the extension packs of this folder, on one host: neorc's manager and scheduler,
+# Keycloak, the upload of every flow, m3-factory's neorc worker, a worker per queue of the packs,
+# the console with the packs' screens, and oneberth's shell.
+#
+# It builds nothing. It runs the images that ./build.sh built, under the names of the same
+# M3_IMAGE_PREFIX and M3_IMAGE_TAG: the images that run here are the images a deployment runs.
+#
+#     ./build.sh
+#     docker compose --env-file test.env up
+#
+# | address                  | what                                                  |
+# |--------------------------|-------------------------------------------------------|
+# | http://127.0.0.1:8000    | the shell: an icon rail over the console and neorc    |
+# | http://127.0.0.1:8081    | the console, with acme's screens on its rail          |
+# | http://127.0.0.1:8420    | neorc's manager and its UI; sign in as ada, password ada |
+#
+# A worker of your own is a service like ext-acme-tools: its image, its queue, and its caller's
+# secret, which neorc/oneberth.toml and neorc/roles.toml name. test.env holds the secrets, for
+# the tests alone. `docker compose down --volumes` forgets neorc's database.
+
+name: m3-extensions
+
+x-neorc-client: &neorc-client
+  NEORC_MANAGER_ADDRESS: http://neorc-manager:8420
+  # The Compose network is this host's alone: the secrets may cross it over plain HTTP.
+  NEORC_ALLOW_INSECURE_HTTP: "1"
+
+# Every image is local, from ./build.sh: Compose pulls none.
+x-built: &built
+  pull_policy: never
+
+services:
+  neorc-manager:
+    <<: *built
+    image: m3-neorc
+    command:
+      - neorc
+      - manager
+      - start
+      - --database-file
+      - /data/neorc.db
+      - --create-schema
+      - --config
+      - /etc/neorc/oneberth.toml
+    environment:
+      NEORC_SESSION_SECRET: ${NEORC_SESSION_SECRET:?pass --env-file test.env}
+      NEORC_CLIENT_SECRET: ${NEORC_CLIENT_SECRET:?pass --env-file test.env}
+      NEORC_CALLER_SCHEDULER_SECRET: ${NEORC_CALLER_SCHEDULER_SECRET:?pass --env-file test.env}
+      NEORC_CALLER_M3_CI_SECRET: ${NEORC_CALLER_M3_CI_SECRET:?pass --env-file test.env}
+      NEORC_CALLER_M3_WORKER_SECRET: ${NEORC_CALLER_M3_WORKER_SECRET:?pass --env-file test.env}
+      NEORC_CALLER_M3_CONSOLE_SECRET: ${NEORC_CALLER_M3_CONSOLE_SECRET:?pass --env-file test.env}
+      NEORC_CALLER_WORKER_ACME_TOOLS_SECRET: ${NEORC_CALLER_WORKER_ACME_TOOLS_SECRET:?pass --env-file test.env}
+      NEORC_CALLER_WORKER_ACME_CODER_SECRET: ${NEORC_CALLER_WORKER_ACME_CODER_SECRET:?pass --env-file test.env}
+    volumes:
+      - neorc-manager:/data
+      - ./neorc:/etc/neorc:ro
+    ports:
+      - "127.0.0.1:${M3_NEORC_PORT:-8420}:8420"
+      # Keycloak's port, which the manager's network holds.
+      - "127.0.0.1:${M3_KEYCLOAK_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8420/health')"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  # The identity provider of the tests, for people in neorc's UI. A deployment of neorc brings
+  # its own. The manager and the browser reach it at one address, http://localhost:8080.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: ["start-dev", "--import-realm"]
+    network_mode: "service:neorc-manager"
+    depends_on:
+      neorc-manager:
+        condition: service_started
+        restart: true
+    environment:
+      NEORC_CLIENT_SECRET: ${NEORC_CLIENT_SECRET:?pass --env-file test.env}
+    volumes:
+      - ./keycloak/realm.json:/opt/keycloak/data/import/realm.json:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          realm=/realms/m3/.well-known/openid-configuration &&
+          exec 3<>/dev/tcp/127.0.0.1/8080 &&
+          printf 'GET %s HTTP/1.0\r\nHost: localhost\r\n\r\n' "$$realm" >&3 &&
+          head -n 1 <&3 | grep -q ' 200 '
+      interval: 2s
+      timeout: 2s
+      retries: 90
+
+  neorc-scheduler:
+    <<: *built
+    image: m3-neorc
+    command: ["neorc", "scheduler", "start"]
+    environment:
+      <<: *neorc-client
+      NEORC_API_TOKEN: ${NEORC_CALLER_SCHEDULER_SECRET:?pass --env-file test.env}
+
+  # Uploads m3-factory's flows and every pack's, as the caller m3-ci, as CI would, then exits.
+  # Each upload declares its queues first. M3_FACTORY_DIR is the checkout of m3-factory, as for
+  # ./build.sh.
+  flows-upload:
+    <<: *built
+    image: m3-neorc
+    depends_on:
+      neorc-manager:
+        condition: service_healthy
+    entrypoint: ["sh", "-c"]
+    command:
+      - for flows in /m3-flows /packs/*/flows; do neorc flows upload "$$flows" || exit 1; done
+    environment:
+      <<: *neorc-client
+      NEORC_API_TOKEN: ${NEORC_CALLER_M3_CI_SECRET:?pass --env-file test.env}
+    volumes:
+      - ${M3_FACTORY_DIR:-../..}/components/worker-neorc/flows:/m3-flows:ro
+      - .:/packs:ro
+
+  # m3-factory's neorc worker, on the queue m3-code of "+ Code Task", with the stand-in runner.
+  worker:
+    <<: *built
+    image: m3-worker-neorc
+    depends_on:
+      flows-upload:
+        condition: service_completed_successfully
+    environment:
+      <<: *neorc-client
+      M3_NEORC_TOKEN_FILE: /run/secrets/neorc-worker
+      M3_RUNNER: receipt
+    secrets:
+      - neorc-worker
+
+  # acme's worker without an agent: the executables of acme/workers/acme-tools/.
+  ext-acme-tools:
+    <<: *built
+    image: ${M3_IMAGE_PREFIX:-}m3-ext-acme-tools:${M3_IMAGE_TAG:-latest}
+    depends_on:
+      flows-upload:
+        condition: service_completed_successfully
+    environment:
+      <<: *neorc-client
+      M3_NEORC_QUEUE: acme-tools
+      M3_NEORC_TOKEN_FILE: /run/secrets/worker-acme-tools
+    secrets:
+      - worker-acme-tools
+
+  # acme's coding worker: acme's runner, over the stand-in runner. M3_EXTENSIONS_RUNNER names
+  # the agent, fabric-openshell, with the settings of examples/docker/agent.yaml.
+  ext-acme-coder:
+    <<: *built
+    image: ${M3_IMAGE_PREFIX:-}m3-ext-acme-coder:${M3_IMAGE_TAG:-latest}
+    depends_on:
+      flows-upload:
+        condition: service_completed_successfully
+    environment:
+      <<: *neorc-client
+      M3_NEORC_QUEUE: acme-coder
+      M3_NEORC_TOKEN_FILE: /run/secrets/worker-acme-coder
+      M3_RUNNER: ${M3_EXTENSIONS_RUNNER:-receipt}
+    secrets:
+      - worker-acme-coder
+
+  # The console, with every pack's screens compiled in.
+  console:
+    <<: *built
+    image: ${M3_IMAGE_PREFIX:-}m3-console-extensions:${M3_IMAGE_TAG:-latest}
+    environment:
+      M3_FACTORY_CONSOLE_NEORC_URL: http://neorc-manager:8420
+      M3_FACTORY_CONSOLE_NEORC_TOKEN_FILE: /run/secrets/neorc-console
+      M3_FACTORY_CONSOLE_NEORC_UI_URL: http://127.0.0.1:${M3_NEORC_PORT:-8420}
+      M3_FACTORY_CONSOLE_CATALOG_FILE: /etc/m3/catalog.toml
+      M3_FACTORY_CONSOLE_SHELL_URL: http://127.0.0.1:8000
+    secrets:
+      - neorc-console
+    volumes:
+      - ./catalog.toml:/etc/m3/catalog.toml:ro
+    ports:
+      - "127.0.0.1:${M3_CONSOLE_PORT:-8081}:8081"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health')"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  # oneberth's shell: an icon rail over the console and neorc's UI, at http://127.0.0.1:8000.
+  shell:
+    <<: *built
+    image: m3-neorc
+    command: ["python", "-m", "oneberth_access.shell", "/etc/m3/shell.toml", "--host", "0.0.0.0"]
+    volumes:
+      - ./shell.toml:/etc/m3/shell.toml:ro
+    ports:
+      - "127.0.0.1:${M3_SHELL_PORT:-8000}:8000"
+
+# Each secret of m3-factory's processes and of the packs' workers, as a file under /run/secrets/.
+secrets:
+  neorc-worker:
+    environment: NEORC_CALLER_M3_WORKER_SECRET
+  neorc-console:
+    environment: NEORC_CALLER_M3_CONSOLE_SECRET
+  worker-acme-tools:
+    environment: NEORC_CALLER_WORKER_ACME_TOOLS_SECRET
+  worker-acme-coder:
+    environment: NEORC_CALLER_WORKER_ACME_CODER_SECRET
+
+volumes:
+  neorc-manager:

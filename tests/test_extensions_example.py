@@ -9,18 +9,22 @@ from __future__ import annotations
 
 import shutil
 import sys
+import tomllib
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
+import yaml  # type: ignore[import-untyped]  # neorc brings PyYAML, without its stubs
 from neorc_core import RunStatus
 from neorc_core.local import LocalCluster
 from pydantic import JsonValue
 
 from m3_worker_neorc import close_runner
 
-PACK = Path(__file__).parents[1] / "examples" / "extensions" / "acme"
+EXAMPLE = Path(__file__).parents[1] / "examples" / "extensions"
+PACK = EXAMPLE / "acme"
 DEADLINE: JsonValue = {"$datetime": datetime(2100, 1, 1, tzinfo=UTC).isoformat()}
 
 
@@ -92,3 +96,47 @@ async def test_acme_s_runner_refuses_a_short_prompt(cluster: LocalCluster) -> No
     assert await error_of(cluster, run.id) == (
         "CodeTaskFailedError: prompt: acme asks for 3 words at least"
     )
+
+
+def _queues() -> list[str]:
+    return sorted(p.name for p in (PACK / "workers").iterdir() if p.is_dir())
+
+
+def test_the_compose_file_runs_a_worker_per_queue_on_its_built_image() -> None:
+    compose: dict[str, Any] = yaml.safe_load((EXAMPLE / "compose.yaml").read_text())
+    services = compose["services"]
+    declared = tomllib.loads((PACK / "flows" / "queues.toml").read_text())["queues"]
+
+    for queue in _queues():
+        assert queue in declared, f"flows/queues.toml declares no queue {queue}"
+        assert (PACK / "workers" / queue / "build.sh").is_file()
+        service = services[f"ext-{queue}"]
+        assert service["image"] == f"${{M3_IMAGE_PREFIX:-}}m3-ext-{queue}:${{M3_IMAGE_TAG:-latest}}"
+        assert service["environment"]["M3_NEORC_QUEUE"] == queue
+        assert service["environment"]["M3_NEORC_TOKEN_FILE"] == f"/run/secrets/worker-{queue}"
+        assert service["secrets"] == [f"worker-{queue}"]
+    assert services["console"]["image"] == (
+        "${M3_IMAGE_PREFIX:-}m3-console-extensions:${M3_IMAGE_TAG:-latest}"
+    )
+    # Every image comes from build.sh.
+    assert all(
+        s.get("pull_policy") == "never" for name, s in services.items() if name != "keycloak"
+    )
+
+
+def test_each_worker_s_caller_works_its_queue_alone_with_a_secret_of_its_own() -> None:
+    oneberth = tomllib.loads((EXAMPLE / "neorc" / "oneberth.toml").read_text())
+    roles = tomllib.loads((EXAMPLE / "neorc" / "roles.toml").read_text())["roles"]
+    compose: dict[str, Any] = yaml.safe_load((EXAMPLE / "compose.yaml").read_text())
+    secrets = (EXAMPLE / "test.env").read_text()
+
+    for queue in _queues():
+        caller = f"worker-{queue}"
+        variable = oneberth["callers"][caller]["secret_env"]
+        assert roles[caller] == {
+            "permissions": [f"neorc/queues/{queue}:work"],
+            "applications": [caller],
+        }
+        assert compose["secrets"][caller] == {"environment": variable}
+        assert f"\n{variable}=" in secrets
+        assert variable in compose["services"]["neorc-manager"]["environment"]

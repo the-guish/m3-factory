@@ -9,7 +9,7 @@
 #
 # 1. m3-factory's base images, from the checkout in M3_FACTORY_DIR: m3-worker, m3-worker-neorc
 #    and m3-worker-basic, which the workers' Dockerfiles start FROM.
-# 2. m3-neorc, neorc's manager and scheduler for the local Compose project of examples/docker.
+# 2. m3-neorc, neorc's manager and scheduler for the local Compose project, compose.yaml.
 #    A deployment runs neorc as neorc's own documentation says, so this image stays local.
 # 3. The console, with the screens of every pack's ui/, as <prefix>m3-console-extensions:<tag>.
 # 4. Each worker, with its own workers/<queue>/build.sh, as <prefix>m3-ext-<queue>:<tag>.
@@ -23,7 +23,7 @@
 #     M3_IMAGE_TAG        each image's tag, latest by default
 #     M3_BUILD_ARGS       more arguments for docker build, such as --platform linux/amd64
 #
-# scripts/extensions-compose.py names the same images, from the same variables.
+# compose.yaml runs the same images, by the same variables.
 set -eu
 
 packs=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

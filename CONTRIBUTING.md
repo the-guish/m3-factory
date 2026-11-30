@@ -66,10 +66,10 @@ The Python packages share one uv workspace, on Python 3.12.
   starts a code task on "+ Code Task", and sees the run succeed. The person then signs in to
   neorc's UI as `ada`, at the Keycloak of the tests, and sees the run there. The script takes the
   host's ports 8420 and 8080. A change to the console's UI runs it before it is done.
-- `tests/extensions/run.sh` builds the images with `examples/extensions/build.sh`, writes the
-  Compose overlay that runs them, and runs the pack `acme`: its tools worker's executable, its coding worker's runner,
-  and its screen "Word count" in Chromium. A change to `components/worker-basic/`, to the
-  extensions' parts of the console, to `scripts/extensions-compose.py` or to
+- `tests/extensions/run.sh` builds the images with `examples/extensions/build.sh`, runs them with
+  `examples/extensions/compose.yaml`, and checks the pack `acme`: its tools worker's
+  executable, its coding worker's runner, and its screen "Word count" in Chromium. A change to
+  `components/worker-basic/`, to the extensions' parts of the console or to
   `examples/extensions/` runs it before it is done.
 
 CI runs them on every pull request.

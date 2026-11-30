@@ -240,42 +240,44 @@ It lists the packs' images last: the console's and each worker's.
 
 ## Running the packs on one host
 
-`scripts/extensions-compose.py` writes a Compose overlay for `examples/docker`, from a folder of
-packs. It needs Python 3.11 or later alone. **It builds nothing**: it runs the images that the
-packs' `build.sh` built, under the names of the same `M3_IMAGE_PREFIX` and `M3_IMAGE_TAG`.
+`examples/extensions/compose.yaml` runs m3-factory with the folder's packs on one host, alone:
+neorc's manager and scheduler, Keycloak, the upload of every flow, m3-factory's neorc worker, a
+worker per queue of the packs, the console with the packs' screens, and oneberth's shell. **It
+builds nothing**: it runs the images that `build.sh` built, under the names of the same
+`M3_IMAGE_PREFIX` and `M3_IMAGE_TAG`, and pulls none of them.
 
-    examples/extensions/build.sh
-    python3 scripts/extensions-compose.py examples/extensions
-    docker compose --project-directory examples/docker -f examples/docker/compose.yaml \
-        -f examples/extensions/.generated/compose.yaml --env-file examples/docker/test.env \
-        up --no-build
+    cd examples/extensions
+    ./build.sh
+    docker compose --env-file test.env up
 
-It writes `<folder>/.generated/`, which git ignores:
+The folder holds all it runs, copied from `examples/docker` where they are the same:
 
-- **A service per worker**, `ext-<queue>`, on the image `<prefix>m3-ext-<queue>:<tag>`.
-- **A caller and a role per worker**, `worker-<queue>`, added to `examples/docker`'s
-  `oneberth.toml` and `roles.toml`, with a secret made at the first writing and kept after.
-- **The upload of every pack's flows**, as `m3-ci`, after m3-factory's own.
-- **The console**, on `<prefix>m3-console-extensions:<tag>`.
+| file | holds |
+|---|---|
+| `compose.yaml` | the services; `ext-<queue>` for each worker of the packs |
+| `neorc/oneberth.toml`, `neorc/roles.toml` | neorc's callers and roles: m3-factory's, and `worker-<queue>` for each worker, whose role works its queue alone |
+| `test.env` | the secrets of every caller, for the tests alone |
+| `keycloak/realm.json`, `catalog.toml`, `shell.toml` | Keycloak's realm, the lists of "+ Code Task", the shell's rail |
+
+A worker of your own takes four lines in three files: its service in `compose.yaml`, its caller in
+`oneberth.toml`, its role in `roles.toml`, and its secret in `test.env`.
+`tests/test_extensions_example.py` checks that they agree with the folders of `workers/`.
 
 A coding worker there has the stand-in runner `receipt`, as `examples/docker`'s worker has.
 `M3_EXTENSIONS_RUNNER=fabric-openshell` names the agent, with the settings that
 `examples/docker/agent.yaml` gives m3-factory's worker.
 
-A folder that cannot run stops the script with every fault: a queue that no `queues.toml`
-declares, two workers on one queue, a worker without a `build.sh`, a pack's name.
-
 ## A deployment
 
-A deployment runs the packs' images that `build.sh` built and its pipeline pushed, as the overlay
-runs them on one host:
+A deployment runs the packs' images that `build.sh` built and its pipeline pushed, as
+`compose.yaml` runs them on one host:
 
 | on one host | in a deployment |
 |---|---|
 | `ext-<queue>`, on `m3-ext-<queue>` | a worker process per queue, on the same image, with `M3_NEORC_QUEUE`, `NEORC_MANAGER_ADDRESS` and `M3_NEORC_TOKEN_FILE` |
 | `console`, on `m3-console-extensions` | the console, on the same image |
-| a caller and a role per worker, in the overlay's `oneberth.toml` and `roles.toml` | the same, in the neorc deployment's |
-| `extensions-upload` | `neorc flows upload <pack>/flows` for each pack, in CI, as `m3-ci` |
+| a caller and a role per worker, in `neorc/oneberth.toml` and `neorc/roles.toml` | the same, in the neorc deployment's |
+| `flows-upload` | `neorc flows upload <pack>/flows` for each pack, in CI, as `m3-ci` |
 | the stand-in runner | `M3_RUNNER` and the settings of the agent, as for m3-factory's worker |
 
 ## Open
