@@ -101,3 +101,14 @@ def test_the_code_task_screen_keeps_its_hooks_for_a_browser_test() -> None:
     assert "data-run-id=" in script
     assert '<a href="#/code-task" data-top="code-task">' in index
     assert "+ Code Task</a>" in index
+
+
+def test_my_runs_is_on_the_menu_and_keeps_its_hooks_for_a_browser_test() -> None:
+    """README.md, "Screens": the menu's entry, the list of the runs, and each run's row."""
+    script = (STATIC / "app.js").read_text()
+    index = (STATIC / "index.html").read_text()
+
+    assert '<a href="#/my-runs" data-top="my-runs">' in index
+    assert "My Runs</a>" in index
+    assert 'data-testid="my-runs"' in script
+    assert '<tr data-run-id="' in script

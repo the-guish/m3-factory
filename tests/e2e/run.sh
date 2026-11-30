@@ -1,9 +1,10 @@
 #!/bin/sh
 # The journey of a code task through the images: a person starts one with the console's
 # "+ Code Task", the console starts a run of the neorc flow m3_code_task on neorc's manager,
-# and the neorc worker runs the run's one task. It runs the Compose project of the tests: neorc's
-# manager and scheduler, the upload of the flows, the neorc worker with the receipt runner, and
-# the console. The journey runs without Keycloak: neorc's callers need no identity provider.
+# and the neorc worker runs the run's one task. My Runs then lists the run. It runs the Compose
+# project of the tests: neorc's manager and scheduler, the upload of the flows, the neorc worker
+# with the receipt runner, and the console. The journey runs without Keycloak: neorc's callers
+# need no identity provider.
 #
 #     tests/e2e/run.sh
 #
@@ -158,6 +159,26 @@ run=$(start_code_task)
 printf 'the console started the run %s\n' "$run"
 run_succeeds "$run"
 worker_received "$run"
+
+step "My Runs lists the run, under the starter that neorc's manager records"
+# Nobody signs in to this console: its caller m3-console started the run, and stands for whoever
+# asks.
+answer=$(curl --silent --show-error --fail --max-time 30 "$manager/neorc/runs/$run" \
+    --header "Authorization: Bearer $scheduler")
+case $answer in
+*'"started_by":{"kind":"service","id":"m3-console"'*) ;;
+*) fail "the manager records another starter of the run $run: $answer" ;;
+esac
+listed=$(curl --silent --show-error --fail --max-time 30 "$console/api/my-runs")
+case $listed in
+*'"starter":{"kind":"service","id":"m3-console"}'*"\"id\":\"$run\""*'"status":"succeeded"'*) ;;
+*) fail "GET /api/my-runs lists no succeeded run $run of m3-console: $listed" ;;
+esac
+active=$(curl --silent --show-error --fail --max-time 30 "$console/api/my-runs?status=active")
+case $active in
+*"\"id\":\"$run\""*) fail "GET /api/my-runs?status=active lists the ended run $run: $active" ;;
+esac
+printf 'GET /api/my-runs: the run %s, succeeded, started by m3-console\n' "$run"
 
 step "a run outlives the manager's restart: its database holds it"
 compose stop worker >/dev/null 2>&1

@@ -1,9 +1,10 @@
 """A person's journey in the console, in a real browser.
 
 The person starts a code task on the "+ Code Task" screen, from the console's lists, and the
-neorc worker runs it. The person then opens the run in neorc's UI, and signs in at the Keycloak
-of the tests as ada. tests/browser/run.sh starts the Compose project, and runs this file with
-the console's address, and the manager's address and a secret that reads runs:
+neorc worker runs it. The person finds the run in My Runs, opens it in neorc's UI from there, and
+signs in at the Keycloak of the tests as ada. tests/browser/run.sh starts the Compose project,
+and runs this file with the console's address, and the manager's address and a secret that reads
+runs:
 
     M3_NEORC_URL=http://127.0.0.1:8420 M3_NEORC_TOKEN=... \
         uv run pytest tests/browser/browser_journey.py --base-url http://127.0.0.1:28081
@@ -62,7 +63,21 @@ def test_a_person_starts_a_code_task_and_the_worker_runs_it(page: Page) -> None:
     assert run["inputs"]["model"] == "claude-sonnet-5-5"
     assert run["output"] == "received"
 
-    # The link opens the run in neorc's UI, in a new tab. Signed in as ada, the person sees it.
+    # My Runs lists the run as neorc records it. Nobody signs in to this console, so its caller
+    # at neorc started the run.
+    assert run["started_by"] == {"kind": "service", "id": "m3-console", "name": "m3-console"}
+    started.get_by_role("link", name="See My Runs").click()
+    expect(page).to_have_url(re.compile(r"/ui/#/my-runs$"))
+    expect(page.locator("#my-runs-whose")).to_contain_text("started as m3-console")
+    mine = page.get_by_test_id("my-runs").locator(f'tr[data-run-id="{run_id}"]')
+    expect(mine).to_contain_text("m3_code_task")
+    expect(mine).to_contain_text("acme/web Add a health endpoint at /healthz, with a test.")
+    expect(mine.locator(".badge")).to_have_text("succeeded")
+    assert errors == []
+
+    # The run's link opens it in neorc's UI, in a new tab. Signed in as ada, the person sees it.
+    link = mine.get_by_role("link", name=f"Open the run {run_id} in neorc")
+    expect(link).to_have_attribute("href", re.compile(f"/ui/#/runs/{run_id}$"))
     with page.context.expect_page() as opened:
         link.click()
     neorc = opened.value

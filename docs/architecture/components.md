@@ -52,9 +52,10 @@ person ──► console ──start a run──► neorc's manager ◄── ne
   sends a secret of its own. [components/worker-neorc/README.md](../../components/worker-neorc/README.md)
   lists what a neorc deployment holds for m3-factory ("What m3-factory needs of a neorc
   deployment").
-- The console starts a run as the caller `m3-console`, with `neorc/runs:start`. It reads the
-  queues and their tasks with `neorc/queues:read` and `neorc/runs:read`. A person follows a run
-  in neorc's UI.
+- The console starts a run as the caller `m3-console`, with `neorc/runs:start`, and names the
+  person signed in. neorc records that person as the run's starter. The console reads the queues,
+  their tasks and the runs with `neorc/queues:read` and `neorc/runs:read`. A person finds their
+  runs in the console's My Runs, and follows a run in neorc's UI.
 - `neorc flows upload components/worker-neorc/flows`, as the caller `m3-ci`, declares the queue
   and uploads the flow. A new version cancels the flow's active runs, as neorc does for any flow.
 - The neorc worker calls as `m3-worker`, with `neorc/queues/m3-code:work`.
@@ -537,7 +538,8 @@ the tasks, and each task's result and logs.
 - `M3_FACTORY_CONSOLE_NEORC_URL` holds the manager's address, and
   `M3_FACTORY_CONSOLE_NEORC_TOKEN_FILE` names the file with the secret of the console's neorc
   caller. `M3_FACTORY_CONSOLE_ACCESS_FILE` signs people in with oneberth-access.
-- Queues and Tasks read neorc's queues and tasks. Workers stays empty. [components/console/README.md](../../components/console/README.md)
+- My Runs lists the runs that neorc records as started by the person signed in. Queues and Tasks
+  read neorc's queues and tasks. Workers stays empty. [components/console/README.md](../../components/console/README.md)
   lists them.
 
 ## Folders
