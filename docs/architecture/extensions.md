@@ -352,10 +352,9 @@ A worker of your own takes four lines in three files: its service in `compose.ya
 `tests/test_extensions_example.py` checks that they agree with the folders of `workers/`.
 
 The code worker there has the stand-in runner `receipt` as its default, and sec-triage's runners
-ask the stand-in agent. `M3_EXTENSIONS_RUNNER=fabric-openshell` and
-`M3_EXTENSIONS_AGENT=fabric-openshell` name the real agent, with the settings that
-`examples/docker/agent.yaml` gives m3-factory's worker, and the pull requests' repositories in
-them.
+ask the stand-in agent. `examples/extensions/agent.yaml`, on top of the Compose file, names the
+real agent for both. It takes `examples/docker`'s gateway, sandbox and worker's settings, with the
+pull requests' repositories in them.
 
 ## A deployment
 
