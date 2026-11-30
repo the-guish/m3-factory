@@ -12,6 +12,7 @@ members = [
     "m3-core",
     "m3-cred-authz",
     "m3-worker",
+    "m3-worker-basic",
     "m3-worker-neorc",
 ]
 
@@ -21,6 +22,7 @@ dev = [
     { name = "m3-core", editable = "components/core" },
     { name = "m3-cred-authz", editable = "components/cred-authz" },
     { name = "m3-worker", editable = "components/worker" },
+    { name = "m3-worker-basic", editable = "components/worker-basic" },
     { name = "m3-worker-neorc", editable = "components/worker-neorc" },
     { name = "mypy", specifier = ">=1.13" },
     { name = "pytest", specifier = ">=8" },
@@ -727,12 +729,28 @@ requires-dist = [
 ]
 
 [[package]]
+name = "m3-worker-basic"
+version = "0.1.0"
+source = { editable = "components/worker-basic" }
+dependencies = [
+    { name = "neorc", extra = ["http"] },
+    { name = "neorc-core" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "neorc", extras = ["http"], git = "https://github.com/open-shipyard/neorc?subdirectory=python%2Fneorc&rev=dda1bcb2c1fa40b4f8f8eb8fab134252e545e93c" },
+    { name = "neorc-core", git = "https://github.com/open-shipyard/neorc?subdirectory=python%2Fneorc-core&rev=dda1bcb2c1fa40b4f8f8eb8fab134252e545e93c" },
+]
+
+[[package]]
 name = "m3-worker-neorc"
 version = "0.1.0"
 source = { editable = "components/worker-neorc" }
 dependencies = [
     { name = "m3-core" },
     { name = "m3-worker" },
+    { name = "m3-worker-basic" },
     { name = "neorc", extra = ["http"] },
     { name = "neorc-core" },
 ]
@@ -741,6 +759,7 @@ dependencies = [
 requires-dist = [
     { name = "m3-core", editable = "components/core" },
     { name = "m3-worker", editable = "components/worker" },
+    { name = "m3-worker-basic", editable = "components/worker-basic" },
     { name = "neorc", extras = ["http"], git = "https://github.com/open-shipyard/neorc?subdirectory=python%2Fneorc&rev=dda1bcb2c1fa40b4f8f8eb8fab134252e545e93c" },
     { name = "neorc-core", git = "https://github.com/open-shipyard/neorc?subdirectory=python%2Fneorc-core&rev=dda1bcb2c1fa40b4f8f8eb8fab134252e545e93c" },
 ]

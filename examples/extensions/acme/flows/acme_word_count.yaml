@@ -1,0 +1,16 @@
+# The words and the lines of a text. One task, on the queue acme-tools, whose worker runs the
+# executable workers/acme-tools/executables/word-count. The screen "Word count" starts its runs.
+name: acme_word_count
+version: 1.0.0
+
+inputs:
+  text: string
+
+output: tasks.count
+
+steps:
+  count:
+    queue: acme-tools
+    handler: executables/word-count
+    params:
+      text: inputs.text

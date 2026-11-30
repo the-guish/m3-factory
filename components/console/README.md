@@ -21,6 +21,9 @@ needs of a neorc deployment"). The person in front of the console signs in nowhe
 | `GET /api/code-task/options` | the lists of values of "+ Code Task": `repositories` with their `branches`, `agents` with their `efforts` and `models`, and `time_limits` in minutes |
 | `POST /api/code-tasks` | takes a code task, checks each value against the lists, and starts a run of the neorc flow `m3_code_task`; answers `201` with `run_id`, `status`, `deadline`, `branch` and `run_url` |
 | `GET /api/config` | whether a neorc manager is configured, and whether the lists hold a repository and an agent |
+| `GET /api/extensions` | the screens of the extensions' packs: each with its `module`, its `styles` and the `flows` it may start |
+| `POST /api/flows/{flow}/runs` | takes `{"inputs": {...}}`, and starts a run of a flow that a screen names; `404` for any other flow; answers `201` with `run_id`, `status` and `run_url` |
+| `GET /extensions/<pack>/...` | the compiled files of a pack's screens |
 | `GET /health` | `200` while the service answers |
 | `GET /api/openapi.json` | the API's spec |
 
@@ -128,6 +131,7 @@ The service serves the UI the way neorc's manager serves its own.
 | `M3_FACTORY_CONSOLE_UI_DIR` | another folder of the UI to serve, in place of the package's |
 | `M3_FACTORY_CONSOLE_ALLOWED_HOSTS` | the host names the console answers to, split by commas: `localhost`, `127.0.0.1` and `::1` by default, or `*` for any. A port is dropped: `console.example:8443` allows `console.example` |
 | `M3_FACTORY_CONSOLE_HOST`, `M3_FACTORY_CONSOLE_PORT` | where the service listens: `127.0.0.1` and `8081` by default |
+| `M3_FACTORY_CONSOLE_EXTENSIONS_DIR` | the folder of the extensions' compiled screens, one folder per pack; `/app/extensions` in the image ([docs/architecture/extensions.md](../../docs/architecture/extensions.md), "Screens") |
 
 - The manager's address and the secret's file go together. One without the other stops the service
   at start, naming the fix.

@@ -131,7 +131,8 @@ async def count_words(run_id: str, text: str, deadline: datetime) -> Any:
 - `run_task` returns the runner's result, which is the neorc task's result. The runner's error
   raises `RunFailedError`, or the error that `failed` names, and fails the neorc task.
 - A name that loads no runner fails the task, and the next task that names it tries again.
-- `examples/custom-runner/` holds the whole of it: a runner, a flow, its handler and its image.
+- `examples/extensions/acme/workers/acme-coder/` holds the whole of it: a runner, a handler and
+  the image; its flow is in `examples/extensions/acme/flows/` ([extensions.md](extensions.md)).
 
 ### What a runner of your own leaves out
 
@@ -183,6 +184,7 @@ A Redis adapter follows the same steps, with a Redis list or stream in place of 
 |---|---|---|
 | `m3-core` | the models (`Task`, `Lease`, `Outcome`), the ports, the adapter loader, `runner` | `components/core/` |
 | `m3-worker` | the runners `fabric-openshell` and `receipt`, and the worker's own loop | `components/worker/` |
+| `m3-worker-basic` | the command `m3-worker-basic`: neorc's worker, with no agent | `components/worker-basic/` |
 | `m3-worker-neorc` | the code task of neorc's flow, `run_task` for other flows, the command `m3-worker-neorc` | `components/worker-neorc/` |
 | `m3-console` | the console, with "+ Code Task" | `components/console/` |
 | `m3-cred-authz` | `cred-authz`, with `file` | `components/cred-authz/` |
@@ -218,6 +220,7 @@ Each adapter registers under an entry-point group of its port:
 |---|---|---|
 | `m3-worker` | a Python base image | `m3-core`, `m3-worker`, NeMo Fabric's SDK with its OpenShell provider, OpenShell's SDK |
 | `m3-worker-neorc` | `m3-worker` | `m3-worker-neorc`, `neorc` with its HTTP client, and the code location of the handlers |
+| `m3-worker-basic` | a Python base image | `m3-worker-basic`, `neorc` with its HTTP client, and an empty code location, for the extensions' workers |
 | `m3-sandbox` | a Python base image | Fabric's runtime server, the three harnesses with their Fabric adapters, git and curl |
 | `m3-console` | a Python base image | `m3-core`, `m3-console` |
 | `m3-cred-authz` | a Python base image | `m3-core`, `m3-cred-authz` |

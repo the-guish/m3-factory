@@ -7,6 +7,7 @@ members = [
     "components/core",
     "components/cred-authz",
     "components/worker",
+    "components/worker-basic",
     "components/worker-neorc",
 ]
 
@@ -15,6 +16,7 @@ m3-console = { workspace = true }
 m3-core = { workspace = true }
 m3-cred-authz = { workspace = true }
 m3-worker = { workspace = true }
+m3-worker-basic = { workspace = true }
 m3-worker-neorc = { workspace = true }
 # neorc runs the tasks of m3-factory: its manager holds the flows and their runs, and its worker
 # runs the handlers of components/worker-neorc/. neorc is not on PyPI, so uv builds it from a
@@ -29,6 +31,7 @@ dev = [
     "m3-core",
     "m3-cred-authz",
     "m3-worker",
+    "m3-worker-basic",
     "m3-worker-neorc",
     "mypy>=1.13",
     "pytest>=8",
@@ -53,8 +56,8 @@ files = [
     "components/*/src",
     "components/*/tests",
     "components/worker-neorc/neorc-code",
-    "examples/custom-runner/neorc-code",
-    "examples/custom-runner/runners",
+    "examples/extensions/acme/workers/acme-coder/neorc-code",
+    "examples/extensions/acme/workers/acme-coder/runners",
     "tests",
 ]
 mypy_path = "tests/support"
@@ -71,6 +74,7 @@ testpaths = [
     "components/core/tests",
     "components/cred-authz/tests",
     "components/worker/tests",
+    "components/worker-basic/tests",
     "components/worker-neorc/tests",
     "tests",
 ]

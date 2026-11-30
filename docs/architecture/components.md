@@ -6,6 +6,7 @@ neorc. A component in Python uses Python 3.12 and `uv`.
 | component | folder | language | role |
 |---|---|---|---|
 | worker | `components/worker/`, `components/worker-neorc/` | Python | runs a task with NeMo Fabric, in an OpenShell sandbox that it keeps; the neorc worker runs it as a neorc task |
+| basic worker | `components/worker-basic/` | Python | neorc's worker without an agent: the base image of the extensions' workers ([extensions.md](extensions.md)) |
 | sandbox | `components/sandbox/` | a Dockerfile alone | the image of a worker's OpenShell sandbox, with the three harnesses |
 | tools | `components/tools/` | Python, FastAPI and MCP | serves operations to the agent, as MCP tools and as an HTTP API |
 | reverse proxy | `components/cred-proxy/`, `components/cred-authz/` | Envoy with Lua; Python for `cred-authz` | adds the credentials to the agent's requests |

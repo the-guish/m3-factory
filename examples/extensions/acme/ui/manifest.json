@@ -1,0 +1,18 @@
+{
+  "screens": [
+    {
+      "id": "word-count",
+      "title": "Word count",
+      "module": "word-count.ts",
+      "flows": ["acme_word_count"],
+      "styles": ["acme.css"]
+    },
+    {
+      "id": "quick-fix",
+      "title": "Quick fix",
+      "module": "quick-fix.ts",
+      "flows": ["acme_code_task"],
+      "styles": ["acme.css"]
+    }
+  ]
+}

@@ -48,7 +48,7 @@ and the run's output. The runner's error fails the neorc task, with the error.
   fails that task, and the next task tries again.
 - A flow of your own has its handler in the code location, which calls `run_task` with the
   runner it names (docs/architecture/ports-and-adapters.md, "A runner of your own";
-  `examples/custom-runner/`). Its queue has a worker of its own, with `M3_NEORC_QUEUE`.
+  docs/architecture/extensions.md). Its queue has a worker of its own, with `M3_NEORC_QUEUE`.
 - neorc's worker runs one task at a time.
 
 ## What m3-factory needs of a neorc deployment
