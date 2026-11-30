@@ -34,10 +34,14 @@ This folder runs alone, with one Compose file: build every image, then run them.
 - **Without an agent**, sec-triage's runners ask `stand-in-agent`, which answers in their schemas:
   a pull request of an odd number touches authentication, and Fable's review blocks it; one of
   an even number goes to Opus, which finds nothing. "+ Code Task" runs on the stand-in `receipt`.
-- **With the agent**, `M3_EXTENSIONS_AGENT=fabric-openshell` asks Claude in the worker's sandbox,
-  and `M3_EXTENSIONS_RUNNER=fabric-openshell` runs "+ Code Task" there. The code worker then takes
-  the settings that `examples/docker/agent.yaml` gives m3-factory's worker, with the pull
-  requests' repositories among its repositories.
+- **With the agent.** `agent.yaml` goes on top of `compose.yaml`. sec-triage's runners then ask
+  Claude in the code worker's OpenShell sandbox, and "+ Code Task" runs there. The gateway, its
+  providers, the sandbox and the worker's settings are `examples/docker`'s. `M3_REPOSITORIES`
+  names the pull requests' repositories, and `../docker/.env` holds `GITHUB_TOKEN` and
+  `CLAUDE_CODE_OAUTH_TOKEN`:
+
+      (cd ../docker && M3_REPOSITORIES=owner/name ./make-sandbox.sh)
+      docker compose -f compose.yaml -f agent.yaml --env-file test.env --env-file ../docker/.env up
 - A change to a pack builds again: `./build.sh`, then `docker compose --env-file test.env up`.
 - `M3_FACTORY_DIR` names the checkout of m3-factory, `../..` by default: `build.sh` builds its
   base images, and the upload of the flows reads m3-factory's own there.
