@@ -9,7 +9,8 @@
 #     GITHUB_TOKEN=...              pushes to the repositories and opens pull requests
 #     CLAUDE_CODE_OAUTH_TOKEN=...   a Claude subscription, from `claude setup-token`
 #
-# Only the gateway holds them. openshell-setup gives each to the gateway as a provider, and the
+# The gateway runs each sandbox on its own Docker daemon, openshell-docker. Only the gateway
+# holds the tokens. openshell-setup gives each to the gateway as a provider, and the
 # sandbox holds placeholders. The gateway swaps a placeholder for its token on the way to
 # GitHub or Anthropic alone: the agent and the worker never see a token.
 
@@ -35,13 +36,61 @@ services:
     volumes:
       - openshell:/var/lib/openshell
 
-  # The OpenShell gateway, with its `docker` compute driver: a sandbox is a container of this
-  # host. The Docker socket gives the gateway root on the host.
+  # The gateway's own Docker daemon, where each sandbox is a container. The gateway holds no
+  # socket of this host. The Docker of this host may also be older than the gateway takes:
+  # Docker 26 refuses the gateway's copies into a container whose user is uid:gid.
+  openshell-docker:
+    image: docker:28-dind
+    privileged: true
+    environment:
+      # The daemon answers on its socket alone, which the gateway and sandbox-image mount.
+      DOCKER_TLS_CERTDIR: ""
+    command: ["dockerd", "--host", "unix:///var/run/docker.sock"]
+    volumes:
+      - openshell-docker:/var/lib/docker
+      # The daemon's socket, for the gateway and sandbox-image.
+      - openshell-docker-run:/var/run
+    ports:
+      # The gateway shares this service's network, so its port is published here. A sandbox's
+      # supervisor runs on the daemon's network, and calls the gateway on this loopback port.
+      - "127.0.0.1:17670:17670"
+    healthcheck:
+      test: ["CMD", "docker", "info"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  # Loads the sandbox image of make-sandbox.sh into the gateway's daemon, under the same id. It
+  # reads the image from this host's Docker, and skips an image that the daemon holds already.
+  sandbox-image:
+    image: docker:28-cli
+    depends_on:
+      openshell-docker:
+        condition: service_healthy
+    environment:
+      M3_SANDBOX_IMAGE: ${M3_SANDBOX_IMAGE:-m3-sandbox}
+    entrypoint: ["sh", "-euc"]
+    command:
+      - |
+        id=$$(docker image inspect --format '{{.Id}}' "$$M3_SANDBOX_IMAGE")
+        if docker --host unix:///daemon/docker.sock image inspect "$$id" >/dev/null 2>&1; then
+            echo "the gateway's daemon holds $$id"
+        else
+            docker save "$$M3_SANDBOX_IMAGE" | docker --host unix:///daemon/docker.sock load
+        fi
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - openshell-docker-run:/daemon
+
+  # The OpenShell gateway, with its `docker` compute driver, on the daemon of openshell-docker.
   openshell-gateway:
     image: ghcr.io/nvidia/openshell/gateway:0.1.2
     depends_on:
       openshell-keys:
         condition: service_completed_successfully
+      sandbox-image:
+        condition: service_completed_successfully
+    network_mode: "service:openshell-docker"
     user: "0"
     # The image's own command names a port, which goes over the configuration's.
     command: ["--bind-address", "0.0.0.0", "--port", "17670"]
@@ -53,13 +102,10 @@ services:
       XDG_STATE_HOME: /var/lib/openshell/state
       HOME: /var/lib/openshell
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
+      # The socket of openshell-docker's daemon, where the driver looks for it.
+      - openshell-docker-run:/var/run
       - openshell:/var/lib/openshell
       - ./openshell/gateway.toml:/etc/openshell/gateway.toml:ro
-    ports:
-      # A sandbox's supervisor runs on the host's network, and calls the gateway on this port
-      # of the host's loopback. So the port is the same on both sides.
-      - "127.0.0.1:17670:17670"
 
   # Imports the two provider profiles, and makes the providers of the tokens of .env.
   openshell-setup:
@@ -70,7 +116,7 @@ services:
     depends_on:
       - openshell-gateway
     environment:
-      M3_GATEWAY_URL: http://openshell-gateway:17670
+      M3_GATEWAY_URL: http://openshell-docker:17670
       M3_PROFILES: /etc/m3/openshell
       GITHUB_TOKEN: ${GITHUB_TOKEN:?pass --env-file .env, with GITHUB_TOKEN}
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?pass --env-file .env, with CLAUDE_CODE_OAUTH_TOKEN}
@@ -80,3 +126,5 @@ services:
 
 volumes:
   openshell:
+  openshell-docker:
+  openshell-docker-run:

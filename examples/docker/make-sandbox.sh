@@ -32,7 +32,8 @@ policy_file = "/etc/m3/openshell/sandbox-policy.yaml"
 repositories = [$listed]
 
 [connection]
-gateway = "http://openshell-gateway:${M3_GATEWAY_PORT:-17670}"
+# The gateway shares the network of its Docker daemon, openshell-docker.
+gateway = "http://openshell-docker:${M3_GATEWAY_PORT:-17670}"
 
 [sandbox]
 # The image $image, by its id.

@@ -36,6 +36,10 @@ answers `received`, and reads no repository.
 
 - `make-sandbox.sh` builds the sandbox image, and writes `worker/settings.toml`. The worker takes
   tasks on the repositories of `M3_REPOSITORIES` alone.
+- The gateway runs its sandboxes on a Docker daemon of its own, `openshell-docker` (Docker in
+  Docker, privileged). `sandbox-image` loads the sandbox image there from this host's Docker.
+  The gateway then holds no socket of this host. Docker 26, as Debian packages it, also refuses
+  the gateway's copies into a container whose user is `uid:gid`.
 - The console lists the repositories that `GITHUB_TOKEN` pushes to. Pick one of
   `M3_REPOSITORIES`, and a model of Claude Code.
 
