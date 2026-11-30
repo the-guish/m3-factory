@@ -50,6 +50,7 @@ The Python packages share one uv workspace, on Python 3.12.
     tests/e2e/run.sh
     tests/proxy/run.sh
     uv run playwright install chromium && tests/browser/run.sh
+    tests/extensions/run.sh
 
 - `uv run pytest` runs the tests of every package, of the console with neorc, and of the flow
   `m3_code_task` on neorc's in-memory cluster. `uv sync` builds neorc from the commit that the
@@ -65,6 +66,11 @@ The Python packages share one uv workspace, on Python 3.12.
   starts a code task on "+ Code Task", and sees the run succeed. The person then signs in to
   neorc's UI as `ada`, at the Keycloak of the tests, and sees the run there. The script takes the
   host's ports 8420 and 8080. A change to the console's UI runs it before it is done.
+- `tests/extensions/run.sh` builds the images with `examples/extensions/build.sh`, runs them with
+  `examples/extensions/compose.yaml`, and checks the pack `sec-triage`: its flow through the code
+  worker's runners and the pack's worker, both reviewers, and its screen in Chromium. A change to
+  `components/worker-basic/`, to the extensions' parts of the console or to
+  `examples/extensions/` runs it before it is done.
 
 CI runs them on every pull request.
 

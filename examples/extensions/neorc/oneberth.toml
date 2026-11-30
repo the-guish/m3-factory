@@ -1,0 +1,44 @@
+# The sign-in of the neorc manager of the tests, as oneberth-access reads it. A secret is the name
+# of an environment variable, and examples/extensions/test.env sets them.
+#
+# The manager's public address is the one Compose publishes on this host.
+public_url = "http://127.0.0.1:8420"
+session_secret_env = "NEORC_SESSION_SECRET"
+
+# The roles, and the callers that hold each: a path relative to this file.
+roles = "roles.toml"
+
+# The origin of oneberth's shell, which shows the manager in a frame under its icon rail.
+shell = "http://127.0.0.1:8000"
+
+# The Keycloak of the tests, with the realm of keycloak/realm.json. The manager and
+# the browser both reach it at this address. The manager asks it only when a person signs in, so
+# the callers need no Keycloak running. A deployment names its own provider.
+[identity_provider]
+issuer = "http://localhost:8080/realms/m3"
+client_id = "neorc"
+client_secret_env = "NEORC_CLIENT_SECRET"
+groups_claim = "groups"
+
+# What the shell shows of the manager: a title, and an icon relative to this file.
+[application]
+title = "neorc"
+icon = "icon.svg"
+
+# The programs that call the manager, each with a secret of its own. Each sends its secret in
+# NEORC_API_TOKEN, or m3-factory's in a file. roles.toml gives each its role.
+[callers.scheduler]
+secret_env = "NEORC_CALLER_SCHEDULER_SECRET"
+
+[callers.m3-ci]
+secret_env = "NEORC_CALLER_M3_CI_SECRET"
+
+[callers.m3-worker]
+secret_env = "NEORC_CALLER_M3_WORKER_SECRET"
+
+[callers.m3-console]
+secret_env = "NEORC_CALLER_M3_CONSOLE_SECRET"
+
+# The worker of each queue of the packs: one caller per worker, whose role works its queue alone.
+[callers.worker-sec-triage-functions]
+secret_env = "NEORC_CALLER_WORKER_SEC_TRIAGE_FUNCTIONS_SECRET"

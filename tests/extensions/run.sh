@@ -1,0 +1,203 @@
+#!/bin/sh
+# The journey of the extensions' packs through the images: examples/extensions, with its pack
+# sec-triage. Its build.sh builds every image, as a deployment would, and its compose.yaml runs
+# them: the code worker with sec-triage's runners, the pack's worker, the upload of every flow,
+# and the console with the pack's screen. The runners ask the stand-in agent. Then, through the
+# console's API:
+#
+# - a pull request that touches security is triaged, and reviewed by sec-review-deep, on Fable;
+# - any other is reviewed by sec-review, on Opus;
+# - the run's output is the report, which the pack's worker wrote;
+# - a runner the code worker does not offer fails the task;
+# - the console starts no flow that a screen does not name;
+#
+# and in Chromium, a person triages a pull request on the screen "Security triage". The journey
+# runs without Keycloak.
+#
+#     tests/extensions/run.sh
+#
+# It needs Docker with Compose, curl, uv, and Playwright's Chromium:
+#
+#     uv sync && uv run playwright install chromium
+#
+# The script's arguments go to pytest. Variables change the run:
+#
+#     M3_NEORC_PORT        the host's port for neorc's manager, 38420 by default
+#     M3_CONSOLE_PORT      the host's port for the console, 38081 by default
+#     M3_KEYCLOAK_PORT     the host's port for Keycloak, 38080 by default
+#     M3_SHELL_PORT        the host's port for oneberth's shell, 38000 by default
+#     M3_BUILD_ARGS        more arguments for `docker build`, as build.sh reads them
+#     M3_E2E_NO_BUILD      1 to run the images already built, under their tags
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+cd "$root"
+
+export M3_NEORC_PORT="${M3_NEORC_PORT:-38420}"
+export M3_CONSOLE_PORT="${M3_CONSOLE_PORT:-38081}"
+export M3_KEYCLOAK_PORT="${M3_KEYCLOAK_PORT:-38080}"
+export M3_SHELL_PORT="${M3_SHELL_PORT:-38000}"
+console="http://127.0.0.1:$M3_CONSOLE_PORT"
+manager="http://127.0.0.1:$M3_NEORC_PORT"
+extensions="$root/examples/extensions"
+
+compose() {
+    docker compose --project-name m3-factory-extensions --project-directory "$extensions" \
+        --env-file "$extensions/test.env" "$@"
+}
+
+step() {
+    printf '\n== %s\n' "$1"
+}
+
+fail() {
+    printf 'FAIL %s\n' "$1" >&2
+    exit 1
+}
+
+finish() {
+    status=$?
+    if [ "$status" -ne 0 ]; then
+        step 'the services said'
+        compose logs --no-color 2>&1 | tail -n 80 || true
+    fi
+    compose down --volumes --timeout 10 >/dev/null 2>&1 || true
+    if [ "$status" -eq 0 ]; then
+        printf '\nPASS the journey of the extensions through the console, neorc and their workers\n'
+    fi
+    exit "$status"
+}
+trap finish EXIT
+
+status_of() {
+    printf '%s\n' "$1" | tail -n 1
+}
+
+body_of() {
+    printf '%s\n' "$1" | sed '$d'
+}
+
+# The console's POST /api/flows/<flow>/runs with these inputs. Prints the body, then the status.
+start_run() {
+    curl --silent --show-error --max-time 30 --request POST "$console/api/flows/$1/runs" \
+        --header 'Content-Type: application/json' --write-out '\n%{http_code}' \
+        --data "{\"inputs\": $2}"
+}
+
+# Starts a run through the console, and prints its id.
+started() {
+    answer=$(start_run "$1" "$2")
+    [ "$(status_of "$answer")" = 201 ] || fail "the console's POST /api/flows/$1/runs answered $answer"
+    body_of "$answer" | sed -n 's/.*"run_id":"\([^"]*\)".*/\1/p'
+}
+
+# Reads the run with the scheduler's secret until it has ended, up to 60 seconds, and prints it.
+ended() {
+    tries=0
+    while :; do
+        answer=$(curl --silent --show-error --max-time 30 "$manager/neorc/runs/$1" \
+            --header "Authorization: Bearer $scheduler" --write-out '\n%{http_code}')
+        [ "$(status_of "$answer")" = 200 ] || fail "GET /neorc/runs/$1 answered $answer"
+        case $(body_of "$answer") in
+        *'"status":"active"'* | *'"status":"pending"'*) ;;
+        *) break ;;
+        esac
+        tries=$((tries + 1))
+        [ "$tries" -lt 60 ] || fail "the run $1 has not ended after 60 seconds: $answer"
+        sleep 1
+    done
+    body_of "$answer"
+}
+
+# The error of the run's one task.
+task_error() {
+    curl --silent --show-error --max-time 30 "$manager/neorc/runs/$1/tasks" \
+        --header "Authorization: Bearer $scheduler"
+}
+
+step "build every image with the packs' build.sh"
+if [ "${M3_E2E_NO_BUILD:-}" != 1 ]; then
+    "$extensions/build.sh"
+fi
+
+# The scheduler's secret reads flows and runs: the journey checks the manager's side with it.
+scheduler=$(sed -n 's/^NEORC_CALLER_SCHEDULER_SECRET=//p' "$extensions/test.env")
+[ -n "$scheduler" ] || fail "examples/extensions/test.env holds no scheduler's secret"
+
+step "start neorc, upload every pack's flows, start the workers and the console"
+compose up --detach --wait --scale keycloak=0
+printf 'the services are up, and the uploads of the flows ended\n'
+
+step "the manager holds sec_triage, on the code worker's queue and the pack's"
+answer=$(curl --silent --show-error "$manager/neorc/flows/sec_triage" \
+    --header "Authorization: Bearer $scheduler" --write-out '\n%{http_code}')
+[ "$(status_of "$answer")" = 200 ] || fail "GET /neorc/flows/sec_triage answered $answer"
+for queue in m3-code sec-triage-functions; do
+    case $(body_of "$answer") in
+    *"\"$queue\""*) ;;
+    *) fail "the flow sec_triage names no queue $queue: $answer" ;;
+    esac
+done
+printf 'the flow sec_triage, on the queues m3-code and sec-triage-functions\n'
+
+step "the console lists sec-triage's screen, and serves its module"
+screens=$(curl --silent --show-error --fail "$console/api/extensions")
+case $screens in
+*'"id":"triage"'*'"flows":["sec_triage"]'*) ;;
+*) fail "the console lists no screen triage of sec_triage: $screens" ;;
+esac
+curl --silent --show-error --fail --output /dev/null "$console/extensions/sec-triage/triage.js" ||
+    fail "the console serves no sec-triage/triage.js"
+printf 'GET /api/extensions: triage, of sec_triage; its module: 200\n'
+
+step 'the console starts no flow that a screen does not name'
+answer=$(start_run m3_code_task '{}')
+[ "$(status_of "$answer")" = 404 ] || fail "m3_code_task through a screen's route got $answer"
+printf 'POST /api/flows/m3_code_task/runs: 404\n'
+
+deadline=$(date -u -d '+30 minutes' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v+30M +%Y-%m-%dT%H:%M:%SZ)
+triage() {
+    printf '{"pull_request": "%s", "deadline": {"$datetime": "%s"}, "triage_runner": "%s"}' \
+        "$1" "$deadline" "${2:-sec-triage}"
+}
+
+step 'a pull request that touches security gets the deep review, on Fable'
+run=$(started sec_triage "$(triage https://github.com/example/web/pull/7)")
+printf 'the console started the run %s\n' "$run"
+answer=$(ended "$run")
+for expected in '"status":"succeeded"' '"touches_security":true' \
+    '"reviewed_by":{"model":"claude-fable-5-2","effort":"xhigh"}' '"verdict":"block"' \
+    'Session token compared in variable time'; do
+    case $answer in
+    *"$expected"*) ;;
+    *) fail "the run $run holds no $expected: $answer" ;;
+    esac
+done
+printf 'the run %s succeeded: touches security, reviewed by claude-fable-5-2 at xhigh, block\n' "$run"
+
+step 'any other pull request gets the review on Opus'
+run=$(started sec_triage "$(triage https://github.com/example/web/pull/8)")
+answer=$(ended "$run")
+for expected in '"status":"succeeded"' '"touches_security":false' \
+    '"reviewed_by":{"model":"claude-opus-5-5","effort":"medium"}' '"verdict":"no_issues"'; do
+    case $answer in
+    *"$expected"*) ;;
+    *) fail "the run $run holds no $expected: $answer" ;;
+    esac
+done
+printf 'the run %s succeeded: touches nothing, reviewed by claude-opus-5-5 at medium\n' "$run"
+
+step "a runner the code worker does not offer fails the task"
+run=$(started sec_triage "$(triage https://github.com/example/web/pull/7 os:system)")
+answer=$(ended "$run")
+case $answer in
+*'"status":"failed"'*) ;;
+*) fail "the run $run did not fail: $answer" ;;
+esac
+task_error "$run" | grep -q 'runner=os:system: this worker offers no such runner' ||
+    fail "the run $run failed without the worker's refusal: $(task_error "$run")"
+printf 'the run %s failed: runner=os:system: this worker offers no such runner\n' "$run"
+
+step 'a person triages a pull request on the screen "Security triage", in Chromium'
+M3_NEORC_TOKEN=$scheduler M3_NEORC_URL=$manager \
+    uv run pytest tests/extensions/browser_extensions.py --base-url "$console" "$@"

@@ -58,3 +58,8 @@ def mount_ui(app: FastAPI, directory: Path, path: str = "/ui") -> None:
     async def root() -> RedirectResponse:
         # Relative, so the redirect holds under a path prefix too.
         return RedirectResponse(f"{path.strip('/')}/", status_code=307)
+
+
+def mount_extensions(app: FastAPI, directory: Path, path: str) -> None:
+    """Serve the extensions' compiled screens in ``directory`` under ``path``."""
+    app.mount(path, _UiFiles(directory=directory), name="extensions")

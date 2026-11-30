@@ -1,0 +1,11 @@
+{
+  "screens": [
+    {
+      "id": "triage",
+      "title": "Security triage",
+      "module": "triage.ts",
+      "flows": ["sec_triage"],
+      "styles": ["sec-triage.css"]
+    }
+  ]
+}

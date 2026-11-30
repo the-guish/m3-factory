@@ -1,0 +1,22 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "m3-worker-basic"
+version = "0.1.0"
+description = "A neorc worker of m3-factory without an agent: executables and Python handlers"
+requires-python = ">=3.12"
+classifiers = ["Private :: Do Not Upload"]
+dependencies = [
+    # neorc's worker command and its HTTP client of the manager. The root pyproject.toml pins
+    # the commit of neorc that uv builds.
+    "neorc[http]",
+    "neorc-core",
+]
+
+[project.scripts]
+m3-worker-basic = "m3_worker_basic.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/m3_worker_basic"]

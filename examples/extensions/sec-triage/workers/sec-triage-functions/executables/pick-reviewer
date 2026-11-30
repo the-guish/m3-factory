@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""The task pick_reviewer of the flow sec_triage: the reviewer that the triage's answer calls for.
+
+A pull request that touches security gets the deep review, on Fable at extra-high effort; any
+other gets the review on Opus at medium effort. The answer is a runner of the code worker's,
+which the flow's next task, review, takes as its runner.
+
+Standard input: {"triage": <the answer of the runner sec-triage>}. Standard output: one JSON
+string, the runner's name.
+"""
+
+import json
+import sys
+
+DEEP = "sec-review-deep"
+STANDARD = "sec-review"
+
+triage = json.load(sys.stdin).get("triage")
+if not isinstance(triage, dict) or not isinstance(triage.get("touches_security"), bool):
+    print("triage: expected the answer of sec-triage, with touches_security", file=sys.stderr)
+    sys.exit(1)
+json.dump(DEEP if triage["touches_security"] else STANDARD, sys.stdout)

@@ -4,7 +4,7 @@
 # One task, on the queue m3-code, which the neorc worker of components/worker-neorc/ serves.
 # Its handler is m3_tasks:code_task, in that worker's code location, neorc-code/.
 name: m3_code_task
-version: 1.0.0
+version: 1.1.0
 
 inputs:
   repository: string
@@ -18,6 +18,9 @@ inputs:
   model: string
   # When the run ends, whatever the agent has done. The drafts take the last minute.
   deadline: datetime
+  # The runner of the task: one of the worker's, such as fabric-openshell or a runner of a code
+  # worker of one's own; "" for the worker's default, M3_RUNNER.
+  runner: string
 
 output: tasks.code_task
 
@@ -36,3 +39,4 @@ steps:
       model_provider: inputs.model_provider
       model: inputs.model
       deadline: inputs.deadline
+      runner: inputs.runner

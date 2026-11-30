@@ -67,3 +67,34 @@ def test_a_refusal_shows_the_start_of_a_long_answer_alone() -> None:
     with pytest.raises(AnswerRefusedError) as refused:
         read("x" * 500, summary=False)
     assert str(refused.value) == f'it is no JSON. It began: "{"x" * 200}…"'
+
+
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "touches_security": {"type": "boolean"},
+        "areas": {"type": "array", "items": {"enum": ["authentication", "roles"]}},
+    },
+    "required": ["touches_security", "areas"],
+    "additionalProperties": False,
+}
+
+
+def test_an_answer_that_fits_its_schema_is_taken() -> None:
+    answer = read('{"touches_security": true, "areas": ["roles"]}', summary=False, schema=SCHEMA)
+    assert answer == {"touches_security": True, "areas": ["roles"]}
+
+
+@pytest.mark.parametrize(
+    ("text", "refusal"),
+    [
+        ('{"touches_security": "yes", "areas": []}', "touches_security: 'yes' is not of type"),
+        ('{"touches_security": true}', "the object: 'areas' is a required property"),
+        ('{"touches_security": true, "areas": ["dns"]}', "areas.0: 'dns' is not one of"),
+        ('{"touches_security": true, "areas": [], "x": 1}', "Additional properties"),
+    ],
+)
+def test_an_answer_off_its_schema_is_refused_with_where(text: str, refusal: str) -> None:
+    with pytest.raises(AnswerRefusedError, match="it does not fit the schema: ") as refused:
+        read(text, summary=False, schema=SCHEMA)
+    assert refusal in str(refused.value)

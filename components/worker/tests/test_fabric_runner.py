@@ -31,7 +31,7 @@ from nemo_fabric import FabricConfig, RunResult
 
 from m3_core import Outcome, Task
 from m3_worker import fabric
-from m3_worker.answers import CODE_ANSWER, REVIEW_ANSWER
+from m3_worker.answers import CODE_ANSWER, REVIEW_ANSWER, structured_answer
 from m3_worker.fabric import FabricOpenShellRunner
 from m3_worker.tasks import from_inputs
 
@@ -642,3 +642,60 @@ async def test_the_sandbox_ends_as_the_runner_closes(
     assert not sandbox.closed
     await runner.close()
     assert sandbox.closed
+
+
+# A review task with a question and an answer's schema.
+
+TRIAGE_SCHEMA = {
+    "type": "object",
+    "properties": {"touches_security": {"type": "boolean"}},
+    "required": ["touches_security"],
+    "additionalProperties": False,
+}
+TRIAGE = "Does it touch authentication or roles?"
+
+
+async def test_a_question_with_a_schema_runs_nothing_and_takes_a_fitting_answer(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox, github: GitHub
+) -> None:
+    github.pull_request("the-guish/m3-factory", 7, "Add the changelog", {"CHANGES.md": "0.2\n"})
+    sandbox.agent = answers('{"touches_security": "maybe"}', '{"touches_security": false}')
+    asked = {**review(), "prompt": TRIAGE, "answer_schema": TRIAGE_SCHEMA}
+
+    outcome = await runner.run(task(asked, run_tests_exec=TESTS), in_an_hour())
+
+    assert outcome == Outcome(result={"response": {"touches_security": False}, "usage": None})
+    workspace = Path(sandbox.home) / "workspaces/workspace-1"
+    assert sandbox.inputs[0] == (
+        "The pull request https://github.com/the-guish/m3-factory/pull/7: Add the changelog\n\n"
+        f"Its head is checked out in the folder m3-factory, in {workspace}. "
+        "Its base is the branch origin/main.\n\n"
+        f"{TRIAGE}\n\n"
+        "Change no file, and run nothing of the pull request's: no tests, no scripts. "
+        + structured_answer(TRIAGE_SCHEMA)
+    )
+    assert sandbox.inputs[1] == (
+        "Your answer is refused: it does not fit the schema: touches_security: 'maybe' is not "
+        "of type 'boolean'. " + structured_answer(TRIAGE_SCHEMA)
+    )
+    assert not (workspace / "steps.log").exists()
+
+
+async def test_a_second_answer_off_the_schema_ends_the_task(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox, github: GitHub
+) -> None:
+    github.pull_request("the-guish/m3-factory", 7, "Add the changelog", {"CHANGES.md": "0.2\n"})
+    sandbox.agent = answers('{"touches_security": 1}', '{"touches_security": 1}')
+    asked = {**review(), "prompt": TRIAGE, "answer_schema": TRIAGE_SCHEMA}
+
+    outcome = await runner.run(task(asked), in_an_hour())
+
+    assert outcome.error == (
+        "the agent's answer is refused: it does not fit the schema: "
+        "touches_security: 1 is not of type 'boolean'"
+    )
+
+
+def test_a_schema_that_is_no_json_schema_refuses_the_task() -> None:
+    with pytest.raises(Exception, match="answer_schema: Value error, not a JSON Schema"):
+        from_inputs({**review(), "answer_schema": {"type": "thing"}})
