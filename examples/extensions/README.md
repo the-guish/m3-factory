@@ -25,7 +25,7 @@ This folder runs alone, with one Compose file: build every image, then run them.
 
 | address | what |
 |---|---|
-| `http://127.0.0.1:8081/ui/#/x/sec-triage/triage` | the screen "Security triage" |
+| `http://127.0.0.1:8081/ui/#/x/sec-triage/triage` | the screen "Security triage"; sign in as `ada`, password `ada` |
 | `http://127.0.0.1:8420` | neorc's manager and its UI, with each run's report; sign in as `ada`, password `ada` |
 | `http://127.0.0.1:8000` | oneberth's shell, over both |
 

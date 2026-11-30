@@ -1,8 +1,27 @@
-import { me } from "./data.js";
-
 // neorc's statuses of a task, in the order of its life.
 const STATES = ["pending", "received", "running", "succeeded", "failed"];
 const view = document.getElementById("view");
+
+// Who is signed in, from oneberth-access's GET /auth/session: null for nobody. Without
+// oneberth-access the console has no sign-in, and `signInOn` is false.
+let me = null, signInOn = false, signIn = null, signOut = null;
+
+async function whoAmI() {
+  try { signInOn = (await api("config")).sign_in === true; } catch (e) { signInOn = false; }
+  if (!signInOn) return;
+  const helper = await import(String(new URL("../auth/oneberth.js", location.href)));
+  ({ signIn, signOut } = helper);
+  const { principal } = await helper.session();
+  me = principal && { name: principal.name, email: principal.email ?? "", role: principal.roles.join(", ") };
+}
+
+function signInScreen() {
+  view.innerHTML = `
+    <header class="page"><h1>Sign in</h1></header>
+    <p class="muted">Sign in to see the queues and the tasks, and to start code tasks.</p>
+    <p><button class="btn" id="sign-in">Sign in</button></p>`;
+  view.querySelector("#sign-in").onclick = () => signIn();
+}
 
 // neorc's queues and tasks, through the console's API. neorc reports no workers yet.
 let queues = [], tasks = [], byId = {}, loadError = "", loaded = false;
@@ -39,9 +58,9 @@ export const THEMES = {
 };
 export const DEFAULT_THEME = "clean";
 
-// A person's preferences. The real console stores them on the server, per user; the mock keeps
-// them in this browser under the user's id. index.html reads the same key before the first paint.
-const PREFS_KEY = `m3-prefs:${me.id}`;
+// A person's preferences, kept in this browser. theme-boot.js reads the same key before the
+// first paint.
+const PREFS_KEY = "m3-prefs";
 function loadPrefs() {
   try { return JSON.parse(localStorage.getItem(PREFS_KEY)) || {}; } catch (e) { return {}; }
 }
@@ -401,6 +420,11 @@ async function api(path, init) {
   const text = await res.text().catch(() => "");
   let body = {};
   try { body = JSON.parse(text); } catch (e) {}
+  if (res.status === 401 && signInOn && me) {
+    me = null;
+    profileMenu();
+    signInScreen();
+  }
   if (!res.ok) {
     throw Object.assign(new Error(problem(body?.detail) || `The console answered ${res.status}.`), { status: res.status, detail: body?.detail });
   }
@@ -692,13 +716,13 @@ function preferencesScreen() {
 
   view.innerHTML = `
     <header class="page"><h1>Preferences</h1></header>
-    <section class="card profile-card">
+    ${me ? `<section class="card profile-card">
       <span class="avatar lg">${initials(me.name)}</span>
-      <div><div class="pname">${esc(me.name)}</div><div class="muted">${esc(me.email)} · ${esc(me.role)}</div></div>
-    </section>
+      <div><div class="pname">${esc(me.name)}</div><div class="muted">${[me.email, me.role].filter(Boolean).map(esc).join(" · ")}</div></div>
+    </section>` : ""}
     <section class="card">
       <h2>Theme</h2>
-      <p class="muted small">Your theme applies to you alone, on every device you sign in from.</p>
+      <p class="muted small">Your theme applies in this browser.</p>
       <div class="tchoices" role="radiogroup" aria-label="Theme">${cards}</div>
     </section>`;
 
@@ -717,6 +741,13 @@ const initials = (name) => name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("
 
 function profileMenu() {
   const box = document.getElementById("profile");
+  if (!me) {
+    box.innerHTML = signInOn
+      ? '<button class="btn ghost" data-signin>Sign in</button>'
+      : '<span class="muted small">Sign-in is off: anyone who reaches the console uses it.</span>';
+    box.querySelector("[data-signin]")?.addEventListener("click", () => signIn());
+    return;
+  }
   box.innerHTML = `
     <button class="profile" aria-haspopup="menu" aria-expanded="false">
       <span class="avatar">${initials(me.name)}</span>
@@ -733,7 +764,7 @@ function profileMenu() {
   btn.onclick = (e) => { e.stopPropagation(); set(menu.hidden); if (!menu.hidden) menu.querySelector("a").focus(); };
   menu.onclick = (e) => e.stopPropagation();
   menu.querySelector("a").onclick = () => set(false);
-  menu.querySelector("[data-signout]").onclick = () => { set(false); toast("Mock: signs out."); };
+  menu.querySelector("[data-signout]").onclick = () => { set(false); signOut().catch((e) => toast(e.message)); };
   document.addEventListener("click", () => set(false));
   document.addEventListener("keydown", (e) => e.key === "Escape" && !menu.hidden && (set(false), btn.focus()));
 }
@@ -842,6 +873,10 @@ function route() {
   const section = top === "x" ? `x/${id}/${part}` : top || "queues";
   document.querySelectorAll(".nav a").forEach((a) => a.classList.toggle("on", a.dataset.top === section));
   document.querySelector(".profile")?.classList.toggle("on", section === "preferences");
+  if (signInOn && !me) {
+    signInScreen();
+    return;
+  }
   if (top === "tasks" && id) taskScreen(id);
   else if (top === "tasks") listScreen(tasksScreen);
   else if (top === "code-task") codeTaskScreen();
@@ -869,9 +904,11 @@ view.addEventListener("click", (e) => {
   if (row && !e.target.closest("a, button")) location.hash = row.dataset.href;
 });
 
+// Who is signed in first: the screens and their data need it.
+await whoAmI();
 profileMenu();
 // The screens come after the first paint: the console works without them.
-api("extensions").then(
+(signInOn && !me ? Promise.reject(new Error("nobody is signed in")) : api("extensions")).then(
   (r) => {
     extensionScreens = Array.isArray(r.screens) ? r.screens : [];
     extensionNav();

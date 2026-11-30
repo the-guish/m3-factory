@@ -178,6 +178,7 @@ async def test_without_a_manager_a_code_task_answers_503() -> None:
             "neorc_configured": False,
             "catalog_configured": True,
             "repositories_from": "catalog",
+            "sign_in": False,
         }
         assert response.status_code == 503
         assert "M3_FACTORY_CONSOLE_NEORC_URL" in response.json()["detail"]
@@ -193,6 +194,7 @@ async def test_without_a_catalog_every_value_is_off_the_lists() -> None:
             "neorc_configured": False,
             "catalog_configured": False,
             "repositories_from": "catalog",
+            "sign_in": False,
         }
         assert options.json()["repositories"] == [] and options.json()["agents"] == []
         assert response.status_code == 422
@@ -205,6 +207,7 @@ async def test_the_config_says_a_manager_and_a_catalog_are_there(
         "neorc_configured": True,
         "catalog_configured": True,
         "repositories_from": "catalog",
+        "sign_in": False,
     }
 
 

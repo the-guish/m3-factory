@@ -12,7 +12,7 @@ stays empty: neorc reports no workers yet.
 The service serves the UI and a small API of its own. The UI calls the console's API alone, and the
 console calls neorc's manager over HTTP as one caller, with its secret. The caller's role holds
 `neorc/runs:start`, `neorc/runs:read` and `neorc/queues:read` ([components/worker-neorc/README.md](../worker-neorc/README.md), "What m3-factory
-needs of a neorc deployment"). The person in front of the console signs in nowhere yet.
+needs of a neorc deployment"). People sign in with oneberth-access, when it is configured ("Sign-in").
 
 | method and path | does |
 |---|---|
@@ -93,10 +93,27 @@ label = "Claude Opus 5.5"
   providers. The lists offer a part of that; the worker refuses a task it cannot run.
 - Without the file the lists are empty, and every code task gets `422`.
 
+### Sign-in
+
+`M3_FACTORY_CONSOLE_ACCESS_FILE` names oneberth-access's `oneberth.toml`: the identity provider,
+the session's secret, the roles and the callers. Without it, nobody signs in, and the API answers
+anyone who reaches the console.
+
+- The console serves oneberth-access's `/auth/login`, `/auth/session`, `/auth/logout` and
+  `/auth/oneberth.js`. The UI shows the person of `GET /auth/session`, and signs them in and out.
+- Each route of the API needs a permission. The reads need `m3/console:read`, and the runs need
+  `m3/runs:start`. `GET /api/config` answers anyone, with `sign_in`.
+- A person's groups at the identity provider give their roles, in the roles file.
+- A program calls the API with its caller's secret, as `Authorization: Bearer`. It acts as the
+  caller's system user, with the roles that list the caller.
+- The console calls neorc as its caller `m3-console`. neorc records that caller as the one who
+  started a run.
+- `examples/extensions/console/` holds the files of the tests, with the Keycloak of the tests.
+
 ### Other sites
 
-The console starts runs with its own token, and nobody signs in yet. So other sites must not start
-runs or read the lists through a person's browser.
+The console starts runs with its own token. So other sites must not start runs or read the lists
+through a person's browser.
 
 - A request names one of the console's host names, from `M3_FACTORY_CONSOLE_ALLOWED_HOSTS`, or gets
   `400`. A page whose domain is rebound to the console's address names its own host. `/health`
@@ -136,12 +153,13 @@ The service serves the UI the way neorc's manager serves its own.
 | `M3_FACTORY_CONSOLE_UI_DIR` | another folder of the UI to serve, in place of the package's |
 | `M3_FACTORY_CONSOLE_ALLOWED_HOSTS` | the host names the console answers to, split by commas: `localhost`, `127.0.0.1` and `::1` by default, or `*` for any. A port is dropped: `console.example:8443` allows `console.example` |
 | `M3_FACTORY_CONSOLE_HOST`, `M3_FACTORY_CONSOLE_PORT` | where the service listens: `127.0.0.1` and `8081` by default |
+| `M3_FACTORY_CONSOLE_ACCESS_FILE` | oneberth-access's `oneberth.toml`; without it, nobody signs in ("Sign-in") |
 | `M3_FACTORY_CONSOLE_EXTENSIONS_DIR` | the folder of the extensions' compiled screens, one folder per pack; `/app/extensions` in the image ([docs/architecture/extensions.md](../../docs/architecture/extensions.md), "Screens") |
 
 - The manager's address and the secret's file go together. One without the other stops the service
   at start, naming the fix.
 - Without both, the console serves its UI, and `POST /api/code-tasks` answers `503`.
-- The console listens on this host alone by default, since nobody signs in yet. The image listens
+- The console listens on this host alone by default. The image listens
   on every interface of its container, and its network is the fence.
 - A console behind another name, such as a load balancer's, adds that name to
   `M3_FACTORY_CONSOLE_ALLOWED_HOSTS`.
@@ -247,15 +265,14 @@ reads real data.
   on each claim and heartbeat, or a registry.
 - **Worker resources.** A heartbeat carries no CPU or memory. The Workers screen needs them on the
   heartbeat, or from the platform's metrics, such as the Kubernetes metrics API.
-- **Users.** The profile, a code task started as a person, and preferences saved per user need
-  users, through a sign-in, and a store for their preferences. neorc records who started a run:
-  a person's sign-in in the console would let it start runs as that person.
+- **Runs as the person.** The console starts runs as its caller `m3-console`. oneberth-access's
+  calls for a user would let neorc record the person who signed in.
+- **Preferences per user.** The theme is kept in the browser. A store would keep it per person.
 - **Logs.** The worker, the sandbox and `cred-proxy` each log elsewhere. The console needs one
   place that holds them per task, such as a log store queried by task id.
 - **Branches from GitHub.** The lists name each repository's branches. Reading them from GitHub
   would keep them current, through `cred-proxy` and a token that reads.
 - **More kinds of task.** "+ Code Task" starts the flow `m3_code_task` alone. A review task, and
   the flows of several tasks, each take a flow and a screen.
-- **Sign-in.** The console has no authentication: anyone who reaches it starts runs with its
-  token. It listens on this host alone, and other sites can neither start runs nor read through a
-  browser; on a network it stays private until people sign in.
+- **Sign-in in examples/docker.** The console of `examples/docker` runs without sign-in, for the
+  e2e and browser journeys.

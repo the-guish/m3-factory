@@ -1,0 +1,29 @@
+# The sign-in of the console of the tests, as oneberth-access reads it. A secret is the name of an
+# environment variable, and test.env sets them.
+#
+# The console's public address is the one Compose publishes on this host.
+public_url = "http://127.0.0.1:8081"
+session_secret_env = "M3_CONSOLE_SESSION_SECRET"
+
+# The roles, and the callers that hold each: a path relative to this file.
+roles = "roles.toml"
+
+# The origin of oneberth's shell, which shows the console in a frame under its icon rail.
+shell = "http://127.0.0.1:8000"
+
+# The Keycloak of the tests, with the realm of keycloak/realm.json. The console shares the
+# manager's network, so the console and the browser both reach Keycloak at this address.
+[identity_provider]
+issuer = "http://localhost:8080/realms/m3"
+client_id = "m3-console"
+client_secret_env = "M3_CONSOLE_CLIENT_SECRET"
+groups_claim = "groups"
+
+# What the shell shows of the console: a title, and an icon relative to this file.
+[application]
+title = "m3-factory"
+icon = "icon.svg"
+
+# The journey's calls to the console's API, with tests/extensions/run.sh's secret.
+[callers.m3-tests]
+secret_env = "M3_CONSOLE_CALLER_M3_TESTS_SECRET"
