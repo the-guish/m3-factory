@@ -1,19 +1,24 @@
 # Licensing
 
-## Now: all rights reserved
+## Now: Apache-2.0
 
-Luis Castro writes every line and holds all the copyright. LICENSE reserves every right, and the
-project takes no outside contributions.
+m3-factory is under the Apache License 2.0.
 
-## Before a second contributor joins
+- LICENSE holds the text of https://www.apache.org/licenses/LICENSE-2.0.txt, unchanged.
+- NOTICE holds the copyright line: `Copyright The m3-factory Authors`.
+- AUTHORS.md lists the authors.
+- Each Python package names the licence in its `pyproject.toml`: `license = "Apache-2.0"`.
 
-The licence is settled first, so the second contributor's work comes in under it. For Apache-2.0,
-one pull request:
+A contribution comes in under Apache-2.0, and its contributor keeps the copyright
+(CONTRIBUTING.md, "Licence").
 
-1. Replace LICENSE with the text of https://www.apache.org/licenses/LICENSE-2.0.txt.
-2. Add a NOTICE file: `m3-factory` and `Copyright The m3-factory Authors`.
-3. Change the copyright line to "The m3-factory Authors" (AUTHORS.md).
-4. Replace the "Licence" section of CONTRIBUTING.md: a contribution comes in under Apache-2.0,
-   and its contributor keeps the copyright.
+## Code from other projects
 
-The switch needs no one's consent while Luis Castro is the only author.
+A file that comes from another project keeps that project's copyright line, and names its licence
+in an `SPDX-License-Identifier` header. `scripts/check-commits.sh` comes from Robinauts, under
+Apache-2.0.
+
+## Before: all rights reserved
+
+LICENSE reserved every right until the switch to Apache-2.0. Luis Castro had written every line
+and held all the copyright, so the switch needed no one's consent.

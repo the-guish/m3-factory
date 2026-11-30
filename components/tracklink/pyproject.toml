@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "One async interface over the issue trackers Jira, Shortcut and Linear"
 readme = "README.md"
 requires-python = ">=3.12"
+license = "Apache-2.0"
 authors = [{ name = "Luis Castro" }]
 keywords = ["jira", "shortcut", "linear", "issue tracker", "httpx2"]
 # The package is laid out for PyPI, but m3-factory copies it into its images and publishes nothing

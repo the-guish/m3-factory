@@ -7,6 +7,7 @@ name = "m3-worker-basic"
 version = "0.1.0"
 description = "A neorc worker of m3-factory without an agent: executables and Python handlers"
 requires-python = ">=3.12"
+license = "Apache-2.0"
 classifiers = ["Private :: Do Not Upload"]
 dependencies = [
     # neorc's worker command and its HTTP client of the manager. The root pyproject.toml pins

@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "The console of m3-factory: its web UI, and the service that serves it"
 readme = "README.md"
 requires-python = ">=3.12"
+license = "Apache-2.0"
 authors = [{ name = "Luis Castro" }]
 classifiers = ["Private :: Do Not Upload"]
 dependencies = ["fastapi>=0.120", "httpx>=0.28", "m3-core", "oneberth-access", "uvicorn>=0.38"]

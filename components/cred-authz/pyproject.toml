@@ -7,6 +7,7 @@ name = "m3-cred-authz"
 version = "0.1.0"
 description = "m3-factory's cred-authz: checks the task tokens for cred-proxy, and mints them"
 requires-python = ">=3.12"
+license = "Apache-2.0"
 classifiers = ["Private :: Do Not Upload"]
 # httpx2 is the HTTP client of the Anthropic and the OpenAI SDKs.
 dependencies = ["cryptography>=45", "fastapi>=0.115", "httpx2>=2.16", "m3-core", "uvicorn>=0.32"]

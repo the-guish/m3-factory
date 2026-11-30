@@ -3,8 +3,8 @@
 # Copyright The Robinauts Authors
 #
 # Copied from FA1's scripts/check-commits.sh, itself from Robinauts' scripts/check-dco.sh.
-# Apache-2.0, as in Robinauts; the rest of m3-factory is under its own LICENSE. Every commit of a
-# branch follows AGENTS.md, "Commits and pull requests":
+# Apache-2.0, as in Robinauts and as the rest of m3-factory (LICENSE). Every commit of a branch
+# follows AGENTS.md, "Commits and pull requests":
 #
 # - It is signed off by the person who put it there: its author, or whoever
 #   committed someone else's work.
