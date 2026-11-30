@@ -11,6 +11,8 @@ classifiers = ["Private :: Do Not Upload"]
 dependencies = [
     "m3-core",
     "m3-worker",
+    # The command of neorc's worker, with the token's file.
+    "m3-worker-basic",
     # neorc's worker command and its HTTP client of the manager. The root pyproject.toml pins
     # the commit of neorc that uv builds.
     "neorc[http]",

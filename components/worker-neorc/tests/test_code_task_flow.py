@@ -34,6 +34,7 @@ INPUTS: dict[str, JsonValue] = {
     "model_provider": "anthropic",
     "model": "claude-opus-5-5",
     "deadline": {"$datetime": DEADLINE.isoformat()},
+    "runner": "",
 }
 
 
@@ -175,3 +176,26 @@ def test_the_inputs_are_a_code_task_the_runner_reads() -> None:
 
     assert isinstance(task, CodeTask)
     assert task.harness.settings.reasoning_effort == "high"
+
+
+async def test_the_task_s_runner_input_names_one_the_worker_offers(
+    cluster: LocalCluster, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("M3_RUNNER", "no-such-default")
+
+    run = await cluster.run(CODE_TASK_FLOW, {**INPUTS, "runner": "receipt"}, timeout=30)
+
+    assert run.status is RunStatus.SUCCEEDED, run.reason
+    assert run.output == "received"
+    assert f"task received {run.id}" in capsys.readouterr().out
+    await close_runner()
+
+
+async def test_a_runner_the_worker_does_not_offer_fails_the_task(cluster: LocalCluster) -> None:
+    run = await cluster.run(CODE_TASK_FLOW, {**INPUTS, "runner": "os:system"}, timeout=30)
+
+    assert run.status is RunStatus.FAILED
+    assert await error_of(cluster, run) == (
+        "RunnerRefusedError: runner=os:system: this worker offers no such runner. "
+        "It offers: fabric-openshell, receipt."
+    )

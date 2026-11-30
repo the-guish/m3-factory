@@ -42,12 +42,14 @@ class NeorcManager:
     def __init__(self, client: httpx.AsyncClient) -> None:
         self._client = client
 
-    async def start_run(self, flow: str, inputs: dict[str, Any]) -> StartedRun:
+    async def start_run(
+        self, flow: str, inputs: dict[str, Any], *, upload: str = "components/worker-neorc/flows"
+    ) -> StartedRun:
         """Start a run of the latest version of ``flow`` with ``inputs``, and return it.
 
         - A ``401`` or a ``403`` refuses the console's token, and a ``404`` says the manager
-          holds no such flow. The person can do nothing about either, so the console answers
-          ``502`` and logs it.
+          holds no such flow: the error names ``upload``, the flows to upload. The person can
+          do nothing about either, so the console answers ``502`` and logs it.
         - A ``400`` or a ``422`` refuses the inputs: the flow and the console do not agree.
           The console answers ``502`` with the manager's detail.
         - An unreachable manager, a ``5xx`` or an answer without a run gives ``502``; a
@@ -70,7 +72,7 @@ class NeorcManager:
             log.error("neorc's manager holds no flow %s: %s", flow, res.text[:500])
             raise NeorcError(
                 502,
-                f"neorc's manager holds no flow {flow}: upload components/worker-neorc/flows.",
+                f"neorc's manager holds no flow {flow}: upload {upload}.",
             )
         if 400 <= res.status_code < 500:
             detail = _detail(res)

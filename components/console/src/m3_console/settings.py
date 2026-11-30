@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from m3_console.catalog import Catalog, CatalogError
+from m3_console.extensions import ExtensionError, Extensions
 from m3_console.guard import host_name
 
 NEORC_URL_ENV = "M3_FACTORY_CONSOLE_NEORC_URL"
@@ -21,6 +22,7 @@ HOST_ENV = "M3_FACTORY_CONSOLE_HOST"
 PORT_ENV = "M3_FACTORY_CONSOLE_PORT"
 SHELL_URL_ENV = "M3_FACTORY_CONSOLE_SHELL_URL"
 GITHUB_TOKEN_ENV = "M3_FACTORY_CONSOLE_GITHUB_TOKEN"
+EXTENSIONS_DIR_ENV = "M3_FACTORY_CONSOLE_EXTENSIONS_DIR"
 
 DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1", "::1")
 DEFAULT_HOST = "127.0.0.1"
@@ -59,6 +61,8 @@ class Settings:
     rail. Without it, no page may frame the console."""
     # repr=False keeps the secret out of logs and tracebacks.
     github_token: str | None = field(default=None, repr=False)
+    extensions: Extensions = field(default_factory=Extensions)
+    """The screens of the extensions' packs: none without ``M3_FACTORY_CONSOLE_EXTENSIONS_DIR``."""
     """A GitHub token. With it, the repositories of "+ Code Task" are those it can push to, in
     place of the catalog's."""
 
@@ -93,6 +97,8 @@ class Settings:
           ``https://m3.example``. That origin alone may show the console in a frame.
         - ``M3_FACTORY_CONSOLE_GITHUB_TOKEN``: a GitHub token. "+ Code Task" then offers the
           repositories it can push to, in place of the catalog's.
+        - ``M3_FACTORY_CONSOLE_EXTENSIONS_DIR``: the folder of the extensions' compiled screens,
+          one folder per pack (``extensions.py``).
 
         The manager's address needs its secret's file, and the reverse.
         """
@@ -146,6 +152,13 @@ class Settings:
                 raise SettingsError(
                     f"{SHELL_URL_ENV}={shell_url}: expected an origin, such as https://m3.example"
                 )
+        extensions = Extensions()
+        extensions_dir = env.get(EXTENSIONS_DIR_ENV) or None
+        if extensions_dir:
+            try:
+                extensions = Extensions.from_directory(Path(extensions_dir))
+            except ExtensionError as e:
+                raise SettingsError(f"{EXTENSIONS_DIR_ENV}={extensions_dir}: {e}") from None
         return cls(
             neorc_url=url.rstrip("/") if url else None,
             neorc_token=token,
@@ -157,4 +170,5 @@ class Settings:
             port=int(port_text),
             shell_url=shell_url,
             github_token=(env.get(GITHUB_TOKEN_ENV) or "").strip() or None,
+            extensions=extensions,
         )

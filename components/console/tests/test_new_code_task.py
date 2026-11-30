@@ -54,6 +54,7 @@ async def test_a_code_task_starts_a_run_of_the_flow_with_the_console_s_token(
             "model_provider": "anthropic",
             "model": "claude-opus-5-5",
             "deadline": {"$datetime": "2026-11-29T13:00:00+00:00"},
+            "runner": "",
         }
     }
 

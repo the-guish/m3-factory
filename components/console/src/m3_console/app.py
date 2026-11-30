@@ -19,11 +19,12 @@ from starlette.responses import Response
 
 from m3_console import github
 from m3_console.catalog import Catalog
+from m3_console.extensions import URL_PATH as EXTENSIONS_PATH
 from m3_console.github import GitHub, GitHubError
 from m3_console.guard import allowed_names, host_refusal, read_refusal, write_refusal
 from m3_console.neorc import NeorcError, NeorcManager
 from m3_console.settings import Settings
-from m3_console.ui import STATIC, mount_ui
+from m3_console.ui import STATIC, mount_extensions, mount_ui
 
 CODE_TASK_FLOW = "m3_code_task"
 """The neorc flow of a code task: components/worker-neorc/flows/m3_code_task.yaml."""
@@ -288,6 +289,9 @@ def create_app(
             "model": task.model,
             # neorc's form of a datetime, which its handler receives as a datetime.
             "deadline": {"$datetime": deadline.isoformat()},
+            # "+ Code Task" runs on the code worker's default runner. A screen of an extension
+            # starts m3_code_task with a runner of its own.
+            "runner": "",
         }
         try:
             run = await neorc.start_run(CODE_TASK_FLOW, inputs)
@@ -307,6 +311,70 @@ def create_app(
             status_code=201,
         )
 
+    extensions = settings.extensions
+
+    @app.get(
+        "/api/extensions",
+        tags=["extensions"],
+        responses={403: {"description": "The read comes from another site."}},
+    )
+    async def extension_screens(request: Request) -> dict[str, Any]:
+        """The screens of the extensions' packs: each with its module, its styles and the flows
+        it may start."""
+        refused = read_refusal(request, allowed_hosts)
+        if refused:
+            raise HTTPException(*refused)
+        return {"screens": [screen.described() for screen in extensions.screens]}
+
+    @app.post(
+        "/api/flows/{flow}/runs",
+        status_code=201,
+        tags=["extensions"],
+        responses={
+            403: {"description": "The write comes from another site."},
+            404: {"description": "No screen of an extension starts this flow."},
+            413: {"description": "The body is larger than 1 MiB."},
+            422: {"description": "The body is not an object with the run's inputs."},
+            502: {
+                "description": "neorc's manager failed, refused the console's token or the inputs."
+            },
+            503: {"description": "No neorc manager is configured."},
+            504: {"description": "neorc's manager did not answer in time."},
+        },
+    )
+    async def start_flow_run(flow: str, request: Request) -> JSONResponse:
+        """Start a run of a flow that a screen of an extension names, with its inputs.
+
+        The body is ``{"inputs": {...}}``: the flow's inputs, a datetime as
+        ``{"$datetime": "..."}``. neorc's manager checks them against the flow.
+        """
+        refused = write_refusal(request, allowed_hosts)
+        if refused:
+            raise HTTPException(*refused)
+        if flow not in extensions.flows:
+            raise HTTPException(404, "No screen of an extension starts this flow.")
+        body = await _json_object(request)
+        inputs = body.get("inputs")
+        if set(body) != {"inputs"} or not isinstance(inputs, dict):
+            raise _refused("inputs", "The body is an object with the run's inputs alone.")
+        neorc = _configured(request)
+        try:
+            run = await neorc.start_run(flow, inputs, upload="the flows/ of its extension's pack")
+        except NeorcError as e:
+            raise HTTPException(e.status, e.detail) from None
+        base = settings.run_link_base
+        return JSONResponse(
+            {
+                "run_id": run.id,
+                "flow": run.flow,
+                "status": run.status,
+                "run_url": f"{base}/ui/#/runs/{run.id}" if base else None,
+            },
+            status_code=201,
+        )
+
+    if extensions.directory is not None:
+        mount_extensions(app, extensions.directory, EXTENSIONS_PATH)
     if ui:
         directory = ui if isinstance(ui, Path) else settings.ui_dir or STATIC
         mount_ui(app, directory)

@@ -6,7 +6,7 @@ a code task, the handler of its one task, and the worker that serves the flow's 
 ```
 flows/m3_code_task.yaml   the flow: one task, on the queue m3-code, with the handler m3_tasks:code_task
 flows/queues.toml         declares m3-code as a worker queue, at the flows' upload
-neorc-code/m3_tasks.py    the code location: the handler, which calls m3_worker_neorc
+neorc-code/m3_tasks.py    the code location: the handlers code_task and review_task, which call m3_worker_neorc
 src/m3_worker_neorc/      the package: the code task, and the command m3-worker-neorc
 Dockerfile                m3-worker-neorc, from m3-worker
 ```
@@ -26,10 +26,27 @@ the neorc worker receives it, claims it, and calls the handler with the run's in
 | `reasoning_effort` | one of the harness's effort values, or empty for its default |
 | `model_provider`, `model` | the model, as NeMo Fabric names it |
 | `deadline` | when the run ends, as a datetime |
+| `runner` | a runner the worker offers, or empty for its default, `M3_RUNNER`; "+ Code Task" sends it empty |
 
 The handler builds a code task's inputs from them (docs/architecture/components.md, "The tasks"),
-and hands the task to the worker's `Runner`. The runner's result becomes the neorc task's result,
+and hands the task to the runner it names. The runner's result becomes the neorc task's result,
 and the run's output. The runner's error fails the neorc task, with the error.
+
+## A review task
+
+The handler `m3_tasks:review_task` serves the flows of extensions (docs/architecture/extensions.md).
+It reads a pull request, and answers: a review, or the answer to a runner's question.
+
+| input | holds |
+|---|---|
+| `run_id` | the run's id, from `neorc.flow_run_id` |
+| `pull_request` | the link of the pull request |
+| `deadline` | when the task ends, as a datetime |
+| `runner` | a runner the worker offers, or empty for its default |
+| `prompt`, `harness`, `reasoning_effort`, `model_provider`, `model` | optional: the question, the harness and the model; a runner of one's own may set them itself |
+
+The handler builds a review task's inputs from them, and leaves out each empty value. The
+runner's result is the neorc task's result, and its error fails the task.
 
 ## Settings
 
@@ -40,12 +57,16 @@ and the run's output. The runner's error fails the neorc task, with the error.
 | `NEORC_ALLOW_INSECURE_HTTP` | `1` to send the secret over plain HTTP to a host that is not this one, on a network nobody else reads |
 | `M3_NEORC_CODE_LOCATION` | the handlers, `/app/neorc-code` by default |
 | `M3_NEORC_QUEUE` | the queue, `m3-code` by default |
-| `M3_RUNNER` | the runner, `fabric-openshell` by default, or `receipt` |
+| `M3_RUNNER` | the default runner, `fabric-openshell` by default, or `receipt`, or a runner of your own: a name the worker offers, or an import path, `module:attribute` |
+| `M3_RUNNERS` | the image's own runners, beside the built-in ones, as `name=module:attribute`, split by commas: a task's `runner` may name them |
 | `M3_FABRIC_OPENSHELL_SETTINGS_FILE` | the settings of the `fabric-openshell` runner (docs/architecture/components.md, "Settings") |
 
 - The arguments of `m3-worker-neorc` go on to `neorc worker start`, such as `--poll-timeout`.
-- The process makes its runner at its first task, and keeps it. A wrong setting of the runner
-  fails that task, and the next task tries again.
+- The process makes each runner at the first task that names it, and keeps it. A wrong setting
+  of the runner fails that task, and the next task tries again.
+- A task names a runner the worker offers alone, never an import path. Another name fails it.
+- A deployment's own code worker replaces this one, with runners of its own in `M3_RUNNERS`
+  (docs/architecture/extensions.md, "The code worker").
 - neorc's worker runs one task at a time.
 
 ## What m3-factory needs of a neorc deployment

@@ -34,7 +34,13 @@ from nemo_fabric import (
 from nemo_fabric_adapter_catalog import get_adapter_descriptor
 
 from m3_core import DEADLINE_ERROR, Outcome, Runner, Task
-from m3_worker.answers import CODE_ANSWER, REVIEW_ANSWER, AnswerRefusedError, read
+from m3_worker.answers import (
+    CODE_ANSWER,
+    REVIEW_ANSWER,
+    AnswerRefusedError,
+    read,
+    structured_answer,
+)
 from m3_worker.sandbox import HOME, Again, OpenShellSandbox, Sandbox, environment_settings
 from m3_worker.settings import SETTINGS_VARIABLE, Settings
 from m3_worker.tasks import (
@@ -165,14 +171,27 @@ def code_input(task: CodeTask, workspace: Workspace, branch: str) -> str:
 
 
 def review_input(task: ReviewTask, workspace: Workspace, pull_request: PullRequest) -> str:
-    """What the agent of a review task reads: the pull request, and where its head is."""
+    """What the agent of a review task reads: the pull request, where its head is, and its
+    question when it has one.
+
+    A task with an answer's schema runs nothing of the pull request's: its agent reads the code,
+    and answers in the schema alone.
+    """
     folder = task.repository.split("/", 1)[1]
+    opening = "The pull request" if task.prompt else "Review the pull request"
+    asked = f"{task.prompt}\n\n" if task.prompt else ""
+    if task.answer_schema is not None:
+        closing = (
+            "Change no file, and run nothing of the pull request's: no tests, no scripts. "
+            f"{structured_answer(task.answer_schema)}"
+        )
+    else:
+        closing = f"{_on_demand(task, workspace)}Change no file. {REVIEW_ANSWER}"
     return (
-        f"Review the pull request {task.pull_request}: {pull_request.title}\n\n"
+        f"{opening} {task.pull_request}: {pull_request.title}\n\n"
         f"Its head is checked out in the folder {folder}, in {workspace.folder}. "
         f"Its base is the branch origin/{pull_request.base_branch}.\n\n"
-        f"{_on_demand(task, workspace)}"
-        f"Change no file. {REVIEW_ANSWER}"
+        f"{asked}{closing}"
     )
 
 
@@ -206,17 +225,19 @@ def _on_demand(task: ReviewTask, workspace: Workspace) -> str:
     )
 
 
-def outcome_of(result: RunResult, *, summary: bool = False) -> Outcome:
+def outcome_of(
+    result: RunResult, *, summary: bool = False, schema: dict[str, Any] | None = None
+) -> Outcome:
     """The task's outcome of Fabric's result: the agent's answer, or the run's error.
 
-    The answer is a JSON object, with a ``summary`` when ``summary`` asks for one. A run whose
-    answer is refused ends with an error.
+    The answer is a JSON object, with a ``summary`` when ``summary`` asks for one, and that
+    ``schema`` accepts when there is one. A run whose answer is refused ends with an error.
     """
     # The plain form: a result holds only the fields that its adapter filled.
     data = result.to_mapping()
     if data.get("status") == "succeeded":
         try:
-            response = read(_response(data), summary=summary)
+            response = read(_response(data), summary=summary, schema=schema)
         except AnswerRefusedError as refused:
             return Outcome(error=f"the agent's answer is refused: {refused}")
         return Outcome(result={"response": response, "usage": data.get("usage")})
@@ -226,17 +247,24 @@ def outcome_of(result: RunResult, *, summary: bool = False) -> Outcome:
     return Outcome(error=f"{error.get('code')}: {error.get('message')}")
 
 
-def asks_again(*, summary: bool) -> Again:
+def asks_again(*, summary: bool, schema: dict[str, Any] | None = None) -> Again:
     """What the agent is asked once more, when the worker refuses its first answer."""
+    asked = (
+        CODE_ANSWER
+        if summary
+        else structured_answer(schema)
+        if schema is not None
+        else REVIEW_ANSWER
+    )
 
     def again(result: RunResult) -> str | None:
         data = result.to_mapping()
         if data.get("status") != "succeeded":
             return None
         try:
-            read(_response(data), summary=summary)
+            read(_response(data), summary=summary, schema=schema)
         except AnswerRefusedError as refused:
-            return f"Your answer is refused: {refused}. {CODE_ANSWER if summary else REVIEW_ANSWER}"
+            return f"Your answer is refused: {refused}. {asked}"
         return None
 
     return again
@@ -363,9 +391,10 @@ class FabricOpenShellRunner(Runner):
                 raise TimeoutError
             config = self._config(task, f"m3-task-{job}", workspace.folder, seconds)
             # The agent answers a second time, when its first answer is refused.
-            again = asks_again(summary=code_task)
+            schema = None if isinstance(task, CodeTask) else task.answer_schema
+            again = asks_again(summary=code_task, schema=schema)
             ended = await self._sandbox.run_agent(config, text, again)
-            outcome = outcome_of(ended, summary=code_task)
+            outcome = outcome_of(ended, summary=code_task, schema=schema)
             if outcome.error is not None or not isinstance(task, CodeTask):
                 return outcome
             return await self._open_drafts(task, workspace, branch, outcome)

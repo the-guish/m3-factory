@@ -263,3 +263,6 @@ main:focus { outline: none; }
 .row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
 @media (max-width: 700px) { .row2 { grid-template-columns: 1fr; } }
 .started { border-top: var(--border) solid var(--line); margin-top: 16px; padding-top: 4px; }
+
+/* The extensions' screens: the root that a pack's module mounts in. */
+.extension { max-width: 760px; }

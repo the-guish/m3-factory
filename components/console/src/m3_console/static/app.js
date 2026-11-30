@@ -735,13 +735,88 @@ function profileMenu() {
   document.addEventListener("keydown", (e) => e.key === "Escape" && !menu.hidden && (set(false), btn.focus()));
 }
 
+// ---------- extensions ----------
+
+// The screens of the extensions' packs (docs/architecture/extensions.md). Each is an ES module of
+// its pack, which exports mount(root, host); mount may return a function that unmounts it.
+let extensionScreens = [];
+let leaveScreen = null; // the unmount of the extension's screen on show, if it gave one
+
+function extensionNav() {
+  const nav = document.querySelector(".nav");
+  nav.querySelectorAll("a[data-extension]").forEach((a) => a.remove());
+  for (const s of extensionScreens) {
+    const a = document.createElement("a");
+    a.href = `#/x/${encodeURIComponent(s.pack)}/${encodeURIComponent(s.id)}`;
+    a.dataset.top = `x/${s.pack}/${s.id}`;
+    a.dataset.extension = "";
+    a.textContent = s.title;
+    nav.append(a);
+  }
+}
+
+// What a screen may do in the console. Its runs go through the console's server, which starts
+// the flows its manifest names alone.
+function consoleHost(s) {
+  return Object.freeze({
+    screen: Object.freeze({ pack: s.pack, id: s.id, title: s.title, flows: Object.freeze([...s.flows]) }),
+    startRun: (flow, inputs) =>
+      api(`flows/${encodeURIComponent(flow)}/runs`, { method: "POST", body: JSON.stringify({ inputs }) }),
+    datetime: (when) => ({ $datetime: new Date(when).toISOString() }),
+    toast,
+    runLink(run) {
+      if (!run?.run_url) return null;
+      const a = document.createElement("a");
+      a.className = "btn ghost";
+      a.href = run.run_url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.textContent = "Open the run in neorc";
+      return a;
+    },
+  });
+}
+
+async function extensionScreen(pack, id) {
+  const mine = shown;
+  const s = extensionScreens.find((x) => x.pack === pack && x.id === id);
+  if (!s) {
+    view.innerHTML = `<header class="page"><h1>Screen not found</h1></header><p class="muted">No extension has this screen.</p>`;
+    return;
+  }
+  view.innerHTML = `<header class="page"><h1>${esc(s.title)}</h1></header><div class="extension" data-testid="extension-screen"></div>`;
+  const root = view.querySelector(".extension");
+  for (const href of s.styles) {
+    if (![...document.querySelectorAll("link[data-extension]")].some((l) => l.getAttribute("href") === href)) {
+      const link = Object.assign(document.createElement("link"), { rel: "stylesheet", href });
+      link.dataset.extension = "";
+      document.head.append(link);
+    }
+  }
+  try {
+    const module = await import(s.module);
+    if (mine !== shown) return;
+    const left = await module.mount(root, consoleHost(s));
+    if (mine !== shown) return typeof left === "function" && left();
+    if (typeof left === "function") leaveScreen = left;
+  } catch (e) {
+    if (mine !== shown) return;
+    console.error(e);
+    root.innerHTML = `<p class="st-warn">This screen failed to load: ${esc(e.message)}</p>`;
+  }
+}
+
 // ---------- router ----------
 
 function route() {
   shown++;
+  if (leaveScreen) {
+    try { leaveScreen(); } catch (e) { console.error(e); }
+    leaveScreen = null;
+  }
   const path = location.hash.slice(1).split("?")[0] || "/";
-  const [, top = "", id] = path.split("/");
-  const section = top || "queues";
+  const [, top = "", id, part] = path.split("/").map(decodeURIComponent);
+  const section = top === "x" ? `x/${id}/${part}` : top || "queues";
   document.querySelectorAll(".nav a").forEach((a) => a.classList.toggle("on", a.dataset.top === section));
   document.querySelector(".profile")?.classList.toggle("on", section === "preferences");
   if (top === "tasks" && id) taskScreen(id);
@@ -749,6 +824,7 @@ function route() {
   else if (top === "code-task") codeTaskScreen();
   else if (top === "workers") workersScreen();
   else if (top === "preferences") preferencesScreen();
+  else if (top === "x") extensionScreen(id, part);
   else queuesScreen();
   view.querySelectorAll("[data-w]").forEach((el) => (el.style.width = `${el.dataset.w}%`));
   view.focus({ preventScroll: true });
@@ -785,6 +861,15 @@ view.addEventListener("click", (e) => {
 });
 
 profileMenu();
+// The screens come after the first paint: the console works without them.
+api("extensions").then(
+  (r) => {
+    extensionScreens = Array.isArray(r.screens) ? r.screens : [];
+    extensionNav();
+    if (location.hash.startsWith("#/x/")) route();
+  },
+  (e) => console.warn("The extensions' screens are not listed:", e.message)
+);
 window.addEventListener("hashchange", route);
 let resizeTimer;
 window.addEventListener("resize", () => {

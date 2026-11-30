@@ -20,42 +20,20 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Mapping, Sequence
-from pathlib import Path
 
+from m3_worker_basic import DEFAULT_CODE_LOCATION
+from m3_worker_basic import command as basic_command
 from m3_worker_neorc.code_task import CODE_TASK_QUEUE
 
-DEFAULT_CODE_LOCATION = "/app/neorc-code"
+__all__ = ["DEFAULT_CODE_LOCATION", "command", "main"]
 
 
 def command(
     environ: Mapping[str, str], arguments: Sequence[str] = ()
 ) -> tuple[list[str], dict[str, str]]:
-    """The command of neorc's worker, and its environment."""
-    env = dict(environ)
-    token_file = env.get("M3_NEORC_TOKEN_FILE")
-    if token_file:
-        try:
-            token = Path(token_file).read_text().strip()
-        except OSError as error:
-            raise SystemExit(f"M3_NEORC_TOKEN_FILE={token_file}: {error.strerror}") from None
-        if not token:
-            raise SystemExit(f"M3_NEORC_TOKEN_FILE={token_file}: the file is empty")
-        env["NEORC_API_TOKEN"] = token
-    if not env.get("NEORC_API_TOKEN"):
-        raise SystemExit("M3_NEORC_TOKEN_FILE names no file with the worker's neorc token")
-    if not env.get("NEORC_MANAGER_ADDRESS"):
-        raise SystemExit("NEORC_MANAGER_ADDRESS holds no address of neorc's manager")
-    argv = [
-        "neorc",
-        "worker",
-        "start",
-        "--code-location",
-        env.get("M3_NEORC_CODE_LOCATION") or DEFAULT_CODE_LOCATION,
-        "--queue",
-        env.get("M3_NEORC_QUEUE") or CODE_TASK_QUEUE,
-        *arguments,
-    ]
-    return argv, env
+    """The command of neorc's worker, and its environment: m3-worker-basic's, on ``m3-code``
+    unless ``M3_NEORC_QUEUE`` names another queue."""
+    return basic_command(environ, arguments, queue=CODE_TASK_QUEUE)
 
 
 def main() -> None:

@@ -10,6 +10,7 @@ requires-python = ">=3.12"
 classifiers = ["Private :: Do Not Upload"]
 dependencies = [
     "httpx>=0.28",
+    "jsonschema>=4.23",
     "m3-core",
     # NeMo Fabric's SDK, and the descriptors of its adapters. Their version is the version of the
     # OpenShell provider that the worker's Dockerfile builds.
