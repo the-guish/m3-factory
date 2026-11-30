@@ -1,0 +1,12 @@
+# The roles of the console of the tests: what each person and each caller may do. A person's role
+# comes from a group of the Keycloak of the tests.
+
+# The people of the group m3-users, such as ada.
+[roles.user]
+groups = ["m3-users"]
+permissions = ["m3/console:read", "m3/runs:start"]
+
+# The journey of the tests, which calls the console's API with its secret.
+[roles.tests]
+permissions = ["m3/console:read", "m3/runs:start"]
+applications = ["m3-tests"]

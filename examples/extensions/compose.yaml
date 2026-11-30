@@ -55,8 +55,9 @@ services:
       - ./neorc:/etc/neorc:ro
     ports:
       - "127.0.0.1:${M3_NEORC_PORT:-8420}:8420"
-      # Keycloak's port, which the manager's network holds.
+      # Keycloak's port and the console's, which the manager's network holds.
       - "127.0.0.1:${M3_KEYCLOAK_PORT:-8080}:8080"
+      - "127.0.0.1:${M3_CONSOLE_PORT:-8081}:8081"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8420/health')"]
       interval: 2s
@@ -75,6 +76,7 @@ services:
         restart: true
     environment:
       NEORC_CLIENT_SECRET: ${NEORC_CLIENT_SECRET:?pass --env-file test.env}
+      M3_CONSOLE_CLIENT_SECRET: ${M3_CONSOLE_CLIENT_SECRET:?pass --env-file test.env}
     volumes:
       - ./keycloak/realm.json:/opt/keycloak/data/import/realm.json:ro
     healthcheck:
@@ -161,12 +163,23 @@ services:
       M3_FACTORY_CONSOLE_NEORC_UI_URL: http://127.0.0.1:${M3_NEORC_PORT:-8420}
       M3_FACTORY_CONSOLE_CATALOG_FILE: /etc/m3/catalog.toml
       M3_FACTORY_CONSOLE_SHELL_URL: http://127.0.0.1:8000
+      # People sign in at the Keycloak of the tests, with console/oneberth.toml.
+      M3_FACTORY_CONSOLE_ACCESS_FILE: /etc/m3/console/oneberth.toml
+      M3_CONSOLE_SESSION_SECRET: ${M3_CONSOLE_SESSION_SECRET:?pass --env-file test.env}
+      M3_CONSOLE_CLIENT_SECRET: ${M3_CONSOLE_CLIENT_SECRET:?pass --env-file test.env}
+      M3_CONSOLE_CALLER_M3_TESTS_SECRET: ${M3_CONSOLE_CALLER_M3_TESTS_SECRET:?pass --env-file test.env}
     secrets:
       - neorc-console
     volumes:
       - ./catalog.toml:/etc/m3/catalog.toml:ro
-    ports:
-      - "127.0.0.1:${M3_CONSOLE_PORT:-8081}:8081"
+      - ./console:/etc/m3/console:ro
+    # The manager's network, where Keycloak answers at localhost:8080, as the browser reaches it.
+    # The manager publishes the console's port.
+    network_mode: "service:neorc-manager"
+    depends_on:
+      neorc-manager:
+        condition: service_started
+        restart: true
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health')"]
       interval: 2s

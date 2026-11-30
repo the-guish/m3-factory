@@ -80,6 +80,7 @@ body_of() {
 # The console's POST /api/flows/<flow>/runs with these inputs. Prints the body, then the status.
 start_run() {
     curl --silent --show-error --max-time 30 --request POST "$console/api/flows/$1/runs" \
+        --header "Authorization: Bearer $caller" \
         --header 'Content-Type: application/json' --write-out '\n%{http_code}' \
         --data "{\"inputs\": $2}"
 }
@@ -123,6 +124,10 @@ fi
 # The scheduler's secret reads flows and runs: the journey checks the manager's side with it.
 scheduler=$(sed -n 's/^NEORC_CALLER_SCHEDULER_SECRET=//p' "$extensions/test.env")
 [ -n "$scheduler" ] || fail "examples/extensions/test.env holds no scheduler's secret"
+# The console's caller m3-tests: the journey calls the console's API with its secret, as
+# examples/extensions/console/oneberth.toml names it. Nobody signs in at Keycloak here.
+caller=$(sed -n 's/^M3_CONSOLE_CALLER_M3_TESTS_SECRET=//p' "$extensions/test.env")
+[ -n "$caller" ] || fail "examples/extensions/test.env holds no secret of the console's caller m3-tests"
 
 step "start neorc, upload every pack's flows, start the workers and the console"
 compose up --detach --wait --scale keycloak=0
@@ -141,7 +146,8 @@ done
 printf 'the flow sec_triage, on the queues m3-code and sec-triage-functions\n'
 
 step "the console lists sec-triage's screen, and serves its module"
-screens=$(curl --silent --show-error --fail "$console/api/extensions")
+screens=$(curl --silent --show-error --fail --header "Authorization: Bearer $caller" \
+    "$console/api/extensions")
 case $screens in
 *'"id":"triage"'*'"flows":["sec_triage"]'*) ;;
 *) fail "the console lists no screen triage of sec_triage: $screens" ;;
@@ -149,6 +155,11 @@ esac
 curl --silent --show-error --fail --output /dev/null "$console/extensions/sec-triage/triage.js" ||
     fail "the console serves no sec-triage/triage.js"
 printf 'GET /api/extensions: triage, of sec_triage; its module: 200\n'
+
+step 'the console answers nobody who has not signed in'
+status=$(curl --silent --output /dev/null --write-out '%{http_code}' "$console/api/queues")
+[ "$status" = 401 ] || fail "GET /api/queues without a session or a secret answered $status"
+printf 'GET /api/queues, with no session and no secret: 401\n'
 
 step 'the console starts no flow that a screen does not name'
 answer=$(start_run m3_code_task '{}')
@@ -188,18 +199,21 @@ done
 printf 'the run %s succeeded: touches nothing, reviewed by claude-opus-5-5 at medium\n' "$run"
 
 step "the console reads neorc's queues and the run's tasks, over HTTP"
-queues=$(curl --silent --show-error --fail "$console/api/queues")
+queues=$(curl --silent --show-error --fail --header "Authorization: Bearer $caller" \
+    "$console/api/queues")
 for queue in m3-code sec-triage-functions; do
     case $queues in
     *"\"name\":\"$queue\""*) ;;
     *) fail "GET /api/queues lists no queue $queue: $queues" ;;
     esac
 done
-listed=$(curl --silent --show-error --fail "$console/api/tasks")
+listed=$(curl --silent --show-error --fail --header "Authorization: Bearer $caller" \
+    "$console/api/tasks")
 task=$(printf '%s\n' "$listed" |
     sed -n "s/.*\"id\":\"\([^\"]*\)\",\"run_id\":\"$run\".*/\1/p")
 [ -n "$task" ] || fail "GET /api/tasks lists no task of the run $run: $listed"
-answer=$(curl --silent --show-error --fail "$console/api/tasks/$task")
+answer=$(curl --silent --show-error --fail --header "Authorization: Bearer $caller" \
+    "$console/api/tasks/$task")
 for expected in "\"run_id\":\"$run\"" '"status":"succeeded"' \
     'https://github.com/example/web/pull/8'; do
     case $answer in
@@ -223,4 +237,5 @@ printf 'the run %s failed: runner=os:system: this worker offers no such runner\n
 
 step 'a person triages a pull request on the screen "Security triage", in Chromium'
 M3_NEORC_TOKEN=$scheduler M3_NEORC_URL=$manager \
+    M3_CONSOLE_CALLER_SECRET=$caller \
     uv run pytest tests/extensions/browser_extensions.py --base-url "$console" "$@"

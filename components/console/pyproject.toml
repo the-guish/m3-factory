@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 authors = [{ name = "Luis Castro" }]
 classifiers = ["Private :: Do Not Upload"]
-dependencies = ["fastapi>=0.120", "httpx>=0.28", "m3-core", "uvicorn>=0.38"]
+dependencies = ["fastapi>=0.120", "httpx>=0.28", "m3-core", "oneberth-access", "uvicorn>=0.38"]
 
 [project.scripts]
 m3-console = "m3_console.__main__:main"
