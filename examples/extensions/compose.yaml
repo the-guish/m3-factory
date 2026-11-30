@@ -121,9 +121,8 @@ services:
   # The code worker, in place of m3-factory's: on the queue m3-code, with the built-in runners, the
   # deployment's own of code-worker/, and every pack's runners/. "+ Code Task" runs on the
   # default, M3_RUNNER: the stand-in receipt here. sec-triage's runners ask the deployment's
-  # stand-in agent here. M3_EXTENSIONS_RUNNER=fabric-openshell and M3_EXTENSIONS_AGENT=
-  # fabric-openshell name the real agent for both, with the settings of
-  # examples/docker/agent.yaml, and the pull requests' repositories in them.
+  # stand-in agent here. agent.yaml, on top of this file, names the real agent for both, with
+  # examples/docker's gateway, sandbox and settings.
   worker:
     <<: *built
     image: ${M3_IMAGE_PREFIX:-}m3-code-worker:${M3_IMAGE_TAG:-latest}
