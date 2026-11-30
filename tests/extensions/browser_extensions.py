@@ -13,16 +13,27 @@ import time
 import urllib.request
 from typing import Any
 
+import pytest
 from playwright.sync_api import ConsoleMessage, Page, expect
 
 RUN_TIMEOUT = 60.0
 PULL_REQUEST = "https://github.com/example/web/pull/11"
 
 
+@pytest.fixture
+def browser_context_args(browser_context_args: dict[str, Any]) -> dict[str, Any]:
+    """Every request carries the secret of the console's caller m3-tests: nobody signs in at
+    Keycloak here."""
+    secret = os.environ["M3_CONSOLE_CALLER_SECRET"]
+    headers = {"Authorization": f"Bearer {secret}"}
+    return {**browser_context_args, "extra_http_headers": headers}
+
+
 def test_a_person_triages_a_pull_request(page: Page) -> None:
     errors: list[str] = []
     page.on("console", lambda message: errors.extend(_error_of(message)))
     page.goto("/")
+    expect(page.locator("#profile")).to_contain_text("m3-tests")
 
     page.get_by_role("link", name="Security triage").click()
 

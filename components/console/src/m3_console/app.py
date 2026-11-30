@@ -12,9 +12,10 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
+from oneberth_access import Access, require
 from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError
 from starlette.responses import Response
 
@@ -39,6 +40,11 @@ parser and the validators out of stack: the console refuses it before it parses.
 
 QUEUE_TASKS = 500
 """How many tasks the console reads of each queue: the most neorc's manager answers at once."""
+
+READ = "m3/console:read"
+"""The permission of the console's reads: its lists, the queues, the tasks, the screens."""
+START = "m3/runs:start"
+"""The permission of the console's writes: a code task, a run of a screen's flow."""
 
 MAX_PROMPT_CHARACTERS = 100_000
 """The longest description of a code task."""
@@ -94,14 +100,19 @@ def create_app(
     ui: bool | Path = True,
     transport: httpx.AsyncBaseTransport | None = None,
     github_transport: httpx.AsyncBaseTransport | None = None,
+    access_transport: Any = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> FastAPI:
     """The console's ASGI app.
 
     ``ui`` is ``True`` for the UI in the package or in ``settings.ui_dir``, a folder for
     another one, or ``False`` for the API alone. ``transport`` replaces the network to neorc's
-    manager, ``github_transport`` the network to GitHub, and ``clock`` the time a deadline
-    starts from, for tests.
+    manager, ``github_transport`` the network to GitHub, ``access_transport`` the network to the
+    identity provider (an ``httpx2`` transport), and ``clock`` the time a deadline starts from,
+    for tests.
+
+    With ``settings.access``, people sign in with oneberth-access. Each route of the API needs
+    ``READ`` or ``START``, and ``GET /api/config`` answers anyone.
     """
     settings = settings or Settings()
 
@@ -146,6 +157,11 @@ def create_app(
     # The shell's page asks from its own origin, with no credentials.
     shell_cors = {"access-control-allow-origin": settings.shell_url} if settings.shell_url else {}
     icon = ICON.read_bytes()
+    access = (
+        None if settings.access is None else Access(settings.access, transport=access_transport)
+    )
+    read: list[Any] = [] if access is None else [Depends(require(READ))]
+    start: list[Any] = [] if access is None else [Depends(require(START))]
 
     @app.middleware("http")
     async def guard_and_headers(
@@ -160,16 +176,17 @@ def create_app(
         response.headers.update(security_headers)
         return response
 
-    # What the console says of itself to oneberth's shell, as an application on
-    # oneberth-access does: a title, and an icon on the console's own origin.
-    @app.get("/auth/application", include_in_schema=False)
-    async def application(request: Request) -> Response:
-        described = {"title": APPLICATION_TITLE, "icon": str(request.url_for("icon"))}
-        return JSONResponse(described, headers=shell_cors)
+    if access is None:
+        # Without oneberth-access, the console says what an application on oneberth-access says
+        # of itself to oneberth's shell: a title, and an icon on the console's own origin.
+        @app.get("/auth/application", include_in_schema=False)
+        async def application(request: Request) -> Response:
+            described = {"title": APPLICATION_TITLE, "icon": str(request.url_for("icon"))}
+            return JSONResponse(described, headers=shell_cors)
 
-    @app.get("/auth/icon", name="icon", include_in_schema=False)
-    async def icon_route() -> Response:
-        return Response(icon, media_type="image/svg+xml")
+        @app.get("/auth/icon", name="icon", include_in_schema=False)
+        async def icon_route() -> Response:
+            return Response(icon, media_type="image/svg+xml")
 
     @app.get("/health", tags=["service"])
     async def health() -> dict[str, str]:
@@ -184,10 +201,12 @@ def create_app(
             "catalog_configured": bool(catalog.agents)
             and (bool(catalog.repositories) or bool(settings.github_token)),
             "repositories_from": "github" if settings.github_token else "catalog",
+            "sign_in": access is not None,
         }
 
     @app.get(
         "/api/code-task/options",
+        dependencies=read,
         tags=["console"],
         responses={403: {"description": "The read comes from another site."}},
     )
@@ -213,6 +232,7 @@ def create_app(
 
     @app.get(
         "/api/code-task/branches",
+        dependencies=read,
         tags=["console"],
         responses={
             403: {"description": "The read comes from another site."},
@@ -240,6 +260,7 @@ def create_app(
 
     @app.post(
         "/api/code-tasks",
+        dependencies=start,
         status_code=201,
         tags=["console"],
         openapi_extra={
@@ -322,7 +343,7 @@ def create_app(
         504: {"description": "neorc's manager did not answer in time."},
     }
 
-    @app.get("/api/queues", tags=["neorc"], responses=neorc_read_errors)
+    @app.get("/api/queues", dependencies=read, tags=["neorc"], responses=neorc_read_errors)
     async def list_queues(request: Request) -> dict[str, Any]:
         """neorc's declared queues, each with its ``name`` and ``kind``."""
         refused = read_refusal(request, allowed_hosts)
@@ -334,7 +355,7 @@ def create_app(
         except NeorcError as e:
             raise HTTPException(e.status, e.detail) from None
 
-    @app.get("/api/tasks", tags=["neorc"], responses=neorc_read_errors)
+    @app.get("/api/tasks", dependencies=read, tags=["neorc"], responses=neorc_read_errors)
     async def list_tasks(request: Request) -> dict[str, Any]:
         """The tasks of every queue that changed in the last 24 hours, up to 500 of each queue,
         the last published first."""
@@ -360,6 +381,7 @@ def create_app(
 
     @app.get(
         "/api/tasks/{task_id}",
+        dependencies=read,
         tags=["neorc"],
         responses={**neorc_read_errors, 404: {"description": "neorc holds no such task."}},
     )
@@ -383,6 +405,7 @@ def create_app(
 
     @app.get(
         "/api/extensions",
+        dependencies=read,
         tags=["extensions"],
         responses={403: {"description": "The read comes from another site."}},
     )
@@ -396,6 +419,7 @@ def create_app(
 
     @app.post(
         "/api/flows/{flow}/runs",
+        dependencies=start,
         status_code=201,
         tags=["extensions"],
         responses={
@@ -441,6 +465,8 @@ def create_app(
             status_code=201,
         )
 
+    if access is not None:
+        access.install(app)
     if extensions.directory is not None:
         mount_extensions(app, extensions.directory, EXTENSIONS_PATH)
     if ui:

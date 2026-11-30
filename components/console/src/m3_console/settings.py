@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from oneberth_access import Config, ConfigError, load_config
+
 from m3_console.catalog import Catalog, CatalogError
 from m3_console.extensions import ExtensionError, Extensions
 from m3_console.guard import host_name
@@ -23,6 +25,7 @@ PORT_ENV = "M3_FACTORY_CONSOLE_PORT"
 SHELL_URL_ENV = "M3_FACTORY_CONSOLE_SHELL_URL"
 GITHUB_TOKEN_ENV = "M3_FACTORY_CONSOLE_GITHUB_TOKEN"
 EXTENSIONS_DIR_ENV = "M3_FACTORY_CONSOLE_EXTENSIONS_DIR"
+ACCESS_FILE_ENV = "M3_FACTORY_CONSOLE_ACCESS_FILE"
 
 DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1", "::1")
 DEFAULT_HOST = "127.0.0.1"
@@ -65,6 +68,9 @@ class Settings:
     """The screens of the extensions' packs: none without ``M3_FACTORY_CONSOLE_EXTENSIONS_DIR``."""
     """A GitHub token. With it, the repositories of "+ Code Task" are those it can push to, in
     place of the catalog's."""
+    access: Config | None = field(default=None, repr=False)
+    """oneberth-access's configuration: the sign-in, the roles and the callers. Without it,
+    nobody signs in, and the API answers anyone who reaches it."""
 
     @property
     def neorc_configured(self) -> bool:
@@ -99,6 +105,8 @@ class Settings:
           repositories it can push to, in place of the catalog's.
         - ``M3_FACTORY_CONSOLE_EXTENSIONS_DIR``: the folder of the extensions' compiled screens,
           one folder per pack (``extensions.py``).
+        - ``M3_FACTORY_CONSOLE_ACCESS_FILE``: oneberth-access's ``oneberth.toml``. People then
+          sign in with its identity provider, and the API needs a permission of its roles.
 
         The manager's address needs its secret's file, and the reverse.
         """
@@ -159,6 +167,13 @@ class Settings:
                 extensions = Extensions.from_directory(Path(extensions_dir))
             except ExtensionError as e:
                 raise SettingsError(f"{EXTENSIONS_DIR_ENV}={extensions_dir}: {e}") from None
+        access = None
+        access_file = env.get(ACCESS_FILE_ENV) or None
+        if access_file:
+            try:
+                access = load_config(access_file)
+            except (ConfigError, OSError) as e:
+                raise SettingsError(f"{ACCESS_FILE_ENV}={access_file}: {e}") from None
         return cls(
             neorc_url=url.rstrip("/") if url else None,
             neorc_token=token,
@@ -171,4 +186,5 @@ class Settings:
             shell_url=shell_url,
             github_token=(env.get(GITHUB_TOKEN_ENV) or "").strip() or None,
             extensions=extensions,
+            access=access,
         )

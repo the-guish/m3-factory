@@ -34,6 +34,34 @@
           }
         }
       ]
+    },
+    {
+      "clientId": "m3-console",
+      "description": "The console of the tests: a confidential client that signs people in. Keycloak reads its secret from M3_CONSOLE_CLIENT_SECRET, which examples/extensions/test.env sets.",
+      "publicClient": false,
+      "secret": "${M3_CONSOLE_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "http://127.0.0.1:8081/auth/callback"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "claim.name": "groups",
+            "full.path": "false",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
     }
   ],
   "users": [

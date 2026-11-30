@@ -532,7 +532,7 @@ the tasks, and each task's result and logs.
 - The console answers with the run's id, its branch and the link to the run in neorc's UI.
 - `M3_FACTORY_CONSOLE_NEORC_URL` holds the manager's address, and
   `M3_FACTORY_CONSOLE_NEORC_TOKEN_FILE` names the file with the secret of the console's neorc
-  caller. Nobody signs in to the console yet.
+  caller. `M3_FACTORY_CONSOLE_ACCESS_FILE` signs people in with oneberth-access.
 - Queues and Tasks read neorc's queues and tasks. Workers stays empty. [components/console/README.md](../../components/console/README.md)
   lists them.
 
