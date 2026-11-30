@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
@@ -17,7 +17,9 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError
 from starlette.responses import Response
 
+from m3_console import github
 from m3_console.catalog import Catalog
+from m3_console.github import GitHub, GitHubError
 from m3_console.guard import allowed_names, host_refusal, read_refusal, write_refusal
 from m3_console.neorc import NeorcError, NeorcManager
 from m3_console.settings import Settings
@@ -60,20 +62,25 @@ class NewCodeTask(BaseModel):
     time_limit_minutes: int
 
 
-CONTENT_SECURITY_POLICY = (
-    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; "
-    "connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
-    "form-action 'self'; frame-ancestors 'none'"
-)
-"""Scripts, styles, images and connections from the console's own origin alone, with no
-inline script or style. A compromised file then neither loads more code nor sends what it
-reads to another host."""
+def content_security_policy(shell_url: str | None = None) -> str:
+    """Scripts, styles, images and connections from the console's own origin alone, with no
+    inline script or style. A compromised file then neither loads more code nor sends what it
+    reads to another host. oneberth's shell alone may frame the console, when one is set."""
+    ancestors = shell_url or "'none'"
+    return (
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; "
+        "connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
+        f"form-action 'self'; frame-ancestors {ancestors}"
+    )
 
-SECURITY_HEADERS = {
-    "content-security-policy": CONTENT_SECURITY_POLICY,
-    "x-content-type-options": "nosniff",
-    "referrer-policy": "same-origin",
-}
+
+CONTENT_SECURITY_POLICY = content_security_policy()
+"""The policy without a shell: no page may frame the console."""
+
+APPLICATION_TITLE = "m3-factory"
+"""The console's title on the icon rail of oneberth's shell."""
+ICON = STATIC / "icon.svg"
+"""The console's icon on the rail."""
 
 
 def create_app(
@@ -81,29 +88,38 @@ def create_app(
     *,
     ui: bool | Path = True,
     transport: httpx.AsyncBaseTransport | None = None,
+    github_transport: httpx.AsyncBaseTransport | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> FastAPI:
     """The console's ASGI app.
 
     ``ui`` is ``True`` for the UI in the package or in ``settings.ui_dir``, a folder for
     another one, or ``False`` for the API alone. ``transport`` replaces the network to neorc's
-    manager, and ``clock`` the time a deadline starts from, for tests.
+    manager, ``github_transport`` the network to GitHub, and ``clock`` the time a deadline
+    starts from, for tests.
     """
     settings = settings or Settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        if not settings.neorc_configured:
-            app.state.neorc = None
-            yield
-            return
-        async with httpx.AsyncClient(
-            base_url=settings.neorc_url or "",
-            headers={"authorization": f"Bearer {settings.neorc_token}"},
-            timeout=settings.neorc_timeout,
-            transport=transport,
-        ) as client:
-            app.state.neorc = NeorcManager(client)
+        app.state.neorc = None
+        app.state.github = None
+        async with AsyncExitStack() as stack:
+            if settings.neorc_configured:
+                client = await stack.enter_async_context(
+                    httpx.AsyncClient(
+                        base_url=settings.neorc_url or "",
+                        headers={"authorization": f"Bearer {settings.neorc_token}"},
+                        timeout=settings.neorc_timeout,
+                        transport=transport,
+                    )
+                )
+                app.state.neorc = NeorcManager(client)
+            if settings.github_token:
+                hub = await stack.enter_async_context(
+                    github.client(settings.github_token, transport=github_transport)
+                )
+                app.state.github = GitHub(hub)
             yield
 
     # No docs pages: FastAPI's load Swagger UI from a CDN, with inline script, on the origin of
@@ -117,6 +133,14 @@ def create_app(
     )
     allowed_hosts = allowed_names(settings.allowed_hosts)
     catalog = settings.catalog
+    security_headers = {
+        "content-security-policy": content_security_policy(settings.shell_url),
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "same-origin",
+    }
+    # The shell's page asks from its own origin, with no credentials.
+    shell_cors = {"access-control-allow-origin": settings.shell_url} if settings.shell_url else {}
+    icon = ICON.read_bytes()
 
     @app.middleware("http")
     async def guard_and_headers(
@@ -128,8 +152,19 @@ def create_app(
             if refusal
             else await call_next(request)
         )
-        response.headers.update(SECURITY_HEADERS)
+        response.headers.update(security_headers)
         return response
+
+    # What the console says of itself to oneberth's shell, as an application on
+    # oneberth-access does: a title, and an icon on the console's own origin.
+    @app.get("/auth/application", include_in_schema=False)
+    async def application(request: Request) -> Response:
+        described = {"title": APPLICATION_TITLE, "icon": str(request.url_for("icon"))}
+        return JSONResponse(described, headers=shell_cors)
+
+    @app.get("/auth/icon", name="icon", include_in_schema=False)
+    async def icon_route() -> Response:
+        return Response(icon, media_type="image/svg+xml")
 
     @app.get("/health", tags=["service"])
     async def health() -> dict[str, str]:
@@ -141,7 +176,9 @@ def create_app(
         """What the UI needs to know of the service."""
         return {
             "neorc_configured": settings.neorc_configured,
-            "catalog_configured": catalog.configured,
+            "catalog_configured": bool(catalog.agents)
+            and (bool(catalog.repositories) or bool(settings.github_token)),
+            "repositories_from": "github" if settings.github_token else "catalog",
         }
 
     @app.get(
@@ -155,7 +192,46 @@ def create_app(
         refused = read_refusal(request, allowed_hosts)
         if refused:
             raise HTTPException(*refused)
-        return catalog.options()
+        options = catalog.options()
+        hub: GitHub | None = request.app.state.github
+        if hub is not None:
+            # GitHub's repositories, each with its default branch alone. The UI asks for the
+            # branches of the one a person picks.
+            try:
+                found = await hub.repositories()
+            except GitHubError as e:
+                raise HTTPException(e.status, e.detail) from None
+            options["repositories"] = [
+                {"name": r.name, "branches": [r.default_branch]} for r in found
+            ]
+        return options
+
+    @app.get(
+        "/api/code-task/branches",
+        tags=["console"],
+        responses={
+            403: {"description": "The read comes from another site."},
+            404: {"description": "The repository is not on the console's list."},
+        },
+    )
+    async def code_task_branches(request: Request, repository: str) -> dict[str, Any]:
+        """The branches a code task may start from in ``repository``, the default first."""
+        refused = read_refusal(request, allowed_hosts)
+        if refused:
+            raise HTTPException(*refused)
+        hub: GitHub | None = request.app.state.github
+        try:
+            if hub is None:
+                listed = catalog.repository(repository)
+                if listed is None:
+                    raise HTTPException(404, "This repository is not on the console's list.")
+                return {"branches": list(listed.branches)}
+            found = await hub.repository(repository)
+            if found is None:
+                raise HTTPException(404, "This repository is not on the console's list.")
+            return {"branches": await hub.branches(found)}
+        except GitHubError as e:
+            raise HTTPException(e.status, e.detail) from None
 
     @app.post(
         "/api/code-tasks",
@@ -187,7 +263,19 @@ def create_app(
         refused = write_refusal(request, allowed_hosts)
         if refused:
             raise HTTPException(*refused)
-        task = _code_task(await _json_object(request), catalog)
+        hub: GitHub | None = request.app.state.github
+        task = _code_task(await _json_object(request), catalog, github_listed=hub is not None)
+        if hub is not None:
+            try:
+                found = await hub.repository(task.repository)
+                if found is None:
+                    raise _refused("repository", "This repository is not on the console's list.")
+                if not await hub.has_branch(found, task.base_branch):
+                    raise _refused(
+                        "base_branch", f"This branch is not one of {found.name}'s on GitHub."
+                    )
+            except GitHubError as e:
+                raise HTTPException(e.status, e.detail) from None
         neorc = _configured(request)
         deadline = (clock() + timedelta(minutes=task.time_limit_minutes)).astimezone(UTC)
         inputs = {
@@ -241,19 +329,23 @@ def _refused(field: str, message: str) -> HTTPException:
     return HTTPException(422, [{"loc": [field], "msg": message, "type": "value_error"}])
 
 
-def _code_task(body: dict[str, Any], catalog: Catalog) -> NewCodeTask:
-    """The code task in ``body``, once each value is on the catalog's lists."""
+def _code_task(
+    body: dict[str, Any], catalog: Catalog, *, github_listed: bool = False
+) -> NewCodeTask:
+    """The code task in ``body``, once each value is on the catalog's lists. With
+    ``github_listed``, GitHub lists the repositories, and the caller checks them."""
     try:
         task = NewCodeTask.model_validate(body)
     except ValidationError as e:
         # Without the input: it may hold what JSON cannot carry, such as NaN.
         errors = e.errors(include_url=False, include_context=False, include_input=False)
         raise HTTPException(422, jsonable_encoder(errors)) from None
-    repository = catalog.repository(task.repository)
-    if repository is None:
-        raise _refused("repository", "This repository is not on the console's list.")
-    if task.base_branch not in repository.branches:
-        raise _refused("base_branch", f"This branch is not on the list of {repository.name}.")
+    if not github_listed:
+        repository = catalog.repository(task.repository)
+        if repository is None:
+            raise _refused("repository", "This repository is not on the console's list.")
+        if task.base_branch not in repository.branches:
+            raise _refused("base_branch", f"This branch is not on the list of {repository.name}.")
     agent = catalog.agent(task.harness)
     if agent is None:
         raise _refused("harness", "This agent is not on the console's list.")

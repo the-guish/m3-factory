@@ -146,12 +146,12 @@ The Compose project of the tests runs the console beside neorc's manager, its sc
 neorc worker (README.md, "The Compose project of the tests"):
 
     docker build -f components/worker/Dockerfile -t m3-worker .
-    docker compose --project-directory deploy/compose up --build
+    docker compose --project-directory deploy/compose --env-file deploy/compose/test.env up --build
 
 The console then serves at `http://127.0.0.1:8081`. To run the console from the workspace instead,
-with the Compose project's manager and the console's secret from `deploy/compose/.env`:
+with the Compose project's manager and the console's secret from `deploy/compose/test.env`:
 
-    sed -n 's/^NEORC_CALLER_M3_CONSOLE_SECRET=//p' deploy/compose/.env > /tmp/console-token
+    sed -n 's/^NEORC_CALLER_M3_CONSOLE_SECRET=//p' deploy/compose/test.env > /tmp/console-token
     uv sync
     M3_FACTORY_CONSOLE_NEORC_URL=http://127.0.0.1:8420 \
       M3_FACTORY_CONSOLE_NEORC_TOKEN_FILE=/tmp/console-token \

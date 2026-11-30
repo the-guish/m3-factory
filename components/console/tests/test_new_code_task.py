@@ -173,7 +173,11 @@ async def test_without_a_manager_a_code_task_answers_503() -> None:
         config = await http.get("/api/config")
         response = await http.post("/api/code-tasks", json=code_task())
 
-        assert config.json() == {"neorc_configured": False, "catalog_configured": True}
+        assert config.json() == {
+            "neorc_configured": False,
+            "catalog_configured": True,
+            "repositories_from": "catalog",
+        }
         assert response.status_code == 503
         assert "M3_FACTORY_CONSOLE_NEORC_URL" in response.json()["detail"]
 
@@ -184,7 +188,11 @@ async def test_without_a_catalog_every_value_is_off_the_lists() -> None:
         options = await http.get("/api/code-task/options")
         response = await http.post("/api/code-tasks", json=code_task())
 
-        assert config.json() == {"neorc_configured": False, "catalog_configured": False}
+        assert config.json() == {
+            "neorc_configured": False,
+            "catalog_configured": False,
+            "repositories_from": "catalog",
+        }
         assert options.json()["repositories"] == [] and options.json()["agents"] == []
         assert response.status_code == 422
 
@@ -195,6 +203,7 @@ async def test_the_config_says_a_manager_and_a_catalog_are_there(
     assert (await console.get("/api/config")).json() == {
         "neorc_configured": True,
         "catalog_configured": True,
+        "repositories_from": "catalog",
     }
 
 

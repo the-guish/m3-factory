@@ -258,8 +258,8 @@ main:focus { outline: none; }
 .editor textarea { width: 100%; font-family: var(--mono); font-size: 13px; line-height: 1.5; tab-size: 2; min-height: 280px; }
 .form > label { margin-bottom: -8px; }
 .conn { margin: -6px 0 0; }
-.field { display: flex; flex-direction: column; gap: 6px; }
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .field > label { font-weight: 600; font-size: 13px; }
-.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
 @media (max-width: 700px) { .row2 { grid-template-columns: 1fr; } }
 .started { border-top: var(--border) solid var(--line); margin-top: 16px; padding-top: 4px; }

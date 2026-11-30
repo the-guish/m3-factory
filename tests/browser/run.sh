@@ -29,7 +29,8 @@ export M3_CONSOLE_PORT="${M3_CONSOLE_PORT:-28081}"
 console="http://127.0.0.1:$M3_CONSOLE_PORT"
 
 compose() {
-    docker compose --project-name m3-factory-browser --project-directory deploy/compose "$@"
+    docker compose --project-name m3-factory-browser --project-directory deploy/compose \
+        --env-file deploy/compose/test.env "$@"
 }
 
 step() {
@@ -68,6 +69,6 @@ compose up --detach --no-build --wait
 
 step 'a person starts a code task in the browser, the worker runs it, and ada sees it in neorc'
 # The scheduler's secret reads runs: the test checks the run's end with it.
-M3_NEORC_TOKEN=$(sed -n 's/^NEORC_CALLER_SCHEDULER_SECRET=//p' deploy/compose/.env) \
+M3_NEORC_TOKEN=$(sed -n 's/^NEORC_CALLER_SCHEDULER_SECRET=//p' deploy/compose/test.env) \
     M3_NEORC_URL="http://127.0.0.1:$M3_NEORC_PORT" \
     uv run pytest tests/browser/browser_journey.py --base-url "$console" "$@"

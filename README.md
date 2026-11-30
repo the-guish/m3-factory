@@ -10,7 +10,7 @@ tests start it on one host, and a person starts it the same way. The neorc worke
 from the worker's, which Compose does not build:
 
     docker build -f components/worker/Dockerfile -t m3-worker .
-    docker compose --project-directory deploy/compose up --build
+    docker compose --project-directory deploy/compose --env-file deploy/compose/test.env up --build
 
 The console serves on http://127.0.0.1:8081. Its "+ Code Task" offers the repositories, their
 branches, the agents and their models of `deploy/compose/catalog.toml`, and starts a run of the
@@ -26,9 +26,9 @@ The console's API starts one the same way:
              "model": "claude-opus-5-5", "reasoning_effort": "high", "time_limit_minutes": 60}'
 
 neorc's manager answers on http://127.0.0.1:8420. The scheduler's secret, in
-`deploy/compose/.env`, reads a run:
+`deploy/compose/test.env`, reads a run:
 
-    secret=$(sed -n 's/^NEORC_CALLER_SCHEDULER_SECRET=//p' deploy/compose/.env)
+    secret=$(sed -n 's/^NEORC_CALLER_SCHEDULER_SECRET=//p' deploy/compose/test.env)
     curl http://127.0.0.1:8420/neorc/runs/<run id> -H "Authorization: Bearer $secret"
 
 The console's link "Open the run in neorc" opens the run in neorc's UI. Click "Sign in" there, and

@@ -26,7 +26,8 @@ console="http://127.0.0.1:$M3_CONSOLE_PORT"
 manager="http://127.0.0.1:$M3_NEORC_PORT"
 
 compose() {
-    docker compose --project-name m3-factory-e2e --project-directory deploy/compose "$@"
+    docker compose --project-name m3-factory-e2e --project-directory deploy/compose \
+        --env-file deploy/compose/test.env "$@"
 }
 
 step() {
@@ -121,8 +122,8 @@ if [ "${M3_E2E_NO_BUILD:-}" != 1 ]; then
 fi
 
 # The scheduler's secret reads flows and runs: the journey checks the manager's side with it.
-scheduler=$(sed -n 's/^NEORC_CALLER_SCHEDULER_SECRET=//p' deploy/compose/.env)
-[ -n "$scheduler" ] || fail "deploy/compose/.env holds no scheduler's secret"
+scheduler=$(sed -n 's/^NEORC_CALLER_SCHEDULER_SECRET=//p' deploy/compose/test.env)
+[ -n "$scheduler" ] || fail "deploy/compose/test.env holds no scheduler's secret"
 
 step "start neorc's manager and scheduler, upload the flows, start the neorc worker and the console"
 compose up --detach --no-build --wait --scale keycloak=0

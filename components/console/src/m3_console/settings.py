@@ -6,6 +6,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from m3_console.catalog import Catalog, CatalogError
 from m3_console.guard import host_name
@@ -18,6 +19,8 @@ UI_DIR_ENV = "M3_FACTORY_CONSOLE_UI_DIR"
 ALLOWED_HOSTS_ENV = "M3_FACTORY_CONSOLE_ALLOWED_HOSTS"
 HOST_ENV = "M3_FACTORY_CONSOLE_HOST"
 PORT_ENV = "M3_FACTORY_CONSOLE_PORT"
+SHELL_URL_ENV = "M3_FACTORY_CONSOLE_SHELL_URL"
+GITHUB_TOKEN_ENV = "M3_FACTORY_CONSOLE_GITHUB_TOKEN"
 
 DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1", "::1")
 DEFAULT_HOST = "127.0.0.1"
@@ -51,6 +54,13 @@ class Settings:
     """The host names a request may name in its ``Host`` header; ``*`` for any."""
     host: str = DEFAULT_HOST
     port: int = DEFAULT_PORT
+    shell_url: str | None = None
+    """The origin of oneberth's shell, which may show the console in a frame under its icon
+    rail. Without it, no page may frame the console."""
+    # repr=False keeps the secret out of logs and tracebacks.
+    github_token: str | None = field(default=None, repr=False)
+    """A GitHub token. With it, the repositories of "+ Code Task" are those it can push to, in
+    place of the catalog's."""
 
     @property
     def neorc_configured(self) -> bool:
@@ -79,6 +89,10 @@ class Settings:
           by commas, with any port dropped; ``localhost``, ``127.0.0.1`` and ``::1`` by default.
         - ``M3_FACTORY_CONSOLE_HOST`` and ``M3_FACTORY_CONSOLE_PORT``: where it listens;
           ``127.0.0.1`` and ``8081`` by default.
+        - ``M3_FACTORY_CONSOLE_SHELL_URL``: the origin of oneberth's shell, such as
+          ``https://m3.example``. That origin alone may show the console in a frame.
+        - ``M3_FACTORY_CONSOLE_GITHUB_TOKEN``: a GitHub token. "+ Code Task" then offers the
+          repositories it can push to, in place of the catalog's.
 
         The manager's address needs its secret's file, and the reverse.
         """
@@ -118,6 +132,20 @@ class Settings:
         port_text = env.get(PORT_ENV) or str(DEFAULT_PORT)
         if not port_text.isdigit() or not 0 < int(port_text) < 65536:
             raise SettingsError(f"{PORT_ENV}={port_text}: expected a port, from 1 to 65535")
+        shell_url = env.get(SHELL_URL_ENV) or None
+        if shell_url:
+            shell_url = shell_url.rstrip("/").lower()
+            parts = urlsplit(shell_url)
+            if (
+                parts.scheme not in {"http", "https"}
+                or not parts.hostname
+                or parts.path
+                or parts.query
+                or parts.fragment
+            ):
+                raise SettingsError(
+                    f"{SHELL_URL_ENV}={shell_url}: expected an origin, such as https://m3.example"
+                )
         return cls(
             neorc_url=url.rstrip("/") if url else None,
             neorc_token=token,
@@ -127,4 +155,6 @@ class Settings:
             allowed_hosts=hosts,
             host=env.get(HOST_ENV) or DEFAULT_HOST,
             port=int(port_text),
+            shell_url=shell_url,
+            github_token=(env.get(GITHUB_TOKEN_ENV) or "").strip() or None,
         )

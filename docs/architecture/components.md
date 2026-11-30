@@ -527,7 +527,7 @@ components/
   cred-authz/   Dockerfile, pyproject.toml, src/
   console/      Dockerfile, pyproject.toml, src/: the console, with its UI in src/m3_console/static/
 deploy/
-  compose/      the Compose project of the tests: compose.yaml, its secrets in .env, the
+  compose/      the Compose project of the tests: compose.yaml, its secrets in test.env, the
                 console's catalog, neorc/: neorc's image and its configuration, keycloak/: the
                 realm of the tests
   aws/          the EKS manifests, and images/: the AWS images of the worker and cred-authz
@@ -559,7 +559,7 @@ pyproject.toml  the uv workspace of the Python packages, with uv.lock
   alone mounts its database.
 - `deploy/compose/neorc/` holds the manager's `oneberth.toml` and `roles.toml`. The four callers
   are neorc's scheduler, `m3-ci`, `m3-worker` and `m3-console`.
-- `deploy/compose/.env` holds the secrets, for the tests on one host alone. Compose hands the
+- `deploy/compose/test.env` holds the secrets, for the tests on one host alone. Compose hands the
   worker and the console each its own secret as a file, under `/run/secrets/`.
 - The identity provider of `oneberth.toml` is the Keycloak of the tests. Its realm, in
   `deploy/compose/keycloak/realm.json`, holds one person, `ada`, of the group `m3-users`.

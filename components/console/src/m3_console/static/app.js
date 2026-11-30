@@ -419,7 +419,7 @@ const modelLabel = (m) => m.label || `${m.model} (${m.provider})`;
 const options = (items, value, label, selected) =>
   items.map((it, i) => `<option value="${esc(value(it, i))}" ${value(it, i) === selected ? "selected" : ""}>${esc(label(it))}</option>`).join("");
 
-// The lists come from the console's catalog: the repositories with their branches, the agents
+// The lists come from the console's catalog, or the repositories from GitHub: the repositories with their branches, the agents
 // with their efforts and models, and the time limits. The form offers nothing else, and the
 // console's server checks each value again.
 function codeTaskScreen() {
@@ -513,9 +513,25 @@ function codeTaskForm(config, lists, from) {
   const err = view.querySelector("#ct-error");
   const repo = () => repos.find((r) => r.name === el.repository.value);
   const agent = () => agents.find((a) => a.harness === el.harness.value);
-  const fillBranches = (wanted) => {
-    const branches = repo()?.branches ?? [];
+  // With GitHub's list, a repository comes with its default branch alone: the rest load when a
+  // person picks it, once per repository.
+  const fetched = {};
+  const putBranches = (branches, wanted) => {
     el.base_branch.innerHTML = options(branches, (b) => b, (b) => b, branches.includes(wanted) ? wanted : branches[0]);
+  };
+  const fillBranches = (wanted) => {
+    const name = el.repository.value;
+    putBranches(fetched[name] ?? repo()?.branches ?? [], wanted);
+    if (config.repositories_from !== "github" || fetched[name] || !name) return;
+    api(`code-task/branches?repository=${encodeURIComponent(name)}`).then(
+      (answer) => {
+        fetched[name] = answer.branches;
+        if (el.repository.value !== name) return;
+        putBranches(answer.branches, el.base_branch.value);
+        show();
+      },
+      (e) => { err.textContent = `The branches of ${name}: ${e.message}`; }
+    );
   };
   const fillAgent = () => {
     const a = agent();
