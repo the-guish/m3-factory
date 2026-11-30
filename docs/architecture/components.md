@@ -15,6 +15,10 @@ neorc. A component in Python uses Python 3.12 and `uv`.
 The components share the library `m3-core`, with the models and the ports. Each port has adapters,
 in packages of their own ([ports-and-adapters.md](ports-and-adapters.md)).
 
+The library `tracklink` (`components/tracklink/`) gives one async interface over Jira, Shortcut
+and Linear. It is no component of its own: no image runs it yet, and an image that needs it copies
+it in ([components/tracklink/README.md](../../components/tracklink/README.md), "Delivery").
+
 neorc holds the flows, their runs and the tasks of each run. Its manager and its scheduler run as
 neorc's own documentation says; m3-factory adds its flows, in `components/worker-neorc/flows/`,
 and its worker. m3-factory holds no queue service of its own.

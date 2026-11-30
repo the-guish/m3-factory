@@ -1,0 +1,29 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tracklink"
+version = "0.1.0"
+description = "One async interface over the issue trackers Jira, Shortcut and Linear"
+readme = "README.md"
+requires-python = ">=3.12"
+authors = [{ name = "Luis Castro" }]
+keywords = ["jira", "shortcut", "linear", "issue tracker", "httpx2"]
+# The package is laid out for PyPI, but m3-factory copies it into its images and publishes nothing
+# (README.md, "Delivery"). The classifier makes PyPI refuse an upload by mistake.
+classifiers = [
+    "Private :: Do Not Upload",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Framework :: AsyncIO",
+    "Typing :: Typed",
+]
+# httpx2 alone: the models are dataclasses of the standard library.
+dependencies = ["httpx2>=2.16"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tracklink"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/tracklink", "tests", "README.md"]
