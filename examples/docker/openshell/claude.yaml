@@ -1,0 +1,25 @@
+# The provider profile of a Claude subscription's OAuth token. The sandbox holds a placeholder in
+# CLAUDE_CODE_OAUTH_TOKEN. The sandbox's fabric-agent-ctl writes it in Claude Code's credentials
+# file, and the gateway swaps it in the Bearer header of a request to api.anthropic.com alone.
+#
+# setup.sh imports this profile, and makes the provider m3-claude of the token in .env.
+id: m3-claude
+display_name: m3-factory Claude
+description: The Claude subscription of m3-factory's sandbox, for Claude Code
+category: inference
+credentials:
+  - name: oauth_token
+    description: A Claude subscription's OAuth token, from `claude setup-token`
+    env_vars: [CLAUDE_CODE_OAUTH_TOKEN]
+    required: true
+    auth_style: bearer
+    header_name: authorization
+endpoints:
+  - host: api.anthropic.com
+    port: 443
+    protocol: rest
+    access: read-write
+    enforcement: enforce
+# Claude Code, as Fabric's Claude adapter bundles it in components/sandbox/Dockerfile.
+binaries:
+  - /opt/fabric/lib/python3.12/site-packages/claude_agent_sdk/_bundled/claude

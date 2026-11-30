@@ -1,5 +1,5 @@
 # The sign-in of the neorc manager of the tests, as oneberth-access reads it. A secret is the name
-# of an environment variable, and deploy/compose/test.env sets them.
+# of an environment variable, and examples/docker/test.env sets them.
 #
 # The manager's public address is the one Compose publishes on this host.
 public_url = "http://127.0.0.1:8420"
@@ -11,7 +11,7 @@ roles = "roles.toml"
 # The origin of oneberth's shell, which shows the manager in a frame under its icon rail.
 shell = "http://127.0.0.1:8000"
 
-# The Keycloak of the tests, with the realm of deploy/compose/keycloak/realm.json. The manager and
+# The Keycloak of the tests, with the realm of examples/docker/keycloak/realm.json. The manager and
 # the browser both reach it at this address. The manager asks it only when a person signs in, so
 # the callers need no Keycloak running. A deployment names its own provider.
 [identity_provider]

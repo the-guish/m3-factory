@@ -26,6 +26,11 @@ provider = "anthropic"
 model = "claude-sonnet-5-5"
 label = "Claude Sonnet 5.5"
 
+[[agents.models]]
+provider = "anthropic"
+model = "claude-haiku-4-5"
+label = "Claude Haiku 4.5"
+
 [[agents]]
 harness = "nvidia.fabric.codex"
 label = "Codex"

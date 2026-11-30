@@ -9,7 +9,7 @@
   "clients": [
     {
       "clientId": "neorc",
-      "description": "The neorc manager of the tests: a confidential client that signs people in. Keycloak reads its secret from NEORC_CLIENT_SECRET, which deploy/compose/test.env sets.",
+      "description": "The neorc manager of the tests: a confidential client that signs people in. Keycloak reads its secret from NEORC_CLIENT_SECRET, which examples/docker/test.env sets.",
       "publicClient": false,
       "secret": "${NEORC_CLIENT_SECRET}",
       "standardFlowEnabled": true,

@@ -21,7 +21,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from nemo_fabric import FabricConfig, RunResult
 
-from m3_worker.sandbox import Completed, Sandbox
+from m3_worker.sandbox import Again, Completed, Sandbox
 from m3_worker.settings import Settings
 
 CLAUDE = "nvidia.fabric.claude"
@@ -41,6 +41,9 @@ _GIT = {
 """git as a fresh machine has it: this machine's own settings stay out of the tests."""
 
 Agent = Callable[[FabricConfig, str], Awaitable[RunResult]]
+
+DONE = '{"summary": "Done."}'
+"""An answer that every task takes: a JSON object, with the summary of a code task."""
 
 
 def result(**fields: Any) -> RunResult:
@@ -222,7 +225,7 @@ class LocalSandbox(Sandbox):
         self.agent: Agent = self._answers
 
     async def _answers(self, config: FabricConfig, text: str) -> RunResult:
-        return result(status="succeeded", output={"response": "Done."})
+        return result(status="succeeded", output={"response": DONE})
 
     async def start(self) -> None:
         self.starts += 1
@@ -269,10 +272,18 @@ class LocalSandbox(Sandbox):
         assert process.returncode is not None
         return Completed(process.returncode, out.decode(), err.decode())
 
-    async def run_agent(self, config: FabricConfig, text: str) -> RunResult:
+    async def run_agent(
+        self, config: FabricConfig, text: str, again: Again | None = None
+    ) -> RunResult:
         self.configs.append(config)
         self.inputs.append(text)
-        return await self.agent(config, text)
+        ended = await self.agent(config, text)
+        more = None if again is None else again(ended)
+        if more is not None:
+            # The same harness answers once more, as a sandbox has it.
+            self.inputs.append(more)
+            ended = await self.agent(config, more)
+        return ended
 
     async def close(self) -> None:
         self.closed = True

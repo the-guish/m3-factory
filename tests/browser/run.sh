@@ -4,7 +4,7 @@
 # and signs in at Keycloak as ada. It runs the Compose project of the tests: neorc's manager and
 # scheduler, Keycloak, the upload of the flows, the neorc worker and the console.
 #
-# The sign-in needs the two fixed addresses of deploy/compose/neorc/oneberth.toml. The manager
+# The sign-in needs the two fixed addresses of examples/docker/neorc/oneberth.toml. The manager
 # takes the host's port 8420, and Keycloak the port 8080. Both ports must be free.
 #
 #     tests/browser/run.sh
@@ -29,8 +29,8 @@ export M3_CONSOLE_PORT="${M3_CONSOLE_PORT:-28081}"
 console="http://127.0.0.1:$M3_CONSOLE_PORT"
 
 compose() {
-    docker compose --project-name m3-factory-browser --project-directory deploy/compose \
-        --env-file deploy/compose/test.env "$@"
+    docker compose --project-name m3-factory-browser --project-directory examples/docker \
+        --env-file examples/docker/test.env "$@"
 }
 
 step() {
@@ -54,7 +54,7 @@ trap finish EXIT
 step 'build the images'
 if [ "${M3_E2E_NO_BUILD:-}" != 1 ]; then
     # shellcheck disable=SC2086  # the extra arguments split on purpose
-    docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f deploy/compose/neorc/Dockerfile -t m3-neorc .
+    docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f examples/docker/neorc/Dockerfile -t m3-neorc .
     # shellcheck disable=SC2086
     docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f components/worker/Dockerfile -t m3-worker .
     # shellcheck disable=SC2086
@@ -69,6 +69,6 @@ compose up --detach --no-build --wait
 
 step 'a person starts a code task in the browser, the worker runs it, and ada sees it in neorc'
 # The scheduler's secret reads runs: the test checks the run's end with it.
-M3_NEORC_TOKEN=$(sed -n 's/^NEORC_CALLER_SCHEDULER_SECRET=//p' deploy/compose/test.env) \
+M3_NEORC_TOKEN=$(sed -n 's/^NEORC_CALLER_SCHEDULER_SECRET=//p' examples/docker/test.env) \
     M3_NEORC_URL="http://127.0.0.1:$M3_NEORC_PORT" \
     uv run pytest tests/browser/browser_journey.py --base-url "$console" "$@"

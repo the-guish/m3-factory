@@ -159,7 +159,7 @@ Each adapter registers under an entry-point group of its port:
 | `m3-worker-aws`, `m3-cred-authz-aws` | the base image of each | `m3-aws-secrets` |
 
 The Dockerfiles of the base images are in `components/`. The Dockerfiles of a cloud's images are
-in `deploy/<cloud>/images/`. `m3-neorc` is in `deploy/compose/neorc/`, since a deployment runs
+in `deploy/<cloud>/images/`. `m3-neorc` is in `examples/docker/neorc/`, since a deployment runs
 neorc as neorc's own documentation says.
 
 ## Adapters per cloud

@@ -1,9 +1,10 @@
-# The Compose project of the tests: tests/e2e/run.sh and tests/browser/run.sh run it on one
-# host. m3-factory runs in the cloud, so this project is no local environment.
+# m3-factory with neorc on one host. tests/e2e/run.sh and tests/browser/run.sh run this file
+# alone, with the stand-in runner. agent.yaml adds a real agent: Claude Code in an OpenShell
+# sandbox, with the tokens of .env.
 #
 # neorc's manager and scheduler run beside m3-factory's neorc worker and console. neorc's
 # processes and m3-factory's share nothing but the manager's address and a secret each. The
-# manager alone mounts its database. deploy/compose/test.env holds the secrets, for the tests alone.
+# manager alone mounts its database. examples/docker/test.env holds the secrets, for the tests alone.
 #
 # The console serves on http://127.0.0.1:8081. Its "+ Code Task" starts a run of the neorc flow
 # m3_code_task on the manager, and the neorc worker runs the run's one task. The manager answers
@@ -16,9 +17,10 @@
 # The worker's image starts from m3-worker, which Compose does not build: build it first.
 #
 #     docker build -f components/worker/Dockerfile -t m3-worker .
-#     docker compose --project-directory deploy/compose --env-file deploy/compose/test.env up --build
+#     docker compose --project-directory examples/docker --env-file examples/docker/test.env up --build
 #
-# deploy/compose/.env, which git ignores, may hold a GitHub token for the console.
+# examples/docker/.env, which git ignores, may hold GITHUB_TOKEN: pass --env-file
+# examples/docker/.env too, and the console lists the token's repositories.
 
 name: m3-factory
 
@@ -32,7 +34,7 @@ services:
     image: m3-neorc
     build:
       context: ../..
-      dockerfile: deploy/compose/neorc/Dockerfile
+      dockerfile: examples/docker/neorc/Dockerfile
     command:
       - neorc
       - manager
@@ -43,12 +45,12 @@ services:
       - --config
       - /etc/neorc/oneberth.toml
     environment:
-      NEORC_SESSION_SECRET: ${NEORC_SESSION_SECRET:?pass --env-file deploy/compose/test.env}
-      NEORC_CLIENT_SECRET: ${NEORC_CLIENT_SECRET:?pass --env-file deploy/compose/test.env}
-      NEORC_CALLER_SCHEDULER_SECRET: ${NEORC_CALLER_SCHEDULER_SECRET:?pass --env-file deploy/compose/test.env}
-      NEORC_CALLER_M3_CI_SECRET: ${NEORC_CALLER_M3_CI_SECRET:?pass --env-file deploy/compose/test.env}
-      NEORC_CALLER_M3_WORKER_SECRET: ${NEORC_CALLER_M3_WORKER_SECRET:?pass --env-file deploy/compose/test.env}
-      NEORC_CALLER_M3_CONSOLE_SECRET: ${NEORC_CALLER_M3_CONSOLE_SECRET:?pass --env-file deploy/compose/test.env}
+      NEORC_SESSION_SECRET: ${NEORC_SESSION_SECRET:?pass --env-file examples/docker/test.env}
+      NEORC_CLIENT_SECRET: ${NEORC_CLIENT_SECRET:?pass --env-file examples/docker/test.env}
+      NEORC_CALLER_SCHEDULER_SECRET: ${NEORC_CALLER_SCHEDULER_SECRET:?pass --env-file examples/docker/test.env}
+      NEORC_CALLER_M3_CI_SECRET: ${NEORC_CALLER_M3_CI_SECRET:?pass --env-file examples/docker/test.env}
+      NEORC_CALLER_M3_WORKER_SECRET: ${NEORC_CALLER_M3_WORKER_SECRET:?pass --env-file examples/docker/test.env}
+      NEORC_CALLER_M3_CONSOLE_SECRET: ${NEORC_CALLER_M3_CONSOLE_SECRET:?pass --env-file examples/docker/test.env}
     volumes:
       - neorc-manager:/data
       - ./neorc/oneberth.toml:/etc/neorc/oneberth.toml:ro
@@ -78,7 +80,7 @@ services:
         restart: true
     environment:
       # The realm file reads the client's secret from this variable.
-      NEORC_CLIENT_SECRET: ${NEORC_CLIENT_SECRET:?pass --env-file deploy/compose/test.env}
+      NEORC_CLIENT_SECRET: ${NEORC_CLIENT_SECRET:?pass --env-file examples/docker/test.env}
     volumes:
       - ./keycloak/realm.json:/opt/keycloak/data/import/realm.json:ro
     # The image has no curl. The realm answers once Keycloak has imported it.
@@ -99,7 +101,7 @@ services:
     command: ["neorc", "scheduler", "start"]
     environment:
       <<: *neorc-client
-      NEORC_API_TOKEN: ${NEORC_CALLER_SCHEDULER_SECRET:?pass --env-file deploy/compose/test.env}
+      NEORC_API_TOKEN: ${NEORC_CALLER_SCHEDULER_SECRET:?pass --env-file examples/docker/test.env}
 
   # Uploads m3-factory's flows as the caller m3-ci, as CI would, then exits. The upload declares
   # the queue m3-code first.
@@ -112,7 +114,7 @@ services:
     command: ["neorc", "flows", "upload", "/flows"]
     environment:
       <<: *neorc-client
-      NEORC_API_TOKEN: ${NEORC_CALLER_M3_CI_SECRET:?pass --env-file deploy/compose/test.env}
+      NEORC_API_TOKEN: ${NEORC_CALLER_M3_CI_SECRET:?pass --env-file examples/docker/test.env}
     volumes:
       - ../../components/worker-neorc/flows:/flows:ro
 
@@ -128,7 +130,7 @@ services:
     environment:
       <<: *neorc-client
       M3_NEORC_TOKEN_FILE: /run/secrets/neorc-worker
-      # The stand-in runner, until the OpenShell gateway joins this project.
+      # The stand-in runner. agent.yaml sets fabric-openshell.
       M3_RUNNER: receipt
     secrets:
       - neorc-worker
@@ -144,12 +146,9 @@ services:
       M3_FACTORY_CONSOLE_NEORC_UI_URL: http://127.0.0.1:${M3_NEORC_PORT:-8420}
       M3_FACTORY_CONSOLE_CATALOG_FILE: /etc/m3/catalog.toml
       M3_FACTORY_CONSOLE_SHELL_URL: http://127.0.0.1:8000
-    # A GitHub token, kept out of git: with it, "+ Code Task" lists the repositories it can push
-    # to, in place of catalog.toml's. Write M3_FACTORY_CONSOLE_GITHUB_TOKEN=... in .env,
-    # which git ignores.
-    env_file:
-      - path: ./.env
-        required: false
+      # With GITHUB_TOKEN of .env, "+ Code Task" lists the repositories that the token pushes
+      # to, in place of catalog.toml's.
+      M3_FACTORY_CONSOLE_GITHUB_TOKEN: ${GITHUB_TOKEN:-}
     secrets:
       - neorc-console
     volumes:

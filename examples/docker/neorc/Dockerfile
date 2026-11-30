@@ -2,7 +2,7 @@
 # so this one builds neorc from the commit that the root pyproject.toml pins. It names no cloud.
 # Build it from the repository's root:
 #
-#     docker build -f deploy/compose/neorc/Dockerfile -t m3-neorc .
+#     docker build -f examples/docker/neorc/Dockerfile -t m3-neorc .
 #
 # A deployment runs neorc as neorc's own documentation says. m3-factory adds its flows
 # (components/worker-neorc/flows/) and its worker (components/worker-neorc/).

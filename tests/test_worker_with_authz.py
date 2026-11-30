@@ -95,6 +95,7 @@ async def test_a_revoked_token_opens_nothing(setup: Settings, authz: FastAPI) ->
 async def test_cred_authz_moves_the_deadline_that_the_worker_extends(
     setup: Settings, authz: FastAPI
 ) -> None:
+    assert setup.credentials is not None
     # A token of a tenth of a second, which the worker extends four times in that time.
     brief = setup.model_copy(
         update={"credentials": setup.credentials.model_copy(update={"token_hours": 0.1 / 3600})}

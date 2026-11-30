@@ -18,7 +18,7 @@ neorc holds the flows, their runs and the tasks of each run. Its manager and its
 neorc's own documentation says; m3-factory adds its flows, in `components/worker-neorc/flows/`,
 and its worker. m3-factory holds no queue service of its own.
 
-The Compose project of the tests is in `deploy/compose/`. The AWS deployment is in
+The Compose project of the tests is in `examples/docker/`. The AWS deployment is in
 `deploy/aws/`, and [docs/deployment/aws/overview.md](../deployment/aws/overview.md) describes it.
 
 ```
@@ -527,11 +527,12 @@ components/
   cred-authz/   Dockerfile, pyproject.toml, src/
   console/      Dockerfile, pyproject.toml, src/: the console, with its UI in src/m3_console/static/
 deploy/
-  compose/      the Compose project of the tests: compose.yaml, its secrets in test.env, the
-                console's catalog, neorc/: neorc's image and its configuration, keycloak/: the
-                realm of the tests
   aws/          the EKS manifests, and images/: the AWS images of the worker and cred-authz
   openshell/    the provider profile of a sandbox's token, for the gateway of any deployment
+examples/
+  docker/       the Compose project: compose.yaml, its test secrets in test.env, the console's
+                catalog, neorc/: neorc's image and its configuration, keycloak/: the realm of
+                the tests, openshell/: the gateway's configuration and its provider profiles
 docs/
   architecture/
   deployment/aws/
@@ -543,7 +544,7 @@ pyproject.toml  the uv workspace of the Python packages, with uv.lock
 
 ## The Compose project of the tests
 
-`deploy/compose/compose.yaml` runs neorc and m3-factory on one host, for `tests/e2e/run.sh` and
+`examples/docker/compose.yaml` runs neorc and m3-factory on one host, for `tests/e2e/run.sh` and
 `tests/browser/run.sh`. m3-factory runs in the cloud. The project is no local environment.
 
 | service | runs |
@@ -553,16 +554,16 @@ pyproject.toml  the uv workspace of the Python packages, with uv.lock
 | `neorc-scheduler` | neorc's scheduler |
 | `flows-upload` | once, as `m3-ci`: declares the queue `m3-code` and uploads the flows |
 | `worker` | the neorc worker, with the `receipt` runner |
-| `console` | the console, with `deploy/compose/catalog.toml`, at `http://127.0.0.1:8081` |
+| `console` | the console, with `examples/docker/catalog.toml`, at `http://127.0.0.1:8081` |
 
 - neorc's processes and m3-factory's share the manager's address and a secret each. The manager
   alone mounts its database.
-- `deploy/compose/neorc/` holds the manager's `oneberth.toml` and `roles.toml`. The four callers
+- `examples/docker/neorc/` holds the manager's `oneberth.toml` and `roles.toml`. The four callers
   are neorc's scheduler, `m3-ci`, `m3-worker` and `m3-console`.
-- `deploy/compose/test.env` holds the secrets, for the tests on one host alone. Compose hands the
+- `examples/docker/test.env` holds the secrets, for the tests on one host alone. Compose hands the
   worker and the console each its own secret as a file, under `/run/secrets/`.
 - The identity provider of `oneberth.toml` is the Keycloak of the tests. Its realm, in
-  `deploy/compose/keycloak/realm.json`, holds one person, `ada`, of the group `m3-users`.
+  `examples/docker/keycloak/realm.json`, holds one person, `ada`, of the group `m3-users`.
 - The role `user` holds the group `m3-users`. `tests/browser/run.sh` signs in to neorc's UI as
   `ada`, and `tests/e2e/run.sh` runs without Keycloak.
 - The manager and the browser reach Keycloak at one address. Keycloak shares the manager's
