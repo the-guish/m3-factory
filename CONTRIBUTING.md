@@ -51,17 +51,20 @@ The Python packages share one uv workspace, on Python 3.12.
     tests/proxy/run.sh
     uv run playwright install chromium && tests/browser/run.sh
 
-- `uv run pytest` runs the tests of every package, and of the worker with the task queue. The
-  task queue's tests need PostgreSQL: `pgserver` starts one for the session, or
-  `M3_TEST_DATABASE_URL` names a server of your own.
-- `tests/e2e/run.sh` builds the images and sends tasks through the local Compose project. A
-  change to a Dockerfile, to `deploy/compose/` or to an endpoint runs it before it is done.
+- `uv run pytest` runs the tests of every package, of the console with neorc, and of the flow
+  `m3_code_task` on neorc's in-memory cluster. `uv sync` builds neorc from the commit that the
+  root `pyproject.toml` pins, with git.
+- `tests/e2e/run.sh` builds the images and starts a code task through the Compose project of the
+  tests: the console, neorc's manager and scheduler, the upload of the flows, and the neorc
+  worker. A change to a Dockerfile, to `examples/docker/`, to a flow or to an endpoint runs it
+  before it is done.
 - `tests/proxy/run.sh` builds the images of `cred-proxy` and `cred-authz`, and sends a task's
   requests through them to a stand-in for Anthropic, OpenAI, GitHub and the tools server. A
   change to either component runs it before it is done.
-- `tests/browser/run.sh` opens the console of the local Compose project in Chromium, submits a
-  task there, and sees its result on the task's page. A change to the console's UI runs it
-  before it is done.
+- `tests/browser/run.sh` opens the console of the Compose project of the tests in Chromium,
+  starts a code task on "+ Code Task", and sees the run succeed. The person then signs in to
+  neorc's UI as `ada`, at the Keycloak of the tests, and sees the run there. The script takes the
+  host's ports 8420 and 8080. A change to the console's UI runs it before it is done.
 
 CI runs them on every pull request.
 

@@ -37,6 +37,11 @@ shift 7
 """
     + _TOKEN
     + """
+# github.com takes a token in Basic, as x-access-token:<token>. The gateway decodes it, and swaps
+# the placeholder inside.
+case "$header" in
+    *Basic) token=$(printf 'x-access-token:%s' "$token" | base64 | tr -d '\n') ;;
+esac
 mkdir -p "$workspace"
 for repository in "$@"; do
     clone="$home/repos/$repository"
@@ -196,8 +201,8 @@ class Workspaces:
                 self._sandbox.home,
                 workspace.folder,
                 github.url,
-                github.auth_header,
-                self._settings.credentials.token_env,
+                github.git_auth_header or github.auth_header,
+                self._settings.github_token_env(),
                 git.user_name,
                 git.user_email,
                 *self._settings.repositories,
@@ -327,7 +332,7 @@ class Workspaces:
             f"{method} {url}",
             _API,
             github.auth_header,
-            self._settings.credentials.token_env,
+            self._settings.github_token_env(),
             method,
             url,
             stdin=None if body is None else json.dumps(body).encode(),

@@ -310,6 +310,36 @@ async def test_a_run_attaches_to_the_sandbox_with_its_workspaces_folder(
     assert gateway.steps == ["attached", "started", "invoked", "stopped", "detached"]
 
 
+async def test_an_agent_is_asked_once_more_in_the_runtime_of_its_first_answer(
+    tmp_path: Path,
+    setup: Settings,
+    sandbox: OpenShellSandbox,
+    gateway: Gateway,
+    fabric: Environments,
+) -> None:
+    await sandbox.start()
+    config = fabric_config(
+        from_inputs(code()),
+        setup,
+        name="m3-task-1",
+        workspace="/sandbox/workspaces/workspace-1",
+        timeout_seconds=60.0,
+        descriptors=tmp_path,
+    )
+    gateway.steps.clear()
+    read: list[str] = []
+
+    def again(ended: RunResult) -> str | None:
+        read.append(str(ended.status))
+        return "Answer again."
+
+    await sandbox.run_agent(config, "Make the flaky test steady.", again)
+    assert fabric.inputs == ["Make the flaky test steady.", "Answer again."]
+    # `again` reads the first result alone: the second answer is the run's.
+    assert read == ["succeeded"]
+    assert gateway.steps == ["attached", "started", "invoked", "invoked", "stopped", "detached"]
+
+
 async def test_the_workers_commands_run_in_the_sandbox(
     sandbox: OpenShellSandbox, gateway: Gateway, fabric: Environments
 ) -> None:
@@ -361,6 +391,7 @@ async def test_closing_a_sandbox_that_was_never_made_asks_nothing(
 async def test_the_token_is_extended_while_the_sandbox_lives(
     tmp_path: Path, setup: Settings, authz: Authz, gateway: Gateway, fabric: Environments
 ) -> None:
+    assert setup.credentials is not None
     # A token of a few milliseconds, so its extensions come at once.
     brief = setup.model_copy(
         update={"credentials": setup.credentials.model_copy(update={"token_hours": 0.00002})}

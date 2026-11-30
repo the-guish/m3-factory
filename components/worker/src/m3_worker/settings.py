@@ -32,8 +32,9 @@ class _Frozen(BaseModel):
 class ModelAccess(_Frozen):
     """How a harness reaches the models of one provider from the sandbox."""
 
-    api_key_env: str
-    """The variable the harness reads its key from. The sandbox holds a placeholder there."""
+    api_key_env: str | None = None
+    """The variable the harness reads its key from. The sandbox holds a placeholder there.
+    Without it, the harness signs in by itself: Claude Code from its credentials file."""
     base_url: str | None = None
 
 
@@ -58,14 +59,23 @@ class SandboxSetup(_Frozen):
 
 
 class GitHubAccess(_Frozen):
-    """How git and the worker's API calls reach GitHub from the sandbox, through ``cred-proxy``."""
+    """How git and the worker's API calls reach GitHub from the sandbox: through ``cred-proxy``,
+    or straight to GitHub with a provider of the gateway that swaps the token's placeholder."""
 
     url: str
-    """The route of ``cred-proxy`` to github.com, such as ``https://cred-proxy/git/github.com``."""
+    """Where git reaches github.com, such as ``https://github.com``, or the route of
+    ``cred-proxy`` there, such as ``https://cred-proxy/git/github.com``."""
     api_url: str
-    """The route of ``cred-proxy`` to GitHub's API, such as ``https://cred-proxy/github-api``."""
+    """Where the worker reaches GitHub's API, such as ``https://api.github.com``, or the route of
+    ``cred-proxy`` there, such as ``https://cred-proxy/github-api``."""
     auth_header: str = "Authorization: Bearer"
     """The header that carries the token: its name, and what comes before the token."""
+    git_auth_header: str | None = None
+    """The header of git's requests, when it is not ``auth_header``. ``Authorization: Basic``
+    sends ``x-access-token:<token>`` in base64, as github.com takes it."""
+    token_env: str | None = None
+    """The sandbox's variable with the GitHub token's placeholder. Without it,
+    ``credentials.token_env``."""
 
 
 class Credentials(_Frozen):
@@ -121,7 +131,9 @@ class Settings(_Frozen):
     repositories: tuple[Annotated[str, StringConstraints(pattern=_REPOSITORY)], ...]
     """The repositories that the sandbox keeps a clone of, as ``owner/name``."""
     sandbox: SandboxSetup
-    credentials: Credentials
+    credentials: Credentials | None = None
+    """The sandbox's token from ``cred-authz``. Without it, the gateway's providers of
+    ``sandbox.providers`` hold the credentials, and the worker mints no token."""
     github: GitHubAccess
     git: GitIdentity = GitIdentity()
     harnesses: dict[str, HarnessSetup]
@@ -151,6 +163,10 @@ class Settings(_Frozen):
             raise SystemExit(f"{path}: harnesses names no harness")
         if not settings.repositories:
             raise SystemExit(f"{path}: repositories names no repository")
+        if settings.credentials is None and settings.github.token_env is None:
+            raise SystemExit(
+                f"{path}: github.token_env names no variable, and no credentials give one"
+            )
         folders = [folder_of(repository) for repository in settings.repositories]
         twice = sorted({folder for folder in folders if folders.count(folder) > 1})
         if twice:
@@ -159,11 +175,15 @@ class Settings(_Frozen):
         # A relative path starts at the settings file.
         folder = path.parent
         access = settings.credentials
-        credentials = access.model_copy(
-            update={
-                "token_file": folder / access.token_file,
-                "ca_file": _placed(folder, access.ca_file),
-            }
+        credentials = (
+            None
+            if access is None
+            else access.model_copy(
+                update={
+                    "token_file": folder / access.token_file,
+                    "ca_file": _placed(folder, access.ca_file),
+                }
+            )
         )
         gateway_files = {
             name: _placed(folder, getattr(settings.openshell, name))
@@ -183,6 +203,13 @@ class Settings(_Frozen):
             except OSError as error:
                 raise SystemExit(f"{path}: policy_file: {error.strerror}") from None
         return placed
+
+    def github_token_env(self) -> str:
+        """The sandbox's variable with the GitHub token's placeholder."""
+        if self.github.token_env is not None:
+            return self.github.token_env
+        assert self.credentials is not None, "from_file checks one of the two"
+        return self.credentials.token_env
 
     def policy_yaml(self) -> str | None:
         """The sandbox's policy, as the worker read it at its start."""

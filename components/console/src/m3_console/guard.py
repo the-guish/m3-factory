@@ -1,7 +1,7 @@
 """Who may reach the console: a request for one of its own host names, from its own pages.
 
-The console publishes and reads tasks with an admin token, and nobody signs in yet. Three guards
-keep other sites from using that token through a person's browser:
+The console starts neorc runs with its own secret, and nobody signs in yet. Three guards keep
+other sites from using that secret through a person's browser:
 
 - **The host.** A request must name an allowed host in its ``Host`` header. A page whose
   domain is rebound to the console's address (DNS rebinding) names its own host, and is
@@ -10,10 +10,9 @@ keep other sites from using that token through a person's browser:
   cross-site ``fetch`` of JSON needs a CORS preflight, which the console never grants, and a
   form cannot send JSON; a write that names another origin, or that the browser marks as
   cross-site or same-site, is refused all the same.
-- **The origin of a read.** A read of a task must come from the console's own pages. The
+- **The origin of a read.** A read of the console's lists must come from its own pages. The
   browser keeps another site from reading the answer, since the console grants no CORS; a read
-  that names another origin, or that the browser marks as cross-site or same-site, is refused
-  before the console calls the task queue.
+  that names another origin, or that the browser marks as cross-site or same-site, is refused.
 
 An origin is the console's own when it names the request's ``Host``, or an allowed host name. A
 proxy that rewrites ``Host``, as nginx does by default, sends its upstream's name, while the
@@ -68,7 +67,7 @@ def write_refusal(request: Request, allowed: frozenset[str]) -> tuple[int, str] 
 
 
 def read_refusal(request: Request, allowed: frozenset[str]) -> tuple[int, str] | None:
-    """Why a read of a task is refused, with its status, or ``None``."""
+    """Why a read is refused, with its status, or ``None``."""
     if _from_another_site(request, allowed):
         return 403, "The console answers reads from its own pages alone."
     return None

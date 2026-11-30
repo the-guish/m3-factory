@@ -288,7 +288,7 @@ async def test_a_failed_heartbeat_does_not_cost_the_task(
     source: Source, api: Api, start: Start
 ) -> None:
     held = Held()
-    api.refuse["heartbeat"] = ConnectionError("no route to the task queue")
+    api.refuse["heartbeat"] = ConnectionError("no route to the queue")
     running = start(held, heartbeat_seconds=0.01)
     source.leases.put_nowait(lease("a"))
     await held.runs("a")
@@ -307,7 +307,7 @@ async def test_a_failed_heartbeat_does_not_cost_the_task(
 async def test_a_lost_lease_ends_its_run_and_frees_its_place(
     source: Source, api: Api, start: Start, lost: Exception
 ) -> None:
-    # The run hangs past its deadline. The task queue has ended the task, and says so.
+    # The run hangs past its deadline. The queue has ended the task, and says so.
     held = Held()
     api.refuse["heartbeat"] = lost
     running = start(held, heartbeat_seconds=0.01)
@@ -362,7 +362,7 @@ async def test_a_refused_heartbeat_ends_the_tasks_in_hand_and_stops_the_worker(
     source.leases.put_nowait(lease("b"))
     await held.runs("a", "b")
 
-    api.refuse["heartbeat"] = AccessError("the task queue answered 401")
+    api.refuse["heartbeat"] = AccessError("the queue answered 401")
     with pytest.raises(AccessError, match="401"):
         await asyncio.wait_for(running.loop, 2)
     assert sorted(held.cancelled, key=str) == ["a", "b"]
@@ -370,7 +370,7 @@ async def test_a_refused_heartbeat_ends_the_tasks_in_hand_and_stops_the_worker(
 
 
 async def test_a_refused_poll_stops_the_worker(source: Source, api: Api, start: Start) -> None:
-    source.failures.append(AccessError("the task queue answered 403"))
+    source.failures.append(AccessError("the queue answered 403"))
     running = start(Held())
     with pytest.raises(AccessError, match="403"):
         await asyncio.wait_for(running.loop, 2)
@@ -378,7 +378,7 @@ async def test_a_refused_poll_stops_the_worker(source: Source, api: Api, start: 
 
 
 async def test_a_refused_report_stops_the_worker(source: Source, api: Api, start: Start) -> None:
-    api.refuse["report"] = AccessError("the task queue answered 401")
+    api.refuse["report"] = AccessError("the queue answered 401")
     running = start(Returns(Outcome(result=1)))
     source.leases.put_nowait(lease("a"))
     with pytest.raises(AccessError):
@@ -389,7 +389,7 @@ async def test_a_failed_poll_is_tried_again_after_a_wait(
     source: Source, api: Api, start: Start, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(loop, "RETRY_SECONDS", 0.05)
-    source.failures.append(ConnectionError("no route to the task queue"))
+    source.failures.append(ConnectionError("no route to the queue"))
     running = start(Returns(Outcome(result=1)))
     source.leases.put_nowait(lease("a"))
 
@@ -401,7 +401,7 @@ async def test_a_failed_poll_is_tried_again_after_a_wait(
 
 
 @pytest.mark.parametrize(
-    "error", [TaskStateError("task a is finished"), ConnectionError("no route to the task queue")]
+    "error", [TaskStateError("task a is finished"), ConnectionError("no route to the queue")]
 )
 async def test_a_failed_report_leaves_the_worker_running(
     source: Source, api: Api, start: Start, error: Exception

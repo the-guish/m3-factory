@@ -1,0 +1,38 @@
+# A code task of m3-factory: an agent changes one repository from a base branch, and the worker
+# opens the agent's work as a draft pull request. The console's "+ Code Task" starts its runs.
+#
+# One task, on the queue m3-code, which the neorc worker of components/worker-neorc/ serves.
+# Its handler is m3_tasks:code_task, in that worker's code location, neorc-code/.
+name: m3_code_task
+version: 1.0.0
+
+inputs:
+  repository: string
+  base_branch: string
+  prompt: string
+  # The id of the harness's Fabric adapter, such as nvidia.fabric.claude.
+  harness: string
+  # One of the harness's own effort values, or "" for the harness's default.
+  reasoning_effort: string
+  model_provider: string
+  model: string
+  # When the run ends, whatever the agent has done. The drafts take the last minute.
+  deadline: datetime
+
+output: tasks.code_task
+
+steps:
+  code_task:
+    queue: m3-code
+    handler: m3_tasks:code_task
+    params:
+      # The run's id names the task's branch, m3/task-<id>.
+      run_id: neorc.flow_run_id
+      repository: inputs.repository
+      base_branch: inputs.base_branch
+      prompt: inputs.prompt
+      harness: inputs.harness
+      reasoning_effort: inputs.reasoning_effort
+      model_provider: inputs.model_provider
+      model: inputs.model
+      deadline: inputs.deadline

@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import JsonValue, ValidationError
 
-from m3_core import Outcome, Task, TaskRecord
+from m3_core import Outcome, Task
 
 
 def test_a_task_keeps_any_json_inputs() -> None:
@@ -65,15 +65,3 @@ def test_an_outcome_holds_a_result_or_an_error_and_one_alone() -> None:
             Outcome.model_validate(both_or_neither)
     with pytest.raises(ValidationError, match="at least 1 character"):
         Outcome(error="")
-
-
-def test_a_task_record_holds_an_outcome_once_its_run_has_ended() -> None:
-    task = Task(id="t", inputs={}, deadline=datetime(2026, 1, 1, tzinfo=UTC))
-    ended = Outcome(result="ok")
-    assert TaskRecord(task=task, state="queued").outcome is None
-    assert TaskRecord(task=task, state="delivered", outcome=ended).outcome == ended
-    for state, outcome in (("leased", ended), ("finished", None)):
-        with pytest.raises(ValidationError, match="once finished, and not before"):
-            TaskRecord.model_validate({"task": task, "state": state, "outcome": outcome})
-    with pytest.raises(ValidationError):
-        TaskRecord.model_validate({"task": task, "state": "waiting"})

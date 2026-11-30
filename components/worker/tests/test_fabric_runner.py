@@ -6,6 +6,7 @@ The agent alone is a stand-in: a function that does in the workspace what a harn
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -15,6 +16,7 @@ import pytest
 from fabric_testing import (
     CLAUDE,
     CODEX,
+    DONE,
     OPENCODE,
     Agent,
     GitHub,
@@ -29,6 +31,7 @@ from nemo_fabric import FabricConfig, RunResult
 
 from m3_core import Outcome, Task
 from m3_worker import fabric
+from m3_worker.answers import CODE_ANSWER, REVIEW_ANSWER
 from m3_worker.fabric import FabricOpenShellRunner
 from m3_worker.tasks import from_inputs
 
@@ -54,7 +57,12 @@ def workspace_of(config: FabricConfig) -> Path:
     return Path(str(config.environment.workspace))
 
 
-def commits(changes: dict[str, str], response: str = "I steadied the test.") -> Agent:
+def answer(**fields: Any) -> RunResult:
+    """A run that succeeded, with these fields as the agent's answer: one JSON object."""
+    return result(status="succeeded", output={"response": json.dumps(fields)})
+
+
+def commits(changes: dict[str, str], summary: str = "I steadied the test.") -> Agent:
     """An agent that writes these files, by their path in the workspace, and commits them."""
 
     async def agent(config: FabricConfig, text: str) -> RunResult:
@@ -66,7 +74,7 @@ def commits(changes: dict[str, str], response: str = "I steadied the test.") -> 
         for folder in sorted({path.split("/", 1)[0] for path in changes}):
             git(workspace / folder, "add", "--all")
             git(workspace / folder, "commit", "--quiet", "--message", "Steady the flaky test")
-        return result(status="succeeded", output={"response": response})
+        return answer(summary=summary)
 
     return agent
 
@@ -108,7 +116,7 @@ async def test_a_code_task_ends_in_a_draft_pull_request(
     outcome = await runner.run(task(), in_an_hour())
     assert outcome == Outcome(
         result={
-            "response": "I steadied the test.",
+            "response": {"summary": "I steadied the test."},
             "usage": None,
             "pull_requests": [
                 {
@@ -151,6 +159,7 @@ async def test_the_agent_starts_in_its_workspace_after_the_two_executables(
         f"The tests passed before you started. {TESTS} runs them, from {workspace}.\n\n"
         "Commit your work on those branches. Do not push: the worker pushes each branch and "
         "opens its draft pull request.\n\n"
+        f"{CODE_ANSWER}\n\n"
         "Make the flaky test steady."
     ]
 
@@ -218,12 +227,12 @@ async def test_an_agent_that_commits_nothing_opens_no_pull_request(
 ) -> None:
     async def edits_only(config: FabricConfig, text: str) -> RunResult:
         (workspace_of(config) / "m3-factory/README.md").write_text("edited, not committed\n")
-        return result(status="succeeded", output={"response": "I found nothing to fix."})
+        return answer(summary="I found nothing to fix.")
 
     sandbox.agent = edits_only
     outcome = await runner.run(task(), in_an_hour())
     assert outcome.result == {
-        "response": "I found nothing to fix.",
+        "response": {"summary": "I found nothing to fix."},
         "usage": None,
         "pull_requests": [],
         "uncommitted": ["the-guish/m3-factory"],
@@ -290,6 +299,101 @@ async def test_a_code_task_with_no_time_for_its_drafts_does_not_start(
     assert sandbox.starts == 0
 
 
+# The agent's answer.
+
+
+def answers(*responses: str) -> Agent:
+    """An agent that answers these texts, one each time that it is asked."""
+    left = iter(responses)
+
+    async def agent(config: FabricConfig, text: str) -> RunResult:
+        return result(status="succeeded", output={"response": next(left)})
+
+    return agent
+
+
+async def test_an_agent_whose_answer_is_refused_is_asked_once_more(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox
+) -> None:
+    sandbox.agent = answers("I steadied the test.", '{"summary": "I steadied the test."}')
+    outcome = await runner.run(task(), in_an_hour())
+    assert outcome.result == {
+        "response": {"summary": "I steadied the test."},
+        "usage": None,
+        "pull_requests": [],
+        "uncommitted": [],
+        "failed": [],
+    }
+    assert sandbox.inputs[1:] == [
+        'Your answer is refused: it is no JSON. It began: "I steadied the test.". ' + CODE_ANSWER
+    ]
+    # One run: the same harness answered twice.
+    assert len(sandbox.configs) == 1
+
+
+async def test_a_second_answer_that_is_refused_fails_the_task(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox, github: GitHub
+) -> None:
+    works = commits({"m3-factory/README.md": "m3-factory, steadier\n"})
+
+    async def never_json(config: FabricConfig, text: str) -> RunResult:
+        if len(sandbox.inputs) == 1:
+            await works(config, text)
+        return result(status="succeeded", output={"response": "Done, as asked."})
+
+    sandbox.agent = never_json
+    outcome = await runner.run(task(), in_an_hour())
+    assert outcome == Outcome(
+        error='the agent\'s answer is refused: it is no JSON. It began: "Done, as asked."'
+    )
+    assert len(sandbox.inputs) == 2
+    # The task failed. So the worker pushed no branch, and opened no draft.
+    assert github.opened == []
+    assert "m3/task-6f1c0d4e" not in github.branches("the-guish/m3-factory")
+
+
+async def test_a_code_tasks_answer_without_a_summary_is_asked_for_one(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox
+) -> None:
+    sandbox.agent = answers(
+        '{"Anthropic API": "ok"}', '{"summary": "The check.", "Anthropic API": "ok"}'
+    )
+    outcome = await runner.run(task(), in_an_hour())
+    found: Any = outcome.result
+    assert found["response"] == {"summary": "The check.", "Anthropic API": "ok"}
+    assert sandbox.inputs[1] == (
+        'Your answer is refused: it holds no "summary" with text. ' + CODE_ANSWER
+    )
+
+
+async def test_a_review_takes_a_json_object_and_asks_again_for_one(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox, github: GitHub
+) -> None:
+    github.pull_request("the-guish/m3-factory", 7, "Add the changelog", {"CHANGES.md": "0.2\n"})
+    sandbox.agent = answers("It lacks a date.", '{"review": "It lacks a date."}')
+    outcome = await runner.run(task(review()), in_an_hour())
+    # A review's answer needs no summary.
+    assert outcome == Outcome(result={"response": {"review": "It lacks a date."}, "usage": None})
+    assert sandbox.inputs[1] == (
+        'Your answer is refused: it is no JSON. It began: "It lacks a date.". ' + REVIEW_ANSWER
+    )
+
+
+async def test_a_run_that_failed_is_not_asked_again(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox
+) -> None:
+    async def fails(config: FabricConfig, text: str) -> RunResult:
+        return result(
+            status="failed",
+            error={"stage": "invoke", "code": "claude_process_failed", "message": "exit 1"},
+        )
+
+    sandbox.agent = fails
+    outcome = await runner.run(task(), in_an_hour())
+    assert outcome == Outcome(error="claude_process_failed: exit 1")
+    assert len(sandbox.inputs) == 1
+
+
 # The executables.
 
 
@@ -352,12 +456,14 @@ async def test_a_review_task_ends_with_the_review(
 
     async def reviews(config: FabricConfig, text: str) -> RunResult:
         seen.append((workspace_of(config) / "m3-factory/CHANGES.md").read_text())
-        return result(status="succeeded", output={"response": "The changelog lacks a date."})
+        return answer(review="The changelog lacks a date.")
 
     sandbox.agent = reviews
     asked = task(review(), prepare_env_exec=PREPARE, run_tests_exec=TESTS)
     outcome = await runner.run(asked, in_an_hour())
-    assert outcome == Outcome(result={"response": "The changelog lacks a date.", "usage": None})
+    assert outcome == Outcome(
+        result={"response": {"review": "The changelog lacks a date."}, "usage": None}
+    )
     # The agent read the pull request's head, and the worker pushed and opened nothing.
     assert seen == ["0.2\n"]
     assert github.opened == []
@@ -371,7 +477,7 @@ async def test_a_review_task_ends_with_the_review(
         f"Nothing of the pull request has run. From {workspace}, "
         f"{PREPARE} sets the workspace up, and {TESTS} runs the tests. "
         "Run them when the review needs them.\n\n"
-        "Change no file. Your answer is the review."
+        f"Change no file. {REVIEW_ANSWER}"
     ]
     # The worker ran neither executable: they are the pull request's own code.
     assert not (workspace / "steps.log").exists()
@@ -384,7 +490,7 @@ async def test_a_review_starts_its_agent_whatever_the_pull_requests_tests_do(
     red = task(review(), run_tests_exec="m3-factory/scripts/red.sh")
     outcome = await runner.run(red, in_an_hour())
     # Red tests fail a code task. A review leaves them to its agent.
-    assert outcome == Outcome(result={"response": "Done.", "usage": None})
+    assert outcome == Outcome(result={"response": {"summary": "Done."}, "usage": None})
     assert len(sandbox.inputs) == 1
 
 
@@ -465,7 +571,7 @@ async def test_two_tasks_at_once_run_in_two_workspaces(
         if len(sandbox.configs) == 2:
             both_in.set()
         await asyncio.wait_for(both_in.wait(), 20)
-        return result(status="succeeded", output={"response": "Done."})
+        return result(status="succeeded", output={"response": DONE})
 
     sandbox.agent = waits_for_the_other
     one = Task(id="1", inputs=code(), deadline=in_an_hour())

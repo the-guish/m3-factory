@@ -162,6 +162,7 @@ def test_an_effort_the_harness_lacks_is_refused(
 
 def test_the_settings_name_the_repositories_and_the_routes_to_github(tmp_path: Path) -> None:
     read = settings(tmp_path)
+    assert read.credentials is not None
     assert read.repositories == ("the-guish/m3-factory", "the-guish/fa1")
     assert read.github.url == "https://cred-proxy:8443/git/github.com"
     assert read.github.api_url == "https://cred-proxy:8443/github-api"
@@ -171,6 +172,29 @@ def test_the_settings_name_the_repositories_and_the_routes_to_github(tmp_path: P
     )
     # A relative path of the settings starts at the settings file.
     assert read.credentials.token_file == tmp_path / "worker-token"
+
+
+def test_without_credentials_the_gateways_providers_hold_the_tokens(tmp_path: Path) -> None:
+    """GitHub straight, with the placeholder of the settings' variable, and no cred-authz."""
+    file = settings_file(tmp_path)
+    text = file.read_text().replace(
+        '[credentials]\nurl = "https://cred-authz:8443"\ntoken_file = "worker-token"\n', ""
+    )
+    file.write_text(
+        text.replace(
+            'url = "https://cred-proxy:8443/git/github.com"\n'
+            'api_url = "https://cred-proxy:8443/github-api"\n',
+            'url = "https://github.com"\napi_url = "https://api.github.com"\n'
+            'git_auth_header = "Authorization: Basic"\ntoken_env = "GITHUB_TOKEN"\n',
+        ).replace(
+            'api_key_env = "TASK_TOKEN_KEY"\nbase_url = "https://cred-proxy:8443/anthropic"\n', ""
+        )
+    )
+    read = Settings.from_file(file)
+    assert read.credentials is None
+    assert read.github_token_env() == "GITHUB_TOKEN"
+    assert read.github.git_auth_header == "Authorization: Basic"
+    assert read.harnesses[CLAUDE].models["anthropic"].api_key_env is None
 
 
 def test_the_policy_is_read_next_to_the_settings_file(tmp_path: Path) -> None:
@@ -222,6 +246,11 @@ def test_settings_without_a_policy_leave_the_gateways_default(tmp_path: Path) ->
             "github.url: Field required",
         ),
         ("[connection]", "[connection", "not TOML"),
+        (
+            '[credentials]\nurl = "https://cred-authz:8443"\ntoken_file = "worker-token"\n',
+            "",
+            "github.token_env names no variable",
+        ),
     ],
 )
 def test_a_wrong_settings_file_stops_the_start(

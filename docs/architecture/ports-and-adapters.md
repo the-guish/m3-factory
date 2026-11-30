@@ -1,19 +1,20 @@
 # Ports and adapters
 
-The task queue and the worker reach queues, runs and secrets through ports. A port is an
-abstract base class of `m3-core`, and an adapter implements it.
+The worker and `cred-authz` reach queues, runs and secrets through ports. A port is an abstract
+base class of `m3-core`, and an adapter implements it.
 
 - The base images hold the adapters that name no cloud. A cloud's adapters live in packages of
   their own.
 - An image for a cloud starts from a base image, and adds that cloud's packages.
 
-## The lock and the doorbell
+## neorc and the worker alone
 
-The task queue's API is the lock. The API holds each task's state, lease and result. A lease has
-an id, and the API takes a heartbeat or a result from the lease's holder alone.
+neorc runs m3-factory's tasks. Its manager holds the flows, their runs and the tasks of each run,
+and the neorc worker runs each task with m3-factory's `Runner` ("The neorc worker", below).
+m3-factory holds no queue service of its own.
 
-A delivery is a doorbell. A delivery tells workers that a task may be free, and every worker then
-claims the task through the API. A duplicate or a lost message changes no task.
+The worker's own loop stays, with its ports. It runs the worker alone on another queue, once
+someone writes that queue's adapters ("The worker alone", below).
 
 ## The ports
 
@@ -21,26 +22,14 @@ claims the task through the API. A duplicate or a lost message changes no task.
 
 | port | methods | base adapter |
 |---|---|---|
-| `TaskSource` | `next(wait) -> Lease \| None` | `http`: long-polls `POST /tasks/claim`, which finds a task and leases it in one call |
-| `TaskApi` | `claim(task_id) -> Lease \| None`, `heartbeat(lease)`, `report(lease, outcome)` | `m3`: the task queue's HTTP API |
-| `Runner` | `run(task, deadline) -> Outcome`, `close()` | `fabric-openshell`: NeMo Fabric, in the worker's OpenShell sandbox |
+| `Runner` | `run(task, deadline) -> Outcome`, `close()` | `fabric-openshell`: NeMo Fabric, in the worker's OpenShell sandbox; `receipt`: a stand-in |
+| `TaskApi` | `claim(task_id) -> Lease \| None`, `heartbeat(lease)`, `report(lease, outcome)`, `close()` | none |
+| `TaskSource` | `next(wait) -> Lease \| None` | none |
 
-The worker's loop is the same for every source: `next`, then the heartbeats, then `Runner.run`,
-then `report`.
-
-- The worker closes its `Runner` as it stops. The `fabric-openshell` runner then ends its sandbox.
-
-### In the task queue
-
-| port | methods | base adapter |
-|---|---|---|
-| `Delivery` | `announce(task_id)` | `inprocess`: wakes the long polls of `POST /tasks/claim` |
-
-The task queue keeps its tasks, their leases and their results in PostgreSQL, with no port.
-Replicas of the task queue share the database.
-
-- The `inprocess` delivery wakes the long polls of its own replica. A long poll of another
-  replica finds the task within a second, as it looks at the database again.
+- The `Runner` is a library, apart from the loop. The neorc worker's handler calls it, and so does
+  the worker's own loop.
+- `TaskApi` and `TaskSource` serve the worker's own loop alone. m3-factory ships no adapter of
+  them: neorc's worker keeps its leases with neorc's own client.
 
 ### In `cred-authz`
 
@@ -48,39 +37,96 @@ Replicas of the task queue share the database.
 |---|---|---|
 | `SecretSource` | `get(name) -> str` | `file`: one file per secret, in a folder |
 
-## A task through SQS
+## The neorc worker
 
-1. The task queue stores a published task, then announces its id with `SqsDelivery`.
+The neorc worker runs neorc's own loop, with the `Runner` as a handler. neorc then keeps the
+leases, the heartbeats, the startup checks and the refused secrets.
+
+```
+console ──POST /neorc/flows/m3_code_task/runs──► neorc's manager ◄── neorc's scheduler
+                                                       ▲
+                       receive, claim, heartbeat, finish
+                                                       │
+                          neorc worker (m3-worker-neorc, queue m3-code)
+                            handler m3_tasks:code_task ──► Runner.run(task, deadline)
+```
+
+The image `m3-worker-neorc` holds a code location with one module:
+
+```python
+# neorc-code/m3_tasks.py
+from m3_worker_neorc import run_code_task
+
+
+async def code_task(run_id, repository, base_branch, prompt, harness,
+                    reasoning_effort, model_provider, model, deadline):
+    return await run_code_task(run_id=run_id, repository=repository, ...)
+```
+
+- The flow `m3_code_task` (`components/worker-neorc/flows/m3_code_task.yaml`) has one task, on
+  the queue `m3-code`, with the handler `m3_tasks:code_task`.
+- neorc accepts a handler defined in its code location alone. `code_task` is defined there, and
+  calls `m3_worker_neorc` inside its body.
+- `run_code_task` builds the inputs of a code task from the flow's flat inputs, and hands the task
+  to the `Runner`. An error of the run raises, and fails the neorc task with the error.
+- The run's id names the task, and so its branch, `m3/task-<run id>`. A task that neorc runs
+  twice, after a lost lease, pushes over the branch of its first run.
+- `M3_RUNNER` names the runner, as for the worker's own loop. The process makes one runner at its
+  first task, and keeps it: the runner keeps the worker's sandbox between two tasks.
+- neorc's worker runs one task at a time. A worker that runs more starts more processes.
+
+`components/worker-neorc/README.md` holds the worker's settings.
+
+## The worker alone
+
+The worker's own loop takes a lease from a `TaskSource`, runs the task under heartbeats sent
+through the `TaskApi`, and reports its outcome there (components.md, "The worker alone").
+
+A queue's package registers its adapters under the entry-point groups of the two ports:
+
+```toml
+[project.entry-points."m3.task_apis"]
+my-queue = "my_queue:MyTaskApi.from_env"
+
+[project.entry-points."m3.task_sources"]
+my-queue = "my_queue:MyTaskSource"
+```
+
+- The source's factory takes the worker's `TaskApi`. A source that learns of a task elsewhere,
+  such as a message queue, claims it through the API.
+- A queue whose API finds a task and leases it in one call serves both ports with one object.
+- `heartbeat` and `report` raise `TaskNotFoundError` or `TaskStateError` when the lease is lost,
+  and every method raises `AccessError` when the queue refuses the token. The loop ends a task on
+  a lost lease, and stops on a refused token.
+
+### A task through SQS
+
+An SQS package would hold both sides of a delivery: the source of the worker, and what tells the
+queue's API that a task waits. The message's format then lives in one place.
+
+1. The queue's API stores a task, then sends its id to SQS.
 2. The worker's `SqsTaskSource` receives the message, waiting up to 20 seconds.
-3. The source calls `POST /tasks/{id}/claim`. A `200` returns the lease. A `409` or a `404`
-   means that another worker holds the task, or that the task has ended.
+3. The source claims the task through the `TaskApi`. A lease comes back, or `None` when another
+   worker holds the task or the task has ended.
 4. The source deletes the message after the claim, whatever its answer.
 5. The worker runs the task and reports its result to the API, as with any source.
-
-Two cases make the task queue announce a task again:
-
-- **A lapsed lease.** The task returns to `queued`, and the delivery announces it.
-- **A lost message.** A sweeper announces again each task left `queued` past a set age.
 
 A Redis adapter follows the same steps, with a Redis list or stream in place of the SQS queue.
 
 ## Packages
 
-One package holds both sides of a delivery: the worker's source and the task queue's delivery.
-The message's format then lives in one place.
-
 | package | holds | folder |
 |---|---|---|
 | `m3-core` | the models (`Task`, `Lease`, `Outcome`), the ports, the adapter loader | `components/core/` |
-| `m3-task-queue` | the task queue, with `inprocess` and its PostgreSQL store | `components/task-queue/` |
-| `m3-worker` | the worker, with `http`, `m3` and the runners `fabric-openshell` and `receipt` | `components/worker/` |
+| `m3-worker` | the runners `fabric-openshell` and `receipt`, and the worker's own loop | `components/worker/` |
+| `m3-worker-neorc` | the code task of neorc's flow, the command `m3-worker-neorc` | `components/worker-neorc/` |
+| `m3-console` | the console, with "+ Code Task" | `components/console/` |
 | `m3-cred-authz` | `cred-authz`, with `file` | `components/cred-authz/` |
-| `m3-redis` | `RedisDelivery`, `RedisTaskSource` | `components/adapters/redis/` |
-| `m3-sqs` | `SqsDelivery`, `SqsTaskSource` | `components/adapters/sqs/` |
-| `m3-aws-secrets` | `SecretSource` on AWS Secrets Manager | `components/adapters/aws-secrets/` |
+| `m3-aws-secrets` | `SecretSource` on AWS Secrets Manager, to come | `components/adapters/aws-secrets/` |
+| `m3-sqs`, `m3-redis` | a `TaskSource` and a `TaskApi` of the worker alone, to come | `components/adapters/sqs/`, `components/adapters/redis/` |
 
-Redis names no cloud. `m3-redis` stays a package of its own, so the base images hold the least
-code.
+`neorc` and `neorc-core` come from a commit of neorc's repository, which the root
+`pyproject.toml` pins: neither is on PyPI.
 
 ## Choosing an adapter
 
@@ -88,14 +134,14 @@ Each adapter registers under an entry-point group of its port:
 
 | port | entry-point group | variable |
 |---|---|---|
-| `TaskSource` | `m3.task_sources` | `M3_TASK_SOURCE`, `http` by default |
-| `Delivery` | `m3.deliveries` | `M3_DELIVERY`, `inprocess` by default |
-| `SecretSource` | `m3.secret_sources` | `M3_SECRET_SOURCE`, `file` by default |
 | `Runner` | `m3.runners` | `M3_RUNNER`, `fabric-openshell` by default |
+| `TaskApi` | `m3.task_apis` | `M3_TASK_API`, no default |
+| `TaskSource` | `m3.task_sources` | `M3_TASK_SOURCE`, no default |
+| `SecretSource` | `m3.secret_sources` | `M3_SECRET_SOURCE`, `file` by default |
 
 - An adapter reads its own settings from variables, such as `M3_SQS_QUEUE_URL`.
 - A name without an installed adapter stops the process at start. The error lists the installed
-  adapters.
+  adapters. A port without a default stops it the same way when its variable is empty.
 - An adapter for a cloud takes its identity from the cloud SDK's default chain, such as EKS Pod
   Identity. `m3-core` holds no code for identities.
 
@@ -103,60 +149,24 @@ Each adapter registers under an entry-point group of its port:
 
 | image | from | adds |
 |---|---|---|
-| `m3-task-queue` | a Python base image | `m3-core`, `m3-task-queue` |
 | `m3-worker` | a Python base image | `m3-core`, `m3-worker`, NeMo Fabric's SDK with its OpenShell provider, OpenShell's SDK |
+| `m3-worker-neorc` | `m3-worker` | `m3-worker-neorc`, `neorc` with its HTTP client, and the code location of the handlers |
 | `m3-sandbox` | a Python base image | Fabric's runtime server, the three harnesses with their Fabric adapters, git and curl |
-| `m3-worker-neorc` | `m3-worker` | `neorc-core`, and the code location of the neorc handlers |
+| `m3-console` | a Python base image | `m3-core`, `m3-console` |
 | `m3-cred-authz` | a Python base image | `m3-core`, `m3-cred-authz` |
 | `m3-cred-proxy` | Envoy's image | `envoy.yaml` and its Lua filter |
-| `m3-task-queue-aws`, `m3-worker-aws`, `m3-cred-authz-aws` | the base image of each | `m3-sqs`, `m3-aws-secrets` |
+| `m3-neorc` | Node.js, then Debian | neorc's manager with its UI, its scheduler and its CLI, for the Compose project of the tests |
+| `m3-worker-aws`, `m3-cred-authz-aws` | the base image of each | `m3-aws-secrets` |
 
 The Dockerfiles of the base images are in `components/`. The Dockerfiles of a cloud's images are
-in `deploy/<cloud>/images/`.
-
-## The neorc worker
-
-The neorc worker runs neorc's own loop, with the `Runner` as a handler. neorc then keeps the
-leases, the heartbeats, the startup checks and the refused tokens.
-
-The image `m3-worker-neorc` holds a code location with one module:
-
-```python
-# neorc-code/m3_tasks.py
-from m3_worker.fabric import FabricOpenShellRunner
-from m3_worker.tasks import from_inputs
-
-runner = FabricOpenShellRunner.from_env()
-
-
-async def code_task(repositories, prompt, harness, model, deadline):
-    task = from_inputs(
-        {
-            "kind": "code",
-            "repositories": repositories,
-            "prompt": prompt,
-            "harness": harness,
-            "model": model,
-        }
-    )
-    outcome = await runner.run_task(task, deadline)
-    return outcome.to_json()
-```
-
-- A neorc flow names the handler `m3_tasks:code_task`.
-- neorc accepts a handler defined in its code location alone. `code_task` is defined there, and
-  calls the `Runner` inside its body.
-- The `Runner` depends on `m3-core` and on the SDKs of Fabric and OpenShell alone. The worker's
-  loop and the task queue's client stay out of it.
-- The `Runner` keeps the worker's sandbox between two tasks. So the module makes one `Runner`, and
-  every handler calls it.
+in `deploy/<cloud>/images/`. `m3-neorc` is in `examples/docker/neorc/`, since a deployment runs
+neorc as neorc's own documentation says.
 
 ## Adapters per cloud
 
 | port | base | AWS | GCP | Azure |
 |---|---|---|---|---|
-| `TaskSource` and `Delivery` | `http` and `inprocess`; Redis | SQS | Pub/Sub | Service Bus |
-| the task queue's database | PostgreSQL | PostgreSQL on RDS | PostgreSQL on Cloud SQL | PostgreSQL on Azure Database |
+| neorc's database | PostgreSQL, or SQLite on one host | PostgreSQL on RDS | PostgreSQL on Cloud SQL | PostgreSQL on Azure Database |
 | `SecretSource` | files; Vault | Secrets Manager | Secret Manager | Key Vault |
 | the model's route in `cred-proxy` | the Anthropic API | Bedrock, with Envoy's AWS request signing | Vertex AI | Microsoft Foundry |
 | OpenShell's compute driver | `docker`, `kubernetes`, `vm` | EKS | GKE | AKS |
@@ -167,5 +177,9 @@ async def code_task(repositories, prompt, harness, model, deadline):
 
 ## Open
 
-- **The sweeper's age.** The age before a queued task is announced again needs a first run on SQS.
+- **Adapters of the worker alone.** No queue's adapters exist yet. SQS and Redis come when a
+  deployment runs the worker without neorc.
 - **GCP and Azure.** Their adapters come when a deployment needs them.
+- **The runner's end.** neorc's worker stops its process without calling the handlers' code, so
+  the `fabric-openshell` runner leaves its sandbox and its provider on the gateway. `close_runner`
+  ends them, once neorc's worker has a hook for its stop.

@@ -67,7 +67,7 @@ class Worker:
         self._stopping.set()
 
     async def run(self) -> None:
-        """Take and run tasks until ``stop``, or until the task queue refuses the token.
+        """Take and run tasks until ``stop``, or until the queue refuses the token.
 
         A refused token raises ``AccessError``, and ends the tasks in hand: without heartbeats
         their leases lapse, and other workers take them. A lost lease ends its own task alone.
@@ -144,7 +144,7 @@ class Worker:
         except AccessError:
             raise
         except (TaskNotFoundError, TaskStateError) as error:
-            _log.warning("the task queue kept no outcome of task %s: %s", task.id, error)
+            _log.warning("the queue kept no outcome of task %s: %s", task.id, error)
         except Exception as error:
             _log.warning("the report of task %s failed: %s", task.id, _named(error))
 
@@ -162,7 +162,7 @@ class Worker:
     async def _heartbeat(self, lease: Lease) -> None:
         """Keep the lease until cancelled.
 
-        Ends only by raising: a refused token, or the task queue's word that the lease is lost.
+        Ends only by raising: a refused token, or the queue's word that the lease is lost.
         The task has then ended, or another worker may hold it.
         """
         while True:
@@ -193,5 +193,5 @@ def _named(error: Exception) -> str:
 
 
 def _cut(error: str) -> str:
-    """The message as the task queue takes it: valid Unicode, of 64 KiB at most."""
+    """The message as a queue takes it: valid Unicode, of 64 KiB at most."""
     return error.encode(errors="replace")[:MAX_ERROR_BYTES].decode(errors="ignore")

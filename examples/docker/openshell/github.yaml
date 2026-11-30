@@ -1,0 +1,32 @@
+# The provider profile of the GitHub token. The sandbox holds a placeholder in GITHUB_TOKEN, and
+# the gateway swaps it for the token on a request to github.com or api.github.com alone: in a
+# Bearer header for the API, and inside the Basic header of git (x-access-token:<placeholder>).
+#
+# setup.sh imports this profile, and makes the provider m3-github of the token in .env.
+id: m3-github
+display_name: m3-factory GitHub
+description: The GitHub token of m3-factory's sandbox, for git and GitHub's API
+category: source_control
+credentials:
+  - name: token
+    description: A GitHub token that pushes to the worker's repositories and opens pull requests
+    env_vars: [GITHUB_TOKEN]
+    required: true
+    auth_style: bearer
+    header_name: authorization
+endpoints:
+  # The worker's git: clone, fetch and push.
+  - host: github.com
+    port: 443
+    protocol: rest
+    access: read-write
+    enforcement: enforce
+  # The worker's calls to open a draft pull request.
+  - host: api.github.com
+    port: 443
+    protocol: rest
+    access: read-write
+    enforcement: enforce
+# The programs of components/sandbox/Dockerfile that reach GitHub: git, whose git-remote-https
+# matches by ancestry, and curl.
+binaries: [/usr/bin/git, /usr/bin/curl]

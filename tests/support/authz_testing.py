@@ -73,7 +73,7 @@ class FakeGitHub:
 
 
 def write_roles(file: Path) -> str:
-    """A tokens file with a worker and an admin, as the task queue's file holds them."""
+    """A tokens file with a worker and an admin."""
     lines = [
         "# role, then the SHA-256 of the token",
         f"worker {hashlib.sha256(WORKER_TOKEN.encode()).hexdigest()}",
