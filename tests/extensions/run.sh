@@ -1,16 +1,17 @@
 #!/bin/sh
 # The journey of the extensions' packs through the images: examples/extensions, with its pack
-# acme. Its build.sh builds every image, as a deployment would, and its compose.yaml runs them:
-# a worker per queue of the packs, the upload of every flow, and the console with every pack's
-# screens. Then, through the console's API:
+# sec-triage. Its build.sh builds every image, as a deployment would, and its compose.yaml runs
+# them: the code worker with sec-triage's runners, the pack's worker, the upload of every flow,
+# and the console with the pack's screen. The runners ask the stand-in agent. Then, through the
+# console's API:
 #
-# - acme's tools worker runs the executable of acme_word_count, and its result is the run's;
-# - the code worker runs m3_code_task on the runner the task names, acme-checked, its image's own;
-# - acme's runner refuses a short prompt, and the run fails with its reason;
+# - a pull request that touches security is triaged, and reviewed by sec-review-deep, on Fable;
+# - any other is reviewed by sec-review, on Opus;
+# - the run's output is the report, which the pack's worker wrote;
 # - a runner the code worker does not offer fails the task;
 # - the console starts no flow that a screen does not name;
 #
-# and in Chromium, a person counts the words of a text on the screen "Word count". The journey
+# and in Chromium, a person triages a pull request on the screen "Security triage". The journey
 # runs without Keycloak.
 #
 #     tests/extensions/run.sh
@@ -127,87 +128,76 @@ step "start neorc, upload every pack's flows, start the workers and the console"
 compose up --detach --wait --scale keycloak=0
 printf 'the services are up, and the uploads of the flows ended\n'
 
-step "the manager holds acme's flow and the code task's, each on its queue"
-for flow in acme_word_count:acme-tools m3_code_task:m3-code; do
-    answer=$(curl --silent --show-error "$manager/neorc/flows/${flow%%:*}" \
-        --header "Authorization: Bearer $scheduler" --write-out '\n%{http_code}')
-    [ "$(status_of "$answer")" = 200 ] || fail "GET /neorc/flows/${flow%%:*} answered $answer"
+step "the manager holds sec_triage, on the code worker's queue and the pack's"
+answer=$(curl --silent --show-error "$manager/neorc/flows/sec_triage" \
+    --header "Authorization: Bearer $scheduler" --write-out '\n%{http_code}')
+[ "$(status_of "$answer")" = 200 ] || fail "GET /neorc/flows/sec_triage answered $answer"
+for queue in m3-code sec-triage-tools; do
     case $(body_of "$answer") in
-    *"\"${flow##*:}\""*) ;;
-    *) fail "the flow ${flow%%:*} names no queue ${flow##*:}: $answer" ;;
+    *"\"$queue\""*) ;;
+    *) fail "the flow sec_triage names no queue $queue: $answer" ;;
     esac
-    printf 'the flow %s, on the queue %s\n' "${flow%%:*}" "${flow##*:}"
 done
+printf 'the flow sec_triage, on the queues m3-code and sec-triage-tools\n'
 
-step "the console lists acme's screens, and serves their modules"
+step "the console lists sec-triage's screen, and serves its module"
 screens=$(curl --silent --show-error --fail "$console/api/extensions")
-for screen in word-count quick-fix; do
-    case $screens in
-    *"\"id\":\"$screen\""*) ;;
-    *) fail "the console lists no screen $screen: $screens" ;;
-    esac
-    curl --silent --show-error --fail --output /dev/null "$console/extensions/acme/$screen.js" ||
-        fail "the console serves no acme/$screen.js"
-done
-printf 'GET /api/extensions: word-count, quick-fix; their modules: 200\n'
+case $screens in
+*'"id":"triage"'*'"flows":["sec_triage"]'*) ;;
+*) fail "the console lists no screen triage of sec_triage: $screens" ;;
+esac
+curl --silent --show-error --fail --output /dev/null "$console/extensions/sec-triage/triage.js" ||
+    fail "the console serves no sec-triage/triage.js"
+printf 'GET /api/extensions: triage, of sec_triage; its module: 200\n'
 
 step 'the console starts no flow that a screen does not name'
-answer=$(start_run acme_other '{}')
-[ "$(status_of "$answer")" = 404 ] || fail "acme_other through a screen's route got $answer"
-printf 'POST /api/flows/acme_other/runs: 404\n'
+answer=$(start_run m3_code_task '{}')
+[ "$(status_of "$answer")" = 404 ] || fail "m3_code_task through a screen's route got $answer"
+printf 'POST /api/flows/m3_code_task/runs: 404\n'
 
-step "acme's tools worker counts the words, with its executable"
-run=$(started acme_word_count '{"text": "one two three\nfour"}')
+deadline=$(date -u -d '+30 minutes' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v+30M +%Y-%m-%dT%H:%M:%SZ)
+triage() {
+    printf '{"pull_request": "%s", "deadline": {"$datetime": "%s"}, "triage_runner": "%s"}' \
+        "$1" "$deadline" "${2:-sec-triage}"
+}
+
+step 'a pull request that touches security gets the deep review, on Fable'
+run=$(started sec_triage "$(triage https://github.com/example/web/pull/7)")
 printf 'the console started the run %s\n' "$run"
 answer=$(ended "$run")
-case $answer in
-*'"status":"succeeded"'*'"output":{"words":4,"lines":2}'* | *'"output":{"words":4,"lines":2}'*'"status":"succeeded"'*) ;;
-*) fail "the run $run did not count four words: $answer" ;;
-esac
-printf 'the run %s succeeded, with {"words": 4, "lines": 2}\n' "$run"
+for expected in '"status":"succeeded"' '"touches_security":true' \
+    '"reviewed_by":{"model":"claude-fable-5-2","effort":"xhigh"}' '"verdict":"block"' \
+    'Session token compared in variable time'; do
+    case $answer in
+    *"$expected"*) ;;
+    *) fail "the run $run holds no $expected: $answer" ;;
+    esac
+done
+printf 'the run %s succeeded: touches security, reviewed by claude-fable-5-2 at xhigh, block\n' "$run"
 
-step "the code worker runs a code task on the runner it names, acme-checked"
-deadline=$(date -u -d '+30 minutes' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v+30M +%Y-%m-%dT%H:%M:%SZ)
-code_task() {
-    printf '{"repository": "acme/web", "base_branch": "main", "prompt": "%s", "harness": "nvidia.fabric.claude", "reasoning_effort": "", "model_provider": "anthropic", "model": "claude-sonnet-5-5", "deadline": {"$datetime": "%s"}, "runner": "%s"}' \
-        "$1" "$deadline" "$2"
-}
-run=$(started m3_code_task "$(code_task 'Fix the typo in the README.' acme-checked)")
+step 'any other pull request gets the review on Opus'
+run=$(started sec_triage "$(triage https://github.com/example/web/pull/8)")
 answer=$(ended "$run")
-case $answer in
-*'"status":"succeeded"'*) ;;
-*) fail "the run $run did not succeed: $answer" ;;
-esac
-case $answer in
-*'"output":{"checked_by":"acme","run":"received"}'*) ;;
-*) fail "the run $run holds no output of acme's runner: $answer" ;;
-esac
-compose logs --no-color worker 2>&1 | grep -q "task received $run" ||
-    fail "the code worker printed no 'task received $run'"
-printf 'the run %s succeeded, with {"checked_by": "acme", "run": "received"}\n' "$run"
-
-step "acme's runner refuses a short prompt"
-run=$(started m3_code_task "$(code_task 'Fix it' acme-checked)")
-answer=$(ended "$run")
-case $answer in
-*'"status":"failed"'*) ;;
-*) fail "the run $run did not fail: $answer" ;;
-esac
-task_error "$run" | grep -q 'acme asks for 3 words at least' ||
-    fail "the run $run failed without acme's reason: $(task_error "$run")"
-printf 'the run %s failed: prompt: acme asks for 3 words at least\n' "$run"
+for expected in '"status":"succeeded"' '"touches_security":false' \
+    '"reviewed_by":{"model":"claude-opus-5-5","effort":"medium"}' '"verdict":"no_issues"'; do
+    case $answer in
+    *"$expected"*) ;;
+    *) fail "the run $run holds no $expected: $answer" ;;
+    esac
+done
+printf 'the run %s succeeded: touches nothing, reviewed by claude-opus-5-5 at medium\n' "$run"
 
 step "a runner the code worker does not offer fails the task"
-run=$(started m3_code_task "$(code_task 'Fix the typo in the README.' 'os:system')")
+run=$(started sec_triage "$(triage https://github.com/example/web/pull/7 os:system)")
 answer=$(ended "$run")
 case $answer in
 *'"status":"failed"'*) ;;
 *) fail "the run $run did not fail: $answer" ;;
 esac
-task_error "$run" | grep -q 'this worker offers no such runner' ||
+task_error "$run" | grep -q 'runner=os:system: this worker offers no such runner' ||
     fail "the run $run failed without the worker's refusal: $(task_error "$run")"
 printf 'the run %s failed: runner=os:system: this worker offers no such runner\n' "$run"
 
-step 'a person counts the words of a text on the screen "Word count", in Chromium'
+step 'a person triages a pull request on the screen "Security triage", in Chromium'
 M3_NEORC_TOKEN=$scheduler M3_NEORC_URL=$manager \
     uv run pytest tests/extensions/browser_extensions.py --base-url "$console" "$@"

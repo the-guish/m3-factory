@@ -5,8 +5,9 @@ that schedule them, and screens of the console that start them. A pack is a fold
 deployment's images hold it. It is the deployment's own code: it runs with the rights of the
 worker and of the console it is built into.
 
-`examples/extensions/` holds one pack, `acme`, and a code worker, and `tests/extensions/run.sh`
-runs them.
+`examples/extensions/` holds one pack, `sec-triage`, and a code worker, and
+`tests/extensions/run.sh` runs them. sec-triage triages a pull request for security on Claude
+Haiku, and has it reviewed for security on Claude Fable or Claude Opus, as the triage decides.
 
 ## A folder of packs
 
@@ -17,9 +18,9 @@ extensions/
     Dockerfile                  FROM m3-worker-neorc, with runners of its own in M3_RUNNERS
     build.sh
     runners/                    the deployment's runners, beside the built-in ones
-  acme/                         a pack: its name is lowercase letters, digits and '-'
+  sec-triage/                   a pack: its name is lowercase letters, digits and '-'
     workers/
-      acme-tools/               a worker without an agent, on the queue acme-tools
+      sec-triage-tools/         a worker without an agent, on the queue sec-triage-tools
         Dockerfile              FROM m3-worker-basic
         build.sh
         executables/            its tasks, in any language
@@ -32,7 +33,8 @@ extensions/
   another-pack/
 ```
 
-- **A worker serves the queue of its folder's name.** `workers/acme-tools/` serves `acme-tools`.
+- **A worker serves the queue of its folder's name.** `workers/sec-triage-tools/` serves
+  `sec-triage-tools`.
   A queue has one pack's worker alone, and the pack's `flows/queues.toml` declares it.
 - **There is one code worker**, `code-worker/`, and it replaces m3-factory's. The packs bring
   their runners to it, and their screens start `m3_code_task` with one of them.
@@ -59,18 +61,18 @@ FROM m3-worker-basic
 COPY executables/ /app/neorc-code/executables/
 ```
 
-A flow names an executable by its path, `executables/word-count`. neorc's worker writes the
+A flow names an executable by its path, `executables/pick-reviewer`. neorc's worker writes the
 task's inputs to its standard input as one JSON object, and reads its result from its standard
 output as one JSON value. An exit code other than 0 fails the task, and standard error says why
 (neorc's `docs/specs/workers-and-manager.md`, "Executables").
 
 ```yaml
 steps:
-  count:
-    queue: acme-tools
-    handler: executables/word-count
+  pick_reviewer:
+    queue: sec-triage-tools
+    handler: executables/pick-reviewer
     params:
-      text: inputs.text
+      triage: tasks.triage
 ```
 
 - The image has Python 3.12. An executable in another language installs its runtime in the
@@ -88,7 +90,7 @@ A deployment has one code worker, on the queue `m3-code`. Its own replaces m3-fa
 FROM m3-worker-neorc
 COPY runners/ /app/runners/
 ENV PYTHONPATH=/app/runners \
-    M3_RUNNERS=acme-checked=acme_runner:CheckedCodeRunner
+    M3_RUNNERS=sec-triage=sec_triage:SecTriage,sec-review=sec_triage:SecReview,...
 ```
 
 It runs m3-factory's own handler, `m3_tasks:code_task`, and needs no handler of its own. **Each
@@ -102,13 +104,53 @@ code task names its runner**, in the flow's input `runner`:
 
 - A run's inputs come from whoever starts it, so a task names a runner of that list alone, never
   an import path. Any other name fails the task: `runner=os:system: this worker offers no such
-  runner. It offers: acme-checked, fabric-openshell, receipt.`
+  runner. It offers: fabric-openshell, receipt, sec-review, sec-review-deep, sec-triage, ...`
 - A runner is a `Runner` class or an `async` function of a task and its deadline
   ([ports-and-adapters.md](ports-and-adapters.md), "A runner of your own").
-- A screen of a pack starts `m3_code_task` with its runner: "Quick fix" of acme sends
-  `"runner": "acme-checked"`. "+ Code Task" sends `""`, and runs on the default.
-- acme's runner wraps the runner of `ACME_WRAPPED_RUNNER`, the agent of `fabric-openshell` by
-  default, and hands it the tasks that keep acme's rules.
+- "+ Code Task" sends `""`, and runs on the default. A pack's flow names the code worker's
+  runners for its own tasks.
+
+m3-factory's code worker has two handlers, and a flow of a pack may use either:
+
+| handler | a task of it |
+|---|---|
+| `m3_tasks:code_task` | changes a repository, and opens draft pull requests: the flow `m3_code_task` |
+| `m3_tasks:review_task` | reads a pull request, and answers: a review, or the answer to the runner's question |
+
+`review_task` takes the pull request, the deadline and the runner, and optionally a question, a
+harness, an effort and a model, which a runner of one's own may set itself. Its task runs
+nothing of the pull request's but what its agent chooses to.
+
+### Structured answers
+
+A runner of one's own asks the agent one question, and takes the answer in a JSON Schema alone.
+It gives the review task two fields of the worker's (components.md, "The tasks"):
+
+- `prompt`: the question, in place of a full review;
+- `answer_schema`: a JSON Schema of draft 2020-12, for the answer.
+
+With a schema, the agent changes no file and runs nothing of the pull request's: no tests, no
+scripts. The worker hands it the schema, refuses an answer that does not fit, says where it does
+not, and asks once more in the same session. A second answer off the schema fails the task.
+
+sec-triage's runners (`code-worker/runners/sec_triage.py`) work so. Each holds its question, a
+pydantic model of its answer, whose JSON Schema it sends, and its model:
+
+| runner | asks | on |
+|---|---|---|
+| `sec-triage` | does the pull request touch authentication, authorization, roles, sessions, tokens, secrets or cryptography? | Claude Haiku 5.5 |
+| `sec-review` | a review for security alone: a verdict, and findings with file, line, severity and fix | Claude Opus 5.5, medium effort |
+| `sec-review-deep` | the same review | Claude Fable 5.2, extra-high effort |
+
+The flow `sec_triage` chains them: `triage` on `sec-triage`; `pick_reviewer`, an executable of the
+pack, which turns the triage into a runner's name, `sec-review-deep` for a pull request that
+touches security and `sec-review` for any other; `review`, which takes that name as its runner;
+and `report`, an executable that writes the report in Markdown, the run's output. A step's
+result is the next step's parameter: the flow needs no switch.
+
+The runners ask the agent that `SEC_TRIAGE_AGENT` names: `fabric-openshell` in a deployment, or
+`stand-in-agent`, which answers in their schemas with no gateway, for local runs and the tests.
+
 - The code worker runs the agent as m3-factory's own does: it takes the same settings,
   `M3_FABRIC_OPENSHELL_SETTINGS_FILE` and the rest (components/worker-neorc/README.md).
 
@@ -129,8 +171,8 @@ forms: any control, lists that depend on each other, values computed in the brow
 ```json
 {
   "screens": [
-    { "id": "word-count", "title": "Word count", "module": "word-count.ts",
-      "flows": ["acme_word_count"], "styles": ["acme.css"] }
+    { "id": "triage", "title": "Security triage", "module": "triage.ts",
+      "flows": ["sec_triage"], "styles": ["sec-triage.css"] }
   ]
 }
 ```
@@ -151,7 +193,11 @@ export function mount(root: HTMLElement, host: ConsoleHost): () => void {
   // ... the form's controls ...
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
-    const run = await host.startRun("acme_word_count", { text: "..." });
+    const run = await host.startRun("sec_triage", {
+      pull_request: "https://github.com/example/web/pull/7",
+      deadline: host.datetime(Date.now() + 3_600_000),
+      triage_runner: "sec-triage",
+    });
     // run.run_id, run.status, run.run_url; host.runLink(run) links to it in neorc's UI
   };
   form.addEventListener("submit", submit);
@@ -260,9 +306,11 @@ A worker of your own takes four lines in three files: its service in `compose.ya
 `oneberth.toml`, its role in `roles.toml`, and its secret in `test.env`.
 `tests/test_extensions_example.py` checks that they agree with the folders of `workers/`.
 
-The code worker there has the stand-in runner `receipt` as its default, and acme's runner wraps
-it too. `M3_EXTENSIONS_RUNNER=fabric-openshell` names the agent for both, with the settings that
-`examples/docker/agent.yaml` gives m3-factory's worker.
+The code worker there has the stand-in runner `receipt` as its default, and sec-triage's runners
+ask the stand-in agent. `M3_EXTENSIONS_RUNNER=fabric-openshell` and
+`M3_EXTENSIONS_AGENT=fabric-openshell` name the real agent, with the settings that
+`examples/docker/agent.yaml` gives m3-factory's worker, and the pull requests' repositories in
+them.
 
 ## A deployment
 

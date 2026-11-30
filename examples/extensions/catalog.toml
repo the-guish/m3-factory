@@ -4,11 +4,11 @@
 time_limits = [30, 60, 120, 240]
 
 [[repositories]]
-name = "acme/web"
+name = "example/web"
 branches = ["main", "release/1.x"]
 
 [[repositories]]
-name = "acme/payments"
+name = "example/payments"
 branches = ["main", "develop"]
 
 [[agents]]

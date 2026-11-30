@@ -39,6 +39,7 @@ dev = [
     # The browser of tests/browser/, with its pytest fixtures.
     "pytest-playwright>=0.7",
     "ruff>=0.8",
+    "types-jsonschema>=4.23",
 ]
 
 [tool.ruff]

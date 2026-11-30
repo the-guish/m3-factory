@@ -13,6 +13,7 @@ from m3_worker_neorc.code_task import (
     CodeTaskFailedError,
     run_code_task,
 )
+from m3_worker_neorc.review_task import ReviewTaskFailedError, run_review_task
 from m3_worker_neorc.runs import (
     RunFailedError,
     RunnerRefusedError,
@@ -27,10 +28,12 @@ __all__ = [
     "CODE_TASK_FLOW",
     "CODE_TASK_QUEUE",
     "CodeTaskFailedError",
+    "ReviewTaskFailedError",
     "RunFailedError",
     "RunnerRefusedError",
     "close_runner",
     "run_code_task",
+    "run_review_task",
     "run_task",
     "runner_names",
     "the_runner",

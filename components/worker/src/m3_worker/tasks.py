@@ -8,8 +8,10 @@ harness, and ``harness.settings.reasoning_effort`` its effort
 from __future__ import annotations
 
 import re
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError
 from pydantic import (
     AfterValidator,
     BaseModel,
@@ -109,12 +111,30 @@ class CodeTask(_Agent):
     prompt: Annotated[str, StringConstraints(min_length=1)]
 
 
+MAX_PROMPT = 20_000
+"""The longest question of a review task, in characters."""
+
+
+def _a_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    try:
+        Draft202012Validator.check_schema(schema)
+    except SchemaError as error:
+        raise ValueError(f"not a JSON Schema: {error.message}") from None
+    return schema
+
+
 class ReviewTask(_Agent):
-    """The inputs of a task of the kind ``review``. Its result holds the review."""
+    """The inputs of a task of the kind ``review``. Its result holds the review, or the answer
+    to its question."""
 
     kind: Literal["review"]
     pull_request: Annotated[str, StringConstraints(pattern=_PULL_REQUEST.pattern)]
     """The pull request's link, as ``https://github.com/owner/name/pull/12``."""
+    prompt: Annotated[str, StringConstraints(min_length=1, max_length=MAX_PROMPT)] | None = None
+    """What the agent answers of the pull request, in place of a review of it."""
+    answer_schema: Annotated[dict[str, Any], AfterValidator(_a_schema)] | None = None
+    """A JSON Schema, of draft 2020-12, that the agent's answer fits. With one, the agent runs
+    nothing of the pull request's, and the worker refuses an answer that does not fit."""
 
     @property
     def repository(self) -> str:

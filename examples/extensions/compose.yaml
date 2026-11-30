@@ -11,10 +11,10 @@
 # | address                  | what                                                  |
 # |--------------------------|-------------------------------------------------------|
 # | http://127.0.0.1:8000    | the shell: an icon rail over the console and neorc    |
-# | http://127.0.0.1:8081    | the console, with acme's screens on its rail          |
+# | http://127.0.0.1:8081    | the console, with sec-triage's screen on its rail     |
 # | http://127.0.0.1:8420    | neorc's manager and its UI; sign in as ada, password ada |
 #
-# A worker of your own is a service like ext-acme-tools: its image, its queue, and its caller's
+# A worker of your own is a service like ext-sec-triage-tools: its image, its queue, and its caller's
 # secret, which neorc/oneberth.toml and neorc/roles.toml name. test.env holds the secrets, for
 # the tests alone. `docker compose down --volumes` forgets neorc's database.
 
@@ -49,7 +49,7 @@ services:
       NEORC_CALLER_M3_CI_SECRET: ${NEORC_CALLER_M3_CI_SECRET:?pass --env-file test.env}
       NEORC_CALLER_M3_WORKER_SECRET: ${NEORC_CALLER_M3_WORKER_SECRET:?pass --env-file test.env}
       NEORC_CALLER_M3_CONSOLE_SECRET: ${NEORC_CALLER_M3_CONSOLE_SECRET:?pass --env-file test.env}
-      NEORC_CALLER_WORKER_ACME_TOOLS_SECRET: ${NEORC_CALLER_WORKER_ACME_TOOLS_SECRET:?pass --env-file test.env}
+      NEORC_CALLER_WORKER_SEC_TRIAGE_TOOLS_SECRET: ${NEORC_CALLER_WORKER_SEC_TRIAGE_TOOLS_SECRET:?pass --env-file test.env}
     volumes:
       - neorc-manager:/data
       - ./neorc:/etc/neorc:ro
@@ -117,9 +117,10 @@ services:
       - .:/packs:ro
 
   # The code worker of code-worker/, in place of m3-factory's: on the queue m3-code, with the
-  # built-in runners and acme-checked. "+ Code Task" runs on the default, M3_RUNNER: the stand-in
-  # here. acme-checked wraps the stand-in too; M3_EXTENSIONS_RUNNER names the agent,
-  # fabric-openshell, with the settings of examples/docker/agent.yaml.
+  # built-in runners and sec-triage's. "+ Code Task" runs on the default, M3_RUNNER: the stand-in
+  # receipt here. sec-triage's runners ask the stand-in agent here. M3_EXTENSIONS_RUNNER=
+  # fabric-openshell and M3_EXTENSIONS_AGENT=fabric-openshell name the real agent for both, with
+  # the settings of examples/docker/agent.yaml, and the pull requests' repositories in them.
   worker:
     <<: *built
     image: ${M3_IMAGE_PREFIX:-}m3-code-worker:${M3_IMAGE_TAG:-latest}
@@ -130,23 +131,24 @@ services:
       <<: *neorc-client
       M3_NEORC_TOKEN_FILE: /run/secrets/neorc-worker
       M3_RUNNER: ${M3_EXTENSIONS_RUNNER:-receipt}
-      ACME_WRAPPED_RUNNER: ${M3_EXTENSIONS_RUNNER:-receipt}
+      SEC_TRIAGE_AGENT: ${M3_EXTENSIONS_AGENT:-stand-in-agent}
     secrets:
       - neorc-worker
 
-  # acme's worker without an agent: the executables of acme/workers/acme-tools/.
-  ext-acme-tools:
+  # sec-triage's worker without an agent: the executables of
+  # sec-triage/workers/sec-triage-tools/, which route the triage and write the report.
+  ext-sec-triage-tools:
     <<: *built
-    image: ${M3_IMAGE_PREFIX:-}m3-ext-acme-tools:${M3_IMAGE_TAG:-latest}
+    image: ${M3_IMAGE_PREFIX:-}m3-ext-sec-triage-tools:${M3_IMAGE_TAG:-latest}
     depends_on:
       flows-upload:
         condition: service_completed_successfully
     environment:
       <<: *neorc-client
-      M3_NEORC_QUEUE: acme-tools
-      M3_NEORC_TOKEN_FILE: /run/secrets/worker-acme-tools
+      M3_NEORC_QUEUE: sec-triage-tools
+      M3_NEORC_TOKEN_FILE: /run/secrets/worker-sec-triage-tools
     secrets:
-      - worker-acme-tools
+      - worker-sec-triage-tools
 
   # The console, with every pack's screens compiled in.
   console:
@@ -186,8 +188,8 @@ secrets:
     environment: NEORC_CALLER_M3_WORKER_SECRET
   neorc-console:
     environment: NEORC_CALLER_M3_CONSOLE_SECRET
-  worker-acme-tools:
-    environment: NEORC_CALLER_WORKER_ACME_TOOLS_SECRET
+  worker-sec-triage-tools:
+    environment: NEORC_CALLER_WORKER_SEC_TRIAGE_TOOLS_SECRET
 
 volumes:
   neorc-manager:

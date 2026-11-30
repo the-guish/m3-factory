@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from jsonschema import Draft202012Validator
+
 CODE_ANSWER = (
     "Answer with one JSON object, and nothing else. "
     'Its "summary" holds what you did, as text: '
@@ -22,6 +24,18 @@ REVIEW_ANSWER = (
 )
 """What a review task asks of its agent's answer."""
 
+MAX_ERRORS = 5
+"""The most ways an answer misses its schema that a refusal names."""
+
+
+def structured_answer(schema: dict[str, Any]) -> str:
+    """What a task with a schema asks of its agent's answer."""
+    return (
+        "Answer with one JSON object, and nothing else, that this JSON Schema accepts:\n\n"
+        f"{json.dumps(schema, indent=2, sort_keys=True)}"
+    )
+
+
 _FENCE = "```"
 _SHOWN = 200
 """How much of a refused answer its error shows."""
@@ -31,11 +45,14 @@ class AnswerRefusedError(Exception):
     """The agent's answer is not what the task takes. The message says what is wrong."""
 
 
-def read(response: object, *, summary: bool) -> dict[str, Any]:
+def read(
+    response: object, *, summary: bool, schema: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """The JSON object that the agent answered.
 
-    ``summary`` asks for a ``summary`` in it, as a code task does. An answer that is no such
-    object raises ``AnswerRefusedError``.
+    ``summary`` asks for a ``summary`` in it, as a code task does, and ``schema`` for an object
+    that the JSON Schema accepts. An answer that is no such object raises
+    ``AnswerRefusedError``.
     """
     if isinstance(response, dict):
         answer = response
@@ -52,6 +69,17 @@ def read(response: object, *, summary: bool) -> dict[str, Any]:
         raise AnswerRefusedError("the harness gave no text")
     if summary and not (isinstance(answer.get("summary"), str) and answer["summary"].strip()):
         raise AnswerRefusedError('it holds no "summary" with text')
+    if schema is not None:
+        missed = sorted(
+            Draft202012Validator(schema).iter_errors(answer), key=lambda e: list(e.absolute_path)
+        )
+        if missed:
+            said = "; ".join(
+                f"{'.'.join(str(p) for p in error.absolute_path) or 'the object'}: "
+                f"{error.message[:_SHOWN]}"
+                for error in missed[:MAX_ERRORS]
+            )
+            raise AnswerRefusedError(f"it does not fit the schema: {said}")
     return answer
 
 

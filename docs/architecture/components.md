@@ -204,6 +204,30 @@ A review task ends with the review.
 - The worker runs neither executable of a review. Both are the pull request's own code, so the
   agent reads their paths, and runs them when the review needs them.
 
+A review task may ask a question, and take its answer in a schema alone.
+
+```json
+{
+  "kind": "review",
+  "pull_request": "https://github.com/owner/name/pull/12",
+  "prompt": "Decide whether this pull request touches security. ...",
+  "answer_schema": { "type": "object", "properties": { "touches_security": { "type": "boolean" } },
+                     "required": ["touches_security"], "additionalProperties": false },
+  "harness": { "adapter_id": "nvidia.fabric.claude" },
+  "model": { "provider": "anthropic", "model": "claude-haiku-5-5" }
+}
+```
+
+- `prompt` holds the question, in place of a full review: the agent reads the pull request, and
+  answers it.
+- `answer_schema` holds a JSON Schema of draft 2020-12. A task whose schema is no JSON Schema is
+  refused before it takes a workspace.
+- With a schema, the agent changes no file and runs nothing of the pull request's: no tests, no
+  scripts. The worker names neither executable to it.
+- The worker gives the agent the schema, and refuses an answer that does not fit it, naming
+  where, up to five places. It asks once more in the same session, and a second answer off the
+  schema fails the task. The result's `response` is the answer that fits.
+
 ### The sandbox of a worker
 
 A worker has one sandbox, and keeps it while the worker lives. Fabric's `prepare_environment`

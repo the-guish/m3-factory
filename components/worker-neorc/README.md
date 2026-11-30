@@ -6,7 +6,7 @@ a code task, the handler of its one task, and the worker that serves the flow's 
 ```
 flows/m3_code_task.yaml   the flow: one task, on the queue m3-code, with the handler m3_tasks:code_task
 flows/queues.toml         declares m3-code as a worker queue, at the flows' upload
-neorc-code/m3_tasks.py    the code location: the handler, which calls m3_worker_neorc
+neorc-code/m3_tasks.py    the code location: the handlers code_task and review_task, which call m3_worker_neorc
 src/m3_worker_neorc/      the package: the code task, and the command m3-worker-neorc
 Dockerfile                m3-worker-neorc, from m3-worker
 ```
@@ -31,6 +31,22 @@ the neorc worker receives it, claims it, and calls the handler with the run's in
 The handler builds a code task's inputs from them (docs/architecture/components.md, "The tasks"),
 and hands the task to the runner it names. The runner's result becomes the neorc task's result,
 and the run's output. The runner's error fails the neorc task, with the error.
+
+## A review task
+
+The handler `m3_tasks:review_task` serves the flows of extensions (docs/architecture/extensions.md).
+It reads a pull request, and answers: a review, or the answer to a runner's question.
+
+| input | holds |
+|---|---|
+| `run_id` | the run's id, from `neorc.flow_run_id` |
+| `pull_request` | the link of the pull request |
+| `deadline` | when the task ends, as a datetime |
+| `runner` | a runner the worker offers, or empty for its default |
+| `prompt`, `harness`, `reasoning_effort`, `model_provider`, `model` | optional: the question, the harness and the model; a runner of one's own may set them itself |
+
+The handler builds a review task's inputs from them, and leaves out each empty value. The
+runner's result is the neorc task's result, and its error fails the task.
 
 ## Settings
 

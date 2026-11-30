@@ -1,0 +1,62 @@
+# The security triage of a pull request.
+#
+# 1. triage: Claude Haiku reads the pull request, and says whether it touches authentication,
+#    authorization, roles, sessions, tokens, secrets or cryptography.
+# 2. pick_reviewer: yes picks the deep review, sec-review-deep, on Fable at extra-high effort;
+#    no picks sec-review, on Opus at medium effort.
+# 3. review: the picked runner reviews the pull request for security alone, and lists findings.
+# 4. report: the triage and the review, as one report in Markdown: the run's output.
+#
+# triage and review run on the code worker (queue m3-code), with m3-factory's handler of review
+# tasks, each on the runner it names: the code worker's runners of sec-triage
+# (code-worker/runners/sec_triage.py). The agent reads the pull request and runs nothing of it:
+# no tests. pick_reviewer and report are executables of the pack's worker, sec-triage-tools.
+#
+# The screen "Security triage" starts its runs, with triage_runner "sec-triage".
+name: sec_triage
+version: 1.0.0
+
+inputs:
+  # The link of the pull request, such as https://github.com/example/web/pull/7. The code worker
+  # keeps a clone of its repository.
+  pull_request: string
+  # When the run ends, the two reviews of the agent included.
+  deadline: datetime
+  # The runner of the triage: sec-triage.
+  triage_runner: string
+
+output: tasks.report
+
+steps:
+  triage:
+    queue: m3-code
+    handler: m3_tasks:review_task
+    params:
+      run_id: neorc.flow_run_id
+      pull_request: inputs.pull_request
+      deadline: inputs.deadline
+      runner: inputs.triage_runner
+
+  pick_reviewer:
+    queue: sec-triage-tools
+    handler: executables/pick-reviewer
+    params:
+      triage: tasks.triage
+
+  review:
+    queue: m3-code
+    handler: m3_tasks:review_task
+    params:
+      run_id: neorc.flow_run_id
+      pull_request: inputs.pull_request
+      deadline: inputs.deadline
+      # sec-review-deep or sec-review, as pick_reviewer chose.
+      runner: tasks.pick_reviewer
+
+  report:
+    queue: sec-triage-tools
+    handler: executables/report
+    params:
+      pull_request: inputs.pull_request
+      triage: tasks.triage
+      review: tasks.review

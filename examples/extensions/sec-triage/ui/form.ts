@@ -1,4 +1,4 @@
-// What acme's two screens share: a labelled field, and the outcome of a run they start.
+// What a screen of sec-triage draws with: an element, a labelled field, and the outcome of a run.
 import type { ConsoleError, ConsoleHost, StartedRun } from "m3-console";
 
 /** An element with these children, as the console's page allows: no inline HTML, no style. */
@@ -12,9 +12,15 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-/** A label above its control. */
-export function field(label: string, control: HTMLElement): HTMLLabelElement {
-  return el("label", { className: "acme-field" }, el("span", {}, label), control);
+/** A label above its control, and a hint under it. */
+export function field(label: string, control: HTMLElement, hint = ""): HTMLLabelElement {
+  return el(
+    "label",
+    { className: "sec-field" },
+    el("span", {}, label),
+    control,
+    ...(hint ? [el("small", { className: "muted" }, hint)] : []),
+  );
 }
 
 /** Starts the run, and says in `status` how it went: its id and a link to neorc, or why not. */
@@ -25,7 +31,7 @@ export async function start(
   inputs: Record<string, unknown>,
 ): Promise<StartedRun | null> {
   status.replaceChildren("Starting the run…");
-  status.className = "acme-status";
+  status.className = "sec-status";
   try {
     const run = await host.startRun(flow, inputs);
     const link = host.runLink(run);
@@ -35,11 +41,11 @@ export async function start(
       ...(link ? [" ", link] : []),
     );
     status.dataset.runId = run.run_id;
-    host.toast(`${flow}: run started`);
+    host.toast("Security triage started");
     return run;
   } catch (error) {
     status.replaceChildren((error as ConsoleError).message);
-    status.className = "acme-status st-warn";
+    status.className = "sec-status st-warn";
     return null;
   }
 }

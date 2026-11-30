@@ -1,5 +1,0 @@
-# The queues of acme's flows. Each is a worker queue, served by acme's worker of the same name
-# (workers/<queue>/). `neorc flows upload` declares them before the flows. acme's code tasks run
-# on m3-factory's flow m3_code_task, on the code worker's queue m3-code.
-[queues.acme-tools]
-kind = "worker"

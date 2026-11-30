@@ -1,7 +1,0 @@
-/* acme's screens, in the console's own tokens. */
-.acme-form { display: grid; gap: 12px; }
-.acme-field { display: grid; gap: 4px; }
-.acme-field > span { font-weight: 600; }
-.acme-field input, .acme-field textarea, .acme-field select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--ink); }
-.acme-actions { display: flex; gap: 8px; }
-.acme-status:empty { display: none; }

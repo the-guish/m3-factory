@@ -87,14 +87,14 @@ deployment's own code: it runs in the worker's process, with the worker's settin
 credentials.
 
 ```python
-# acme_runner.py, on the image's import path
+# shout.py, on the image's import path
 from datetime import datetime
 
 from m3_core import Outcome, Task
 
 
-async def count_words(task: Task, deadline: datetime) -> Outcome:
-    return Outcome(result={"words": len(task.inputs["text"].split())})
+async def shout(task: Task, deadline: datetime) -> Outcome:
+    return Outcome(result=str(task.inputs["text"]).upper())
 ```
 
 - A function is enough for a runner that keeps nothing between two tasks. A runner that keeps
@@ -124,8 +124,9 @@ The worker's image chooses its runners, and a task picks one of them by name.
 - `run_task` returns the runner's result, which is the neorc task's result. The runner's error
   raises `RunFailedError`, or the error that `failed` names, and fails the neorc task.
 - A runner that does not load fails the task, and the next task that names it tries again.
-- `examples/extensions/code-worker/` holds the whole of it: a runner, and an image that offers it
-  as `acme-checked` ([extensions.md](extensions.md), "The code worker").
+- `examples/extensions/code-worker/` holds the whole of it: sec-triage's runners, which ask an
+  agent for answers in a JSON Schema, and an image that offers them ([extensions.md](extensions.md),
+  "The code worker").
 
 ### What a runner of your own leaves out
 

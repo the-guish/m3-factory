@@ -1,7 +1,8 @@
 """A person on the screen of an extension, in a real browser: tests/extensions/run.sh runs it.
 
-The console lists acme's screens beside its own, loads the module of "Word count" from the
-pack's compiled ui/, and the screen starts a run of acme_word_count through the console.
+The console lists sec-triage's screen beside its own, loads its module from the pack's compiled
+ui/, and the screen starts a run of sec_triage through the console. The code worker's runners
+ask the stand-in agent.
 """
 
 from __future__ import annotations
@@ -15,58 +16,71 @@ from typing import Any
 from playwright.sync_api import ConsoleMessage, Page, expect
 
 RUN_TIMEOUT = 60.0
+PULL_REQUEST = "https://github.com/example/web/pull/11"
 
 
-def test_a_person_counts_words_on_acme_s_screen(page: Page) -> None:
+def test_a_person_triages_a_pull_request(page: Page) -> None:
     errors: list[str] = []
     page.on("console", lambda message: errors.extend(_error_of(message)))
     page.goto("/")
 
-    page.get_by_role("link", name="Word count").click()
+    page.get_by_role("link", name="Security triage").click()
 
-    expect(page).to_have_url("/ui/#/x/acme/word-count")
-    expect(page.get_by_role("heading", name="Word count")).to_be_visible()
-    page.get_by_label("Text").fill("one two three\nfour five")
-    page.get_by_role("button", name="Count the words").click()
-    status = page.get_by_test_id("acme-status")
+    expect(page).to_have_url("/ui/#/x/sec-triage/triage")
+    expect(page.get_by_role("heading", name="Security triage")).to_be_visible()
+    page.get_by_label("Pull request").fill(PULL_REQUEST)
+    page.get_by_role("button", name="Triage the pull request").click()
+    status = page.get_by_test_id("sec-status")
     expect(status).to_contain_text("Run started")
     expect(status.get_by_role("link", name="Open the run in neorc")).to_be_visible()
     run_id = status.get_attribute("data-run-id")
     assert run_id
     run = _run_when_ended(run_id)
     assert run["status"] == "succeeded", run
-    assert run["output"] == {"words": 5, "lines": 2}
+    assert run["output"]["pull_request"] == PULL_REQUEST
+    assert run["output"]["reviewed_by"] == {"model": "claude-fable-5-2", "effort": "xhigh"}
     assert errors == []
 
 
-def test_the_quick_fix_screen_says_the_console_s_refusal(page: Page) -> None:
-    page.goto("/ui/#/x/acme/quick-fix")
+def test_the_browser_refuses_what_is_not_a_pull_request(page: Page) -> None:
+    started: list[str] = []
+    page.on("request", lambda r: started.append(r.url) if "/api/flows/" in r.url else None)
+    page.goto("/ui/#/x/sec-triage/triage")
 
+    page.get_by_label("Pull request").fill("https://github.com/example/web/issues/3")
+    page.get_by_role("button", name="Triage the pull request").click()
+
+    expect(page.get_by_label("Pull request")).to_have_js_property("validity.valid", False)
+    assert started == []
+
+
+def test_the_screen_says_the_console_s_refusal(page: Page) -> None:
+    page.goto("/ui/#/x/sec-triage/triage")
     page.route(
-        "**/api/flows/m3_code_task/runs",
+        "**/api/flows/sec_triage/runs",
         lambda route: route.fulfill(
             status=502, json={"detail": "neorc's manager refused the run: no"}
         ),
     )
-    page.get_by_label("Repository").fill("acme/web")
-    page.get_by_label("Fix").fill("Fix the typo in the README.")
-    page.get_by_role("button", name="Start the fix").click()
 
-    expect(page.get_by_test_id("acme-status")).to_have_text("neorc's manager refused the run: no")
+    page.get_by_label("Pull request").fill(PULL_REQUEST)
+    page.get_by_role("button", name="Triage the pull request").click()
+
+    expect(page.get_by_test_id("sec-status")).to_have_text("neorc's manager refused the run: no")
 
 
 def test_leaving_a_screen_shows_the_console_s_own(page: Page) -> None:
-    page.goto("/ui/#/x/acme/word-count")
-    expect(page.get_by_role("button", name="Count the words")).to_be_visible()
+    page.goto("/ui/#/x/sec-triage/triage")
+    expect(page.get_by_role("button", name="Triage the pull request")).to_be_visible()
 
     page.get_by_role("link", name="Tasks").click()
 
     expect(page.get_by_role("heading", name="Tasks")).to_be_visible()
-    expect(page.get_by_role("button", name="Count the words")).to_have_count(0)
+    expect(page.get_by_role("button", name="Triage the pull request")).to_have_count(0)
 
 
 def test_an_unknown_screen_says_so(page: Page) -> None:
-    page.goto("/ui/#/x/acme/nothing")
+    page.goto("/ui/#/x/sec-triage/nothing")
 
     expect(page.get_by_role("heading", name="Screen not found")).to_be_visible()
 

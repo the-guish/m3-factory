@@ -1,9 +1,9 @@
-"""examples/extensions: the pack acme and the code worker, in neorc's cluster.
+"""examples/extensions: the pack sec-triage and the code worker, in neorc's cluster.
 
 neorc's cluster runs in this process, with one code location that holds both workers' code: the
-executables of acme-tools, and m3-factory's handlers, which the code worker runs. acme's runner is
-on the import path and in M3_RUNNERS, as the code worker's image puts them, and it wraps the
-stand-in runner.
+executables of sec-triage-tools, and m3-factory's handlers, which the code worker runs. The code
+worker's runners are on the import path and in M3_RUNNERS, as its image puts them, and they ask
+the stand-in agent, as the example's Compose project does without a gateway.
 """
 
 from __future__ import annotations
@@ -22,24 +22,36 @@ from neorc_core import RunStatus
 from neorc_core.local import LocalCluster
 from pydantic import JsonValue
 
-from m3_worker_neorc import close_runner
+from m3_core import Outcome, Runner, Task
+from m3_worker_neorc import close_runner, use_runner
 
 ROOT = Path(__file__).parents[1]
 EXAMPLE = ROOT / "examples" / "extensions"
-PACK = EXAMPLE / "acme"
+PACK = EXAMPLE / "sec-triage"
 CODE_WORKER = EXAMPLE / "code-worker"
 DEADLINE: JsonValue = {"$datetime": datetime(2100, 1, 1, tzinfo=UTC).isoformat()}
+
+
+def _image_env() -> dict[str, str]:
+    """The ENV of the code worker's Dockerfile."""
+    text = (CODE_WORKER / "Dockerfile").read_text().replace("\\\n", " ")
+    line = next(line for line in text.splitlines() if line.startswith("ENV "))
+    return dict(part.split("=", 1) for part in line.split()[1:])
+
+
+def triage_of(pull_request: str) -> dict[str, JsonValue]:
+    return {"pull_request": pull_request, "deadline": DEADLINE, "triage_runner": "sec-triage"}
 
 
 @pytest.fixture
 async def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[LocalCluster]:
     code = tmp_path / "neorc-code"
     shutil.copytree(ROOT / "components" / "worker-neorc" / "neorc-code", code)
-    shutil.copytree(PACK / "workers" / "acme-tools" / "executables", code / "executables")
+    shutil.copytree(PACK / "workers" / "sec-triage-tools" / "executables", code / "executables")
     monkeypatch.syspath_prepend(str(CODE_WORKER / "runners"))
     monkeypatch.setenv("M3_RUNNERS", _image_env()["M3_RUNNERS"])
     monkeypatch.setenv("M3_RUNNER", "receipt")
-    monkeypatch.setenv("ACME_WRAPPED_RUNNER", "receipt")
+    monkeypatch.setenv("SEC_TRIAGE_AGENT", "stand-in-agent")
     # neorc imports the handler's module once a process: each test's code location is new.
     monkeypatch.delitem(sys.modules, "m3_tasks", raising=False)
     async with LocalCluster(code_location=code, poll_timeout=0.5) as cluster:
@@ -51,81 +63,98 @@ async def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncItera
     sys.modules.pop("m3_tasks", None)
 
 
-def _image_env() -> dict[str, str]:
-    """The ENV of the code worker's Dockerfile."""
-    text = (CODE_WORKER / "Dockerfile").read_text().replace("\\\n", " ")
-    line = next(line for line in text.splitlines() if line.startswith("ENV "))
-    return dict(part.split("=", 1) for part in line.split()[1:])
+async def tasks_of(cluster: LocalCluster, run_id: object) -> dict[str, Any]:
+    """Each task of the run, by its step's name."""
+    found = await cluster.manager.run_tasks(run_id)  # type: ignore[arg-type]
+    return {str(task.address).split(".")[-1].split("[")[0]: task for task in found}
 
 
-async def error_of(cluster: LocalCluster, run_id: object) -> str:
-    [task] = await cluster.manager.run_tasks(run_id)  # type: ignore[arg-type]
-    assert task.error is not None
-    return task.error
-
-
-async def test_the_executable_counts_the_words(cluster: LocalCluster) -> None:
-    run = await cluster.run("acme_word_count", {"text": "one two three\nfour"}, timeout=30)
-
-    assert run.status is RunStatus.SUCCEEDED, run.reason
-    assert run.output == {"words": 4, "lines": 2}
-
-
-async def test_an_empty_text_fails_the_executable(cluster: LocalCluster) -> None:
-    run = await cluster.run("acme_word_count", {"text": " "}, timeout=30)
-
-    assert run.status is RunStatus.FAILED
-    assert "text: expected a text with a word at least" in await error_of(cluster, run.id)
-
-
-CODE_TASK: dict[str, JsonValue] = {
-    "repository": "acme/web",
-    "base_branch": "main",
-    "harness": "nvidia.fabric.claude",
-    "reasoning_effort": "",
-    "model_provider": "anthropic",
-    "model": "claude-sonnet-5-5",
-    "deadline": DEADLINE,
-    "runner": "acme-checked",
-}
-
-
-async def test_a_code_task_runs_on_acme_s_runner_over_the_worker_s(
-    cluster: LocalCluster, capsys: pytest.CaptureFixture[str]
+async def test_a_pull_request_that_touches_security_gets_fable_s_deep_review(
+    cluster: LocalCluster,
 ) -> None:
-    inputs = {**CODE_TASK, "prompt": "Fix the typo in the README."}
-
-    run = await cluster.run("m3_code_task", inputs, timeout=30)
-
-    assert run.status is RunStatus.SUCCEEDED, run.reason
-    assert run.output == {"checked_by": "acme", "run": "received"}
-    assert f"task received {run.id}" in capsys.readouterr().out
-
-
-async def test_the_default_runner_runs_a_task_that_names_none(
-    cluster: LocalCluster, capsys: pytest.CaptureFixture[str]
-) -> None:
-    inputs = {**CODE_TASK, "prompt": "Fix it", "runner": ""}
-
-    run = await cluster.run("m3_code_task", inputs, timeout=30)
-
-    assert run.status is RunStatus.SUCCEEDED, run.reason
-    assert run.output == "received"
-
-
-async def test_acme_s_runner_refuses_a_short_prompt(cluster: LocalCluster) -> None:
-    inputs = {**CODE_TASK, "prompt": "Fix it"}
-
-    run = await cluster.run("m3_code_task", inputs, timeout=30)
-
-    assert run.status is RunStatus.FAILED
-    assert await error_of(cluster, run.id) == (
-        "CodeTaskFailedError: prompt: acme asks for 3 words at least"
+    run = await cluster.run(
+        "sec_triage", triage_of("https://github.com/example/web/pull/7"), timeout=30
     )
 
+    assert run.status is RunStatus.SUCCEEDED, run.reason
+    report: Any = run.output
+    assert isinstance(report, dict)
+    assert report["touches_security"] is True
+    assert report["areas"] == ["authentication", "sessions_and_tokens"]
+    assert report["reviewed_by"] == {"model": "claude-fable-5-2", "effort": "xhigh"}
+    assert report["verdict"] == "block"
+    assert report["findings"][0]["file"] == "app/auth/session.py"
+    markdown = str(report["markdown"])
+    assert markdown.startswith(
+        "## Security triage of https://github.com/example/web/pull/7\n\n"
+        "**Block: fix before merging**"
+    )
+    assert "| touches security | yes: authentication, sessions_and_tokens |" in markdown
+    assert "| reviewed by | claude-fable-5-2, xhigh effort |" in markdown
+    assert "### 🟠 Session token compared in variable time" in markdown
+    assert "**Fix:** Compare with hmac.compare_digest." in markdown
 
-def _queues() -> list[str]:
-    return sorted(p.name for p in (PACK / "workers").iterdir() if p.is_dir())
+
+async def test_any_other_gets_opus_s_review(cluster: LocalCluster) -> None:
+    run = await cluster.run(
+        "sec_triage", triage_of("https://github.com/example/web/pull/8"), timeout=30
+    )
+
+    assert run.status is RunStatus.SUCCEEDED, run.reason
+    report: Any = run.output
+    assert isinstance(report, dict)
+    assert report["touches_security"] is False
+    assert report["reviewed_by"] == {"model": "claude-opus-5-5", "effort": "medium"}
+    assert report["verdict"] == "no_issues"
+    assert report["findings"] == []
+    assert "| touches security | no |" in str(report["markdown"])
+
+
+async def test_the_triage_asks_haiku_one_question_in_its_schema(
+    cluster: LocalCluster,
+) -> None:
+    asked: list[dict[str, Any]] = []
+
+    class Agent(Runner):
+        async def run(self, task: Task, deadline: datetime) -> Outcome:
+            asked.append(task.inputs)
+            return Outcome(result={"response": {"touches_security": "maybe"}, "usage": None})
+
+    use_runner(Agent(), "stand-in-agent")
+
+    run = await cluster.run(
+        "sec_triage", triage_of("https://github.com/example/web/pull/7"), timeout=30
+    )
+
+    [inputs] = asked
+    assert inputs["kind"] == "review"
+    assert inputs["model"] == {"provider": "anthropic", "model": "claude-haiku-5-5"}
+    assert inputs["harness"] == {"adapter_id": "nvidia.fabric.claude", "settings": {}}
+    assert inputs["prompt"].startswith("Decide whether this pull request touches security.")
+    assert inputs["answer_schema"]["required"] == ["touches_security", "areas", "reason"]
+    assert "run_tests_exec" not in inputs and "prepare_env_exec" not in inputs
+    # An answer off the schema fails the run, before any review.
+    assert run.status is RunStatus.FAILED
+    tasks = await tasks_of(cluster, run.id)
+    assert "the agent's answer does not fit" in str(tasks["triage"].error)
+    assert "review" not in tasks
+
+
+def test_pick_reviewer_names_the_deep_review_for_security_alone() -> None:
+    import json
+    import subprocess
+
+    script = PACK / "workers" / "sec-triage-tools" / "executables" / "pick-reviewer"
+    for touches, runner in ((True, "sec-review-deep"), (False, "sec-review")):
+        done = subprocess.run(
+            [script],
+            input=json.dumps({"triage": {"touches_security": touches}}),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert json.loads(done.stdout) == runner
+        assert runner in _image_env()["M3_RUNNERS"]
 
 
 def test_the_compose_file_runs_a_worker_per_queue_on_its_built_image() -> None:
@@ -144,6 +173,7 @@ def test_the_compose_file_runs_a_worker_per_queue_on_its_built_image() -> None:
     worker = services["worker"]
     assert worker["image"] == "${M3_IMAGE_PREFIX:-}m3-code-worker:${M3_IMAGE_TAG:-latest}"
     assert "M3_NEORC_QUEUE" not in worker["environment"]  # m3-code, the code tasks'
+    assert worker["environment"]["SEC_TRIAGE_AGENT"] == "${M3_EXTENSIONS_AGENT:-stand-in-agent}"
     assert (CODE_WORKER / "build.sh").is_file()
     assert services["console"]["image"] == (
         "${M3_IMAGE_PREFIX:-}m3-console-extensions:${M3_IMAGE_TAG:-latest}"
@@ -172,10 +202,5 @@ def test_each_worker_s_caller_works_its_queue_alone_with_a_secret_of_its_own() -
         assert variable in compose["services"]["neorc-manager"]["environment"]
 
 
-def test_acme_s_runner_wraps_another_runner_not_itself(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.syspath_prepend(str(CODE_WORKER / "runners"))
-    monkeypatch.setenv("ACME_WRAPPED_RUNNER", "acme_runner:CheckedCodeRunner")
-    from acme_runner import CheckedCodeRunner
-
-    with pytest.raises(ValueError, match="cannot wrap itself"):
-        CheckedCodeRunner()
+def _queues() -> list[str]:
+    return sorted(p.name for p in (PACK / "workers").iterdir() if p.is_dir())

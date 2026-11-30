@@ -67,8 +67,8 @@ The Python packages share one uv workspace, on Python 3.12.
   neorc's UI as `ada`, at the Keycloak of the tests, and sees the run there. The script takes the
   host's ports 8420 and 8080. A change to the console's UI runs it before it is done.
 - `tests/extensions/run.sh` builds the images with `examples/extensions/build.sh`, runs them with
-  `examples/extensions/compose.yaml`, and checks the pack `acme`: its tools worker's
-  executable, its coding worker's runner, and its screen "Word count" in Chromium. A change to
+  `examples/extensions/compose.yaml`, and checks the pack `sec-triage`: its flow through the code
+  worker's runners and the pack's worker, both reviewers, and its screen in Chromium. A change to
   `components/worker-basic/`, to the extensions' parts of the console or to
   `examples/extensions/` runs it before it is done.
 
