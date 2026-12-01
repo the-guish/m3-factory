@@ -13,7 +13,7 @@ COPY --from=ghcr.io/astral-sh/uv:0.11.32 /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_INSTALL_DIR=/opt/python
 # The commit of neorc in the root pyproject.toml. neorc's own lock pins oneberth-access.
 ARG NEORC_REPOSITORY=https://github.com/open-shipyard/neorc
-ARG NEORC_REV=dda1bcb2c1fa40b4f8f8eb8fab134252e545e93c
+ARG NEORC_REV=e7776f70d87844cd3372fcad5a6fa4454e4f7793
 RUN git init --quiet /src/neorc \
     && git -C /src/neorc fetch --quiet --depth 1 "$NEORC_REPOSITORY" "$NEORC_REV" \
     && git -C /src/neorc checkout --quiet --detach FETCH_HEAD
