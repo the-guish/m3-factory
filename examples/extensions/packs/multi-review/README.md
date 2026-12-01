@@ -142,8 +142,8 @@ reports that nobody has acknowledged yet. The run's output is the report.
 - The screen shows each merged finding with its key, grade and title. It also shows how many
   reviewers found it, such as `2/3`, and the range of their severities, such as `low-high`.
   Reviewers who agree show one severity, such as `medium`.
-- A merged finding opens to its reviewers' own findings. Each one shows the reviewer's key,
-  model, effort and severity, and the finding's title, place, detail and fix.
+- A merged finding opens to its reviewers' own findings. Each one's line shows the reviewer's
+  key, model, effort and severity. The line opens to the finding's title, place, detail and fix.
 - `examples/extensions` sets `M3_FACTORY_CONSOLE_MY_QUEUES` to `review-ack`, and gives the
   console's caller at neorc `neorc/queues/review-ack:respond`: the console completes the task
   for the person signed in.

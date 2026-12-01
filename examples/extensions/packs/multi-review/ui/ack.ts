@@ -144,18 +144,19 @@ function group(g: Group, review: Review): HTMLDetailsElement {
   return details;
 }
 
-/** One reviewer's finding, as it answered it. */
-function response(reviewer: string, link: Link, review: Review): HTMLElement {
+/** One reviewer's finding, as it answered it: its line names the reviewer, and opens to the
+ * finding. */
+function response(reviewer: string, link: Link, review: Review): HTMLDetailsElement {
   const who = review.reviewers[reviewer];
   const finding = review.reviews[reviewer]?.findings[link.finding - 1];
   const head = el(
-    "div",
-    { className: "mr-response-head" },
+    "summary",
+    {},
     el("strong", {}, reviewer),
     el("span", { className: "muted" }, who ? `${who.model} · ${who.effort} effort` : ""),
     el("span", { className: `mr-sev mr-sev-${link.severity}` }, link.severity),
   );
-  const card = el("section", { className: "mr-response" }, head);
+  const card = el("details", { className: "mr-response" }, head);
   card.dataset.reviewer = reviewer;
   if (!finding) {
     card.append(el("p", { className: "muted" }, `Finding ${link.finding} is not in the report.`));
