@@ -6,6 +6,13 @@
       "module": "review.ts",
       "flows": ["review_with_report"],
       "styles": ["multi-review.css"]
+    },
+    {
+      "id": "ack",
+      "title": "Acknowledge a review",
+      "module": "ack.ts",
+      "menu": false,
+      "styles": ["multi-review.css"]
     }
   ]
 }

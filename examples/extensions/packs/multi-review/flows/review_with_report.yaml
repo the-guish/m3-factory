@@ -2,13 +2,14 @@
 #
 # 1. review: the sub-flow multi_review, of this pack, with this run's inputs. Its output is the
 #    report: the merged findings, graded by majority vote, and each review.
-# 2. acknowledge: a task on the external queue review-ack. A person opens it in
-#    neorc's UI, reads the findings, and presses Acknowledge. Until then the task is pending, so
-#    the queue lists the reports nobody has acknowledged yet, and the run stays running.
+# 2. acknowledge: a task on the external queue review-ack. A person opens it from the console's
+#    My Queue, on the pack's screen ui/ack.ts, reads the findings, and presses Acknowledge. Until
+#    then the task is pending, so the queue lists the reports nobody has acknowledged yet, and
+#    the run stays running.
 #
 # The screen "Review with report" starts its runs. The run's output is the report.
 name: review_with_report
-version: 1.0.1
+version: 1.1.0
 
 inputs:
   # As multi_review's: the pull request's link, the reviewers as a JSON list of rows of model and
@@ -29,10 +30,15 @@ steps:
       instructions: inputs.instructions
       deadline: inputs.deadline
 
-  # The result is {"status": "acknowledged"}.
+  # The pack's screen ui/ack.ts completes it with {"status": "acknowledged", "completed_by":
+  # {"name": ..., "email": ...}}. The task has no form: neorc checks nothing of the result, and
+  # its own UI offers a text field for it.
   acknowledge:
     queue: review-ack
     handler: Read the multi review of the pull request, then acknowledge it.
     params:
       review: flows.review
-    form: acknowledge.form.json
+    fixed_params:
+      # The console's My Queue opens the task on this screen of the pack, in the place of neorc's
+      # UI.
+      m3_screen: x/multi-review/ack

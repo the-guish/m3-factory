@@ -69,6 +69,7 @@ async def test_the_console_lists_each_screen_with_its_files(
                 "module": "/extensions/acme/word-count.js",
                 "styles": ["/extensions/acme/acme.css"],
                 "flows": ["acme_word_count"],
+                "menu": True,
             }
         ]
     }
@@ -182,6 +183,7 @@ def test_a_folder_without_a_manifest_has_no_screen(tmp_path: Path) -> None:
         ({"title": " "}, "screens[0].title"),
         ({"flows": []}, "screens[0].flows"),
         ({"flows": ["a/b"]}, "screens[0].flows"),
+        ({"menu": "no"}, "screens[0].menu"),
         ({"script": "x"}, "unknown fields script"),
     ],
 )
@@ -192,6 +194,20 @@ def test_a_wrong_manifest_says_what_is_wrong(
 
     with pytest.raises(ExtensionError, match=says.replace("[", r"\[").replace("]", r"\]")):
         Extensions.from_directory(tmp_path)
+
+
+def test_a_screen_off_the_menu_may_start_no_flow_and_has_a_route(tmp_path: Path) -> None:
+    task_screen = {"id": "ack", "title": "Acknowledge", "module": "word-count.ts", "menu": False}
+    pack(tmp_path, screens=[SCREEN, task_screen])
+
+    extensions = Extensions.from_directory(tmp_path)
+
+    ack = extensions.screen("x/acme/ack")
+    assert ack is not None
+    assert (ack.menu, ack.flows, ack.route) == (False, (), "x/acme/ack")
+    assert extensions.screen("x/acme/word-count") is not None
+    assert extensions.screen("x/acme/nothing") is None
+    assert extensions.flows == {"acme_word_count"}
 
 
 def test_a_screen_listed_twice_is_refused(tmp_path: Path) -> None:

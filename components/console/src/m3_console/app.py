@@ -24,6 +24,7 @@ from starlette.responses import Response
 from m3_console import github
 from m3_console.catalog import Catalog
 from m3_console.extensions import URL_PATH as EXTENSIONS_PATH
+from m3_console.extensions import Extensions
 from m3_console.github import GitHub, GitHubError
 from m3_console.guard import allowed_names, host_refusal, read_refusal, write_refusal
 from m3_console.neorc import NeorcError, NeorcManager
@@ -39,6 +40,11 @@ MAX_BODY_BYTES = 1024 * 1024
 MAX_DEPTH = 64
 """The deepest a request's JSON may nest, counting its own object. Deeper JSON would run the
 parser and the validators out of stack: the console refuses it before it parses."""
+
+SCREEN_PARAM = "m3_screen"
+"""The fixed param that names a task's screen in the console, such as ``x/multi-review/ack``: a
+screen of a pack, off the menu, where a person completes the task. My Queue opens it in the place
+of neorc's UI."""
 
 QUEUE_TASKS = 500
 """How many tasks the console reads of each queue: the most neorc's manager answers at once."""
@@ -488,10 +494,12 @@ def create_app(
     @app.get("/api/my-queue", dependencies=read, tags=["neorc"], responses=neorc_read_errors)
     async def my_queue(request: Request) -> dict[str, Any]:
         """The pending tasks of the queues of My Queue, the one that waited longest first, up to
-        500 of each queue: tasks for a person to complete in neorc's UI.
+        500 of each queue: tasks for a person to complete.
 
         ``M3_FACTORY_CONSOLE_MY_QUEUES`` names the queues. Each comes with ``declared``: whether
-        neorc's manager holds it. Each task links to its queue's page in neorc's UI, opened on it.
+        neorc's manager holds it. Each task links to its queue's page in neorc's UI, opened on it,
+        in ``task_url``. A task whose fixed param ``m3_screen`` names a pack's screen that the
+        console lists also has ``screen_url``: that screen's route in the console, for the task.
         """
         refused = read_refusal(request, allowed_hosts)
         if refused:
@@ -511,6 +519,7 @@ def create_app(
             {
                 **_task(listed["task"], base, flow=listed.get("flow")),
                 "task_url": _task_link(base, listed["task"]),
+                "screen_url": _screen_link(settings.extensions, listed["task"]),
             }
             for page in pages
             for listed in page
@@ -521,6 +530,48 @@ def create_app(
             "queues": [{"name": q, "declared": q in declared} for q in settings.my_queues],
             "tasks": tasks,
         }
+
+    @app.post(
+        "/api/tasks/{task_id}/complete",
+        dependencies=start,
+        tags=["neorc"],
+        responses={
+            403: {"description": "The write comes from another site."},
+            404: {"description": "neorc holds no such task on a queue of My Queue."},
+            409: {"description": "The task is no longer pending."},
+            413: {"description": "The body is larger than 1 MiB."},
+            422: {"description": "The body is no result, or neorc's manager refused it."},
+            502: {"description": "neorc's manager failed, or refused the console's token."},
+            503: {"description": "No neorc manager is configured."},
+            504: {"description": "neorc's manager did not answer in time."},
+        },
+    )
+    async def complete_task(task_id: str, request: Request) -> dict[str, Any]:
+        """Complete a pending task of My Queue with a result, for the person who asks.
+
+        The body is ``{"result": ...}``. The console completes the tasks of the queues of
+        ``M3_FACTORY_CONSOLE_MY_QUEUES`` alone, and names the person to neorc's manager, as it
+        does when it starts a run. Its caller needs ``neorc/queues/<queue>:respond`` on each.
+        neorc checks the result against the task's form, when the task has one.
+        """
+        refused = write_refusal(request, allowed_hosts)
+        if refused:
+            raise HTTPException(*refused)
+        body = await _json_object(request)
+        if set(body) != {"result"}:
+            raise _refused("result", "The body is an object with the task's result alone.")
+        neorc = _configured(request)
+        try:
+            delivery = await neorc.task_inputs(task_id)
+            wire = delivery["task"] if delivery is not None else {}
+            if wire.get("queue") not in settings.my_queues:
+                raise HTTPException(404, "neorc holds no such task on a queue of My Queue.")
+            if wire.get("status") != "pending":
+                raise HTTPException(409, "The task is no longer pending: someone completed it.")
+            await neorc.complete_task(task_id, body["result"], user=await user_of(request))
+        except NeorcError as e:
+            raise HTTPException(e.status, e.detail) from None
+        return {"id": task_id, "status": "completed"}
 
     extensions = settings.extensions
 
@@ -685,6 +736,20 @@ def _task_link(run_link_base: str | None, wire: dict[str, Any]) -> str | None:
         return None
     query = urlencode({"window": "1y", "task": task_id})
     return f"{run_link_base}/ui/#/queues/{quote(queue, safe='')}?{query}"
+
+
+def _screen_link(extensions: Extensions, wire: dict[str, Any]) -> str | None:
+    """The console's route of the task's screen, which its fixed param ``m3_screen`` names, with
+    the task's id. ``None`` unless the console lists that screen: a flow names no other page."""
+    fixed = wire.get("fixed_params")
+    route = fixed.get(SCREEN_PARAM) if isinstance(fixed, dict) else None
+    task_id = wire.get("id")
+    if not isinstance(route, str) or not isinstance(task_id, str):
+        return None
+    screen = extensions.screen(route)
+    if screen is None:
+        return None
+    return f"#/{screen.route}?{urlencode({'task': task_id})}"
 
 
 def _refused(field: str, message: str) -> HTTPException:

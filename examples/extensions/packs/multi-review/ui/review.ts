@@ -151,14 +151,10 @@ export function mount(root: HTMLElement, host: ConsoleHost): () => void {
         instructions: instructions.value.trim(),
         deadline: host.datetime(deadline),
       });
-      const open = host.runLink(run);
-      status.replaceChildren(
-        el("strong", {}, "Run started: "),
-        el("code", {}, run.run_id),
-        ...(open ? [" ", open] : []),
-      );
-      status.dataset.runId = run.run_id;
-      host.toast(`Review with report started, with ${reviewers.length} reviewers`);
+      // The report waits in My Queue once the reviewers end: the person goes there now.
+      host.toast(`Review ${run.run_id.slice(0, 8)} started, with ${reviewers.length} reviewers: its report comes to My Queue`);
+      location.hash = "#/my-queue";
+      return;
     } catch (error) {
       status.replaceChildren((error as ConsoleError).message);
       status.className = "mr-status st-warn";

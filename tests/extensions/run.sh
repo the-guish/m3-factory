@@ -11,7 +11,8 @@
 #   graded by majority vote; the report then waits on an external queue until it is acknowledged;
 # - the run's output is the report, which the pack's worker wrote;
 # - a run that the caller starts for a person is that person's at neorc, and in My Runs;
-# - My Queue lists the report that waits on review-ack;
+# - My Queue lists the report that waits on review-ack, on multi-review's screen ack, and the
+#   console completes it for a person, once;
 # - a runner the code worker does not offer fails the task;
 # - the console starts no flow that a screen does not name;
 #
@@ -123,33 +124,36 @@ ended() {
     body_of "$answer"
 }
 
-# The id of the run's task on the queue review-ack, once it waits there, up to 60
-# seconds, as the neorc caller m3-tests, a responder of that queue. Fails unless its review holds
-# the group G1.
+# The id of the run's task in the console's My Queue, once it waits there, up to 60 seconds, as
+# the console's caller m3-tests. Fails unless the task opens on multi-review's screen ack, and its
+# review holds the group G1.
 waiting_acknowledgement() {
     tries=0
     while :; do
-        task=$(curl --silent --show-error --fail --max-time 30 \
-            "$manager/neorc/queues/review-ack/tasks/pending" \
-            --header "Authorization: Bearer $responder" |
+        task=$(curl --silent --show-error --fail --max-time 30 "$console/api/my-queue" \
+            --header "Authorization: Bearer $caller" |
             python3 -I -c 'import json, sys
-for t in json.load(sys.stdin)["tasks"]:
-    if t["task"]["run_id"] == sys.argv[1]:
-        assert t["inputs"]["review"]["findings"][0]["key"] == "G1", t["inputs"]
-        print(t["task"]["id"])' "$1") || fail "the pending task of the run $1 holds no G1"
+listed = json.load(sys.stdin)
+assert listed["queues"] == [{"name": "review-ack", "declared": True}], listed["queues"]
+for t in listed["tasks"]:
+    if t["run_id"] == sys.argv[1]:
+        assert t["screen_url"] == "#/x/multi-review/ack?task=" + t["id"], t
+        assert "/ui/#/queues/review-ack?window=1y&task=" in t["task_url"], t
+        print(t["id"])' "$1") || fail "My Queue lists the task of the run $1 without its screen"
         [ -z "$task" ] || break
         tries=$((tries + 1))
-        [ "$tries" -lt 60 ] || fail "no task of the run $1 waits on review-ack"
+        [ "$tries" -lt 60 ] || fail "My Queue lists no task of the run $1"
         sleep 1
     done
     printf '%s\n' "$task"
 }
 
-# Completes the task of the first argument with the result of the second, as the neorc caller
-# m3-tests. Prints the status.
+# Completes the task of the first argument with the result of the second, through the console, as
+# its caller m3-tests for the person ada-of-the-journey, as the screen ack does. Prints the status.
 complete() {
-    curl --silent --show-error --max-time 30 --request POST "$manager/neorc/tasks/$1/complete" \
-        --header "Authorization: Bearer $responder" --header 'Content-Type: application/json' \
+    curl --silent --show-error --max-time 30 --request POST "$console/api/tasks/$1/complete" \
+        --header "Authorization: Bearer $caller" --header "Oneberth-User: ada-of-the-journey" \
+        --header 'Content-Type: application/json' \
         --output /dev/null --write-out '%{http_code}' --data "{\"result\": $2}"
 }
 
@@ -171,9 +175,6 @@ scheduler=$(sed -n 's/^NEORC_CALLER_SCHEDULER_SECRET=//p' "$extensions/test.env"
 # examples/extensions/console/oneberth.toml names it. Nobody signs in at Keycloak here.
 caller=$(sed -n 's/^M3_CONSOLE_CALLER_M3_TESTS_SECRET=//p' "$extensions/test.env")
 [ -n "$caller" ] || fail "examples/extensions/test.env holds no secret of the console's caller m3-tests"
-# neorc's caller m3-tests: a responder of the queue review-ack, as a person would be.
-responder=$(sed -n 's/^NEORC_CALLER_M3_TESTS_SECRET=//p' "$extensions/test.env")
-[ -n "$responder" ] || fail "examples/extensions/test.env holds no secret of neorc's caller m3-tests"
 
 step "start neorc, upload every pack's flows, start the workers and the console"
 compose up --detach --wait --scale keycloak=0
@@ -304,18 +305,15 @@ reviewers='[{\"model\": \"haiku\", \"effort\": \"medium\"}, {\"model\": \"sonnet
 run=$(started review_with_report "$(printf '{"pull_request": "%s", "reviewers": "%s", "instructions": "", "deadline": {"$datetime": "%s"}}' \
     https://github.com/example/web/pull/9 "$reviewers" "$deadline")")
 task=$(waiting_acknowledgement "$run")
-mine=$(curl --silent --show-error --fail --max-time 30 "$console/api/my-queue" \
-    --header "Authorization: Bearer $caller")
-case $mine in
-*'"queues":[{"name":"review-ack","declared":true}]'*"\"id\":\"$task\""*'"task_url":"'*"/ui/#/queues/review-ack?window=1y&task=$task\""*) ;;
-*) fail "GET /api/my-queue lists no task $task on review-ack: $mine" ;;
-esac
-# The form's one button sets the status to acknowledged: the manager refuses any other result.
-refused=$(complete "$task" '{"status": "seen"}')
-[ "$refused" != 204 ] || fail "the manager took an acknowledgement off the form for the task $task"
-done_status=$(complete "$task" '{"status": "acknowledged"}')
-[ "$done_status" = 204 ] || fail "POST /neorc/tasks/$task/complete answered $done_status"
+done_status=$(complete "$task" '{"status": "acknowledged", "completed_by": {"name": "Ada of the journey", "email": "ada@example.org"}}')
+[ "$done_status" = 200 ] || fail "POST /api/tasks/$task/complete answered $done_status"
+again=$(complete "$task" '{"status": "acknowledged"}')
+[ "$again" = 409 ] || fail "a second completion of the task $task answered $again"
 answer=$(ended "$run")
+case $(task_error "$run") in
+*'"result":{"status":"acknowledged","completed_by":{"name":"Ada of the journey"'*) ;;
+*) fail "neorc holds no acknowledgement by Ada for the run $run: $(task_error "$run")" ;;
+esac
 for expected in '"status":"succeeded"' '"reviewer-3":{"model":"opus","effort":"medium","findings":2}' \
     '"key":"G1","title":"Session token compared in variable time","description":' \
     '"severity":"blocker","links":{"reviewer-1":{"finding":1,"severity":"high"}' \
@@ -326,7 +324,7 @@ for expected in '"status":"succeeded"' '"reviewer-3":{"model":"opus","effort":"m
     esac
 done
 printf 'the run %s succeeded: 3 reviews, G1 a blocker by majority, consolidated by opus; %s, then %s acknowledged it\n' \
-    "$run" "My Queue listed it, a result off the form: $refused" "$task"
+    "$run" "My Queue listed it with the screen ack, and the console for a person" "$task"
 
 step "a runner the code worker does not offer fails the task"
 run=$(started sec_triage "$(triage https://github.com/example/web/pull/7 os:system)")
@@ -340,6 +338,6 @@ task_error "$run" | grep -q 'runner=os:system: this worker offers no such runner
 printf 'the run %s failed: runner=os:system: this worker offers no such runner\n' "$run"
 
 step 'a person triages a pull request on the screen "Security triage", in Chromium'
-M3_NEORC_TOKEN=$scheduler M3_NEORC_URL=$manager M3_NEORC_RESPONDER_TOKEN=$responder \
+M3_NEORC_TOKEN=$scheduler M3_NEORC_URL=$manager \
     M3_CONSOLE_CALLER_SECRET=$caller \
     uv run pytest tests/extensions/browser_extensions.py --base-url "$console" "$@"

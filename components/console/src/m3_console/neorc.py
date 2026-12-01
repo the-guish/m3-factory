@@ -150,6 +150,44 @@ class NeorcManager:
             raise NeorcError(502, "neorc's manager answered without a task.")
         return body
 
+    async def complete_task(self, task_id: str, result: Any, *, user: str | None = None) -> None:
+        """Complete a pending task with ``result``, for the person ``user`` names. Needs the
+        caller's ``neorc/queues/<queue>:respond`` on the task's queue: a call for a user has its
+        caller's permissions.
+
+        - A ``404`` says neorc holds no such task, and a ``409`` that it is no longer pending:
+          the console answers the same.
+        - A ``400`` or a ``422`` refuses the result: the console answers ``422`` with neorc's
+          detail.
+        - A ``401`` or a ``403`` refuses the console's token on the task's queue, which the
+          person can do nothing about: ``502``, logged.
+        - An unreachable manager or a ``5xx`` gives ``502``; a timeout gives ``504``.
+        """
+        path = f"{API_PREFIX}/tasks/{quote(task_id, safe='')}/complete"
+        try:
+            res = await self._client.post(
+                path, json={"result": result}, headers={USER_HEADER: user} if user else None
+            )
+        except httpx.TimeoutException:
+            log.warning("neorc's manager did not answer in time")
+            raise NeorcError(504, "neorc's manager did not answer in time.") from None
+        except httpx.HTTPError as e:
+            log.warning("neorc's manager is not reachable: %s", e)
+            raise NeorcError(502, "neorc's manager is not reachable.") from None
+        if res.status_code == 404:
+            raise NeorcError(404, "neorc holds no such task.")
+        if res.status_code == 409:
+            raise NeorcError(409, "The task is no longer pending: someone completed it.")
+        if res.status_code in (401, 403):
+            detail = _detail(res)
+            log.error("neorc's manager refused the console's completion of %s: %s", task_id, detail)
+            raise NeorcError(502, f"neorc's manager refused the console's token: {detail}")
+        if 400 <= res.status_code < 500:
+            raise NeorcError(422, f"neorc's manager refused the result: {_detail(res)}")
+        if not res.is_success:
+            log.warning("neorc's manager failed: %s %s", res.status_code, res.text[:500])
+            raise NeorcError(502, f"neorc's manager failed with {res.status_code}.")
+
     async def caller(self) -> str:
         """The name the manager knows the console's secret by, such as ``m3-console``: the
         starter of each run the console starts for no person. The manager says it once, in

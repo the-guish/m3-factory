@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from neorc_core import InvalidValueError, RunStatus
+from neorc_core import RunStatus
 from neorc_core.local import LocalCluster
 from pydantic import JsonValue
 
@@ -301,9 +301,15 @@ async def test_the_report_waits_on_the_queue_until_a_person_acknowledges_it(
     assert review["pull_request"] == PULL_REQUEST
     assert [group["key"] for group in review["findings"]] == ["G1", "G2"]
     assert waiting.task.handler == "Read the multi review of the pull request, then acknowledge it."
+    # The console's My Queue opens the task on the pack's screen.
+    assert waiting.task.fixed_params == {"m3_screen": "x/multi-review/ack"}
     assert (await cluster.client.get_run(run.id)).status is RunStatus.ACTIVE
 
-    acknowledged: JsonValue = {"status": "acknowledged"}
+    # As the screen ui/ack.ts completes it. The task has no form: neorc takes the result as it is.
+    acknowledged: JsonValue = {
+        "status": "acknowledged",
+        "completed_by": {"name": "Ada Lovelace", "email": "ada@example.org"},
+    }
     await cluster.manager.complete_task(waiting.task.id, result=acknowledged)
 
     ended = await cluster.wait(run.id, timeout=30)
@@ -313,15 +319,10 @@ async def test_the_report_waits_on_the_queue_until_a_person_acknowledges_it(
     assert await cluster.manager.pending_tasks(ACKNOWLEDGEMENTS) == []
 
 
-async def test_an_answer_off_the_form_does_not_complete_the_acknowledgement(
-    cluster: LocalCluster,
-) -> None:
-    run = await cluster.client.start_run("review_with_report", review_of(("haiku", "low")))
-    waiting = await _waiting(cluster, str(run.id))
+def test_the_pack_s_task_screen_is_off_the_menu_and_names_the_flow_s_screen() -> None:
+    manifest = json.loads((PACK / "ui" / "manifest.json").read_text())
+    ack = next(screen for screen in manifest["screens"] if screen["id"] == "ack")
+    flow = (PACK / "flows" / "review_with_report.yaml").read_text()
 
-    with pytest.raises(InvalidValueError, match="not one of acknowledged"):
-        await cluster.manager.complete_task(waiting.task.id, result={"status": "seen"})
-
-    pending = await cluster.manager.pending_tasks(ACKNOWLEDGEMENTS)
-    assert [delivery.task.id for delivery in pending] == [waiting.task.id]
-    await cluster.client.cancel_run(run.id)
+    assert ack["menu"] is False
+    assert "m3_screen: x/multi-review/ack" in flow
