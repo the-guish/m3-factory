@@ -1,17 +1,50 @@
 // The screen of a review_with_report's task acknowledge: My Queue opens it, at
 // #/x/multi-review/ack?task=<id>, in the place of neorc's UI. It shows the pull request and the
-// merged findings, and Acknowledge completes the task.
+// merged findings, and Acknowledge completes the task. Each finding opens to the reviewers'
+// own findings that the consolidation merged into it.
 import type { ConsoleError, ConsoleHost } from "m3-console";
+
+interface Link {
+  finding: number;
+  severity: string;
+}
 
 interface Group {
   key: string;
   severity: string;
   title: string;
+  description: string;
+  links: Record<string, Link>;
+}
+
+interface Finding {
+  finding: number;
+  severity: string;
+  title: string;
+  file: string;
+  line: number | null;
+  detail: string;
+  fix: string;
 }
 
 interface Review {
   pull_request: string;
+  reviewers: Record<string, { model: string; effort: string; findings: number }>;
   findings: Group[];
+  reviews: Record<string, { summary: string; findings: Finding[] }>;
+}
+
+// The severities, least severe first.
+const SEVERITIES = ["low", "medium", "high", "blocker"];
+
+/** The reviewers' severities of a group, from the lowest to the highest: "low-high", or
+ * "medium" when they all agree. */
+function severityRange(severities: string[]): string {
+  const ranks = severities.map((s) => SEVERITIES.indexOf(s)).filter((r) => r >= 0);
+  if (!ranks.length) return "";
+  const low = SEVERITIES[Math.min(...ranks)];
+  const high = SEVERITIES[Math.max(...ranks)];
+  return low === high ? low : `${low}-${high}`;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -42,11 +75,9 @@ export async function mount(root: HTMLElement, host: ConsoleHost): Promise<void>
   }
   const review = task.inputs.review as Review;
   const findings = el(
-    "ul",
+    "div",
     { className: "mr-findings" },
-    ...review.findings.map((g) =>
-      el("li", {}, el("strong", {}, g.key), ` ${g.severity} · ${g.title}`),
-    ),
+    ...review.findings.map((g) => group(g, review)),
   );
   const pull = el("a", { href: review.pull_request, target: "_blank", rel: "noopener noreferrer" }, review.pull_request);
   const button = el("button", { className: "btn", type: "button" }, "Acknowledge");
@@ -78,4 +109,63 @@ export async function mount(root: HTMLElement, host: ConsoleHost): Promise<void>
     el("div", { className: "mr-actions" }, button, back),
     status,
   );
+}
+
+/** A merged finding: its line, with how many reviewers found it and the range of their
+ * severities, which opens to each reviewer's own finding. */
+function group(g: Group, review: Review): HTMLDetailsElement {
+  const reviewers = Object.keys(g.links).sort();
+  const total = Object.keys(review.reviewers).length;
+  const found = el("span", { className: "mr-found" }, `${reviewers.length}/${total}`);
+  found.title = `Found by ${reviewers.length} of ${total} reviewers`;
+  const range = el(
+    "span",
+    { className: "mr-range" },
+    severityRange(reviewers.map((r) => g.links[r].severity)),
+  );
+  range.title = "Severities the reviewers gave, from the lowest to the highest";
+  const summary = el(
+    "summary",
+    {},
+    el("strong", {}, g.key),
+    el("span", { className: `mr-sev mr-sev-${g.severity}` }, g.severity),
+    el("span", { className: "mr-title" }, g.title),
+    found,
+    range,
+  );
+  const details = el(
+    "details",
+    { className: "mr-group" },
+    summary,
+    el("p", { className: "mr-description" }, g.description),
+    ...reviewers.map((r) => response(r, g.links[r], review)),
+  );
+  details.dataset.key = g.key;
+  return details;
+}
+
+/** One reviewer's finding, as it answered it. */
+function response(reviewer: string, link: Link, review: Review): HTMLElement {
+  const who = review.reviewers[reviewer];
+  const finding = review.reviews[reviewer]?.findings[link.finding - 1];
+  const head = el(
+    "div",
+    { className: "mr-response-head" },
+    el("strong", {}, reviewer),
+    el("span", { className: "muted" }, who ? `${who.model} · ${who.effort} effort` : ""),
+    el("span", { className: `mr-sev mr-sev-${link.severity}` }, link.severity),
+  );
+  const card = el("section", { className: "mr-response" }, head);
+  card.dataset.reviewer = reviewer;
+  if (!finding) {
+    card.append(el("p", { className: "muted" }, `Finding ${link.finding} is not in the report.`));
+    return card;
+  }
+  const where = finding.file + (finding.line ? `:${finding.line}` : "");
+  card.append(
+    el("p", {}, el("strong", {}, finding.title), " ", el("code", {}, where)),
+    el("p", {}, finding.detail),
+  );
+  if (finding.fix) card.append(el("p", {}, el("span", { className: "muted" }, "Fix: "), finding.fix));
+  return card;
 }
