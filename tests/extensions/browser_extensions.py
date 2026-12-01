@@ -176,7 +176,34 @@ def test_a_person_edits_the_reviewers_and_starts_a_review_with_report(page: Page
 
     expect(page).to_have_url(f"/ui/#/x/multi-review/ack?task={task_id}")
     expect(page.get_by_role("link", name=PULL_REQUEST)).to_be_visible()
-    expect(page.get_by_text("G1 high · Session token compared in variable time")).to_be_visible()
+    # Each merged finding says how many reviewers found it, and the range of their severities:
+    # G1 by all three, two Haikus as high and Opus as blocker; G2 by Opus alone, as medium.
+    g1, g2 = page.locator('details[data-key="G1"]'), page.locator('details[data-key="G2"]')
+    expect(g1.locator(":scope > summary")).to_contain_text(
+        "Session token compared in variable time"
+    )
+    expect(g1.locator(".mr-found")).to_have_text("3/3")
+    expect(g1.locator(".mr-range")).to_have_text("high-blocker")
+    expect(g2.locator(".mr-found")).to_have_text("1/3")
+    expect(g2.locator(".mr-range")).to_have_text("medium")
+    # The reviewers' own findings stay folded until the person opens the merged one.
+    opus = g1.locator('[data-reviewer="reviewer-2"]')
+    expect(opus).to_be_hidden()
+    expect(g1).to_have_js_property("open", False)
+    g1.locator(":scope > summary").click()
+    expect(g1).to_have_js_property("open", True)
+    expect(g1.locator(".mr-response")).to_have_count(3)
+    # Each reviewer's line names it alone: its finding opens on its own click.
+    expect(opus.locator("summary")).to_have_text(
+        re.compile(r"reviewer-2\s*opus · high effort\s*blocker")
+    )
+    expect(g1.locator('[data-reviewer="reviewer-1"] .mr-sev')).to_have_text("high")
+    detail = opus.get_by_text("An attacker who can time requests recovers a valid token")
+    expect(detail).to_be_hidden()
+    opus.locator("summary").click()
+    expect(detail).to_be_visible()
+    expect(opus).to_contain_text("app/auth/session.py:42")
+    expect(g1.locator('[data-reviewer="reviewer-1"]')).to_have_js_property("open", False)
     # The screen ack is off the menu.
     expect(page.get_by_role("link", name="Acknowledge a review")).to_have_count(0)
     page.get_by_role("button", name="Acknowledge").click()

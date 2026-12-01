@@ -11,4 +11,27 @@
 .mr-rows td { padding: 4px 12px 4px 0; }
 .mr-actions { display: flex; gap: 8px; }
 .mr-status:empty { display: none; }
-.mr-findings { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 4px; }
+.mr-findings { margin: 0 0 12px; display: grid; gap: 6px; }
+.mr-group { border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); }
+.mr-group > summary, .mr-response > summary { cursor: pointer; padding: 8px 10px; display: flex; gap: 8px; align-items: baseline; list-style: none; border-radius: var(--radius-sm); }
+.mr-group > summary::-webkit-details-marker, .mr-response > summary::-webkit-details-marker { display: none; }
+/* The disclosure chevron, of a merged finding and of a reviewer's: it points right while the
+   panel is folded, and down once the person opens it. */
+.mr-group > summary::before, .mr-response > summary::before { content: ""; flex: none; align-self: flex-start; width: 0.4em; height: 0.4em; margin: 0.5em 4px 0 2px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform 0.15s; }
+.mr-group[open] > summary::before, .mr-response[open] > summary::before { transform: rotate(45deg); }
+.mr-group > summary:hover, .mr-response > summary:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.mr-group > summary:focus-visible, .mr-response > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mr-group[open] > summary { border-bottom: 1px solid var(--line); border-radius: var(--radius-sm) var(--radius-sm) 0 0; }
+.mr-group > :not(summary) { margin: 8px 10px; }
+.mr-title { flex: 1; }
+.mr-found, .mr-range { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mr-found { font-weight: 600; }
+.mr-range { color: var(--muted); }
+.mr-sev { font-size: 0.85em; font-weight: 600; padding: 0 6px; border: 1px solid currentColor; border-radius: var(--pill); white-space: nowrap; color: var(--muted); }
+.mr-sev-blocker { color: var(--error); }
+.mr-sev-high { color: var(--leased); }
+.mr-sev-medium { color: #ca8a04; } /* yellow, as the report's 🟡: the themes have no yellow token */
+.mr-group > .mr-response { margin: 0; border-top: 1px dashed var(--line); }
+.mr-response > summary { padding: 6px 10px; }
+.mr-response > p { margin: 4px 10px 4px 34px; }
+.mr-response[open] > p:last-child { margin-bottom: 10px; }

@@ -807,8 +807,8 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "neorc", extras = ["http"], git = "https://github.com/open-shipyard/neorc?subdirectory=python%2Fneorc&rev=dda1bcb2c1fa40b4f8f8eb8fab134252e545e93c" },
-    { name = "neorc-core", git = "https://github.com/open-shipyard/neorc?subdirectory=python%2Fneorc-core&rev=dda1bcb2c1fa40b4f8f8eb8fab134252e545e93c" },
+    { name = "neorc", extras = ["http"], git = "https://github.com/open-shipyard/neorc?subdirectory=python%2Fneorc&rev=e7776f70d87844cd3372fcad5a6fa4454e4f7793" },
+    { name = "neorc-core", git = "https://github.com/open-shipyard/neorc?subdirectory=python%2Fneorc-core&rev=e7776f70d87844cd3372fcad5a6fa4454e4f7793" },
 ]
 
 [[package]]
@@ -828,8 +828,8 @@ requires-dist = [
     { name = "m3-core", editable = "components/core" },
     { name = "m3-worker", editable = "components/worker" },
     { name = "m3-worker-basic", editable = "components/worker-basic" },
-    { name = "neorc", extras = ["http"], git = "https://github.com/open-shipyard/neorc?subdirectory=python%2Fneorc&rev=dda1bcb2c1fa40b4f8f8eb8fab134252e545e93c" },
-    { name = "neorc-core", git = "https://github.com/open-shipyard/neorc?subdirectory=python%2Fneorc-core&rev=dda1bcb2c1fa40b4f8f8eb8fab134252e545e93c" },
+    { name = "neorc", extras = ["http"], git = "https://github.com/open-shipyard/neorc?subdirectory=python%2Fneorc&rev=e7776f70d87844cd3372fcad5a6fa4454e4f7793" },
+    { name = "neorc-core", git = "https://github.com/open-shipyard/neorc?subdirectory=python%2Fneorc-core&rev=e7776f70d87844cd3372fcad5a6fa4454e4f7793" },
 ]
 
 [[package]]
@@ -930,8 +930,8 @@ wheels = [
 
 [[package]]
 name = "neorc"
-version = "0.1.dev203+gdda1bcb2c"
-source = { git = "https://github.com/open-shipyard/neorc?subdirectory=python%2Fneorc&rev=dda1bcb2c1fa40b4f8f8eb8fab134252e545e93c#dda1bcb2c1fa40b4f8f8eb8fab134252e545e93c" }
+version = "0.1.dev207+ge7776f70d"
+source = { git = "https://github.com/open-shipyard/neorc?subdirectory=python%2Fneorc&rev=e7776f70d87844cd3372fcad5a6fa4454e4f7793#e7776f70d87844cd3372fcad5a6fa4454e4f7793" }
 dependencies = [
     { name = "neorc-core" },
 ]
@@ -943,8 +943,8 @@ http = [
 
 [[package]]
 name = "neorc-core"
-version = "0.1.dev203+gdda1bcb2c"
-source = { git = "https://github.com/open-shipyard/neorc?subdirectory=python%2Fneorc-core&rev=dda1bcb2c1fa40b4f8f8eb8fab134252e545e93c#dda1bcb2c1fa40b4f8f8eb8fab134252e545e93c" }
+version = "0.1.dev207+ge7776f70d"
+source = { git = "https://github.com/open-shipyard/neorc?subdirectory=python%2Fneorc-core&rev=e7776f70d87844cd3372fcad5a6fa4454e4f7793#e7776f70d87844cd3372fcad5a6fa4454e4f7793" }
 dependencies = [
     { name = "pyyaml" },
 ]
