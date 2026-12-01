@@ -522,6 +522,66 @@ function myRunsScreen() {
   view.querySelector("#older-runs")?.addEventListener("click", olderRuns);
 }
 
+// ---------- my queue ----------
+
+// The pending tasks of the queues that the console names for My Queue: tasks that wait for a
+// person, who completes each in neorc's UI.
+let myQueue = { queues: [], tasks: [], error: "", loaded: false };
+
+async function loadMyQueue() {
+  try {
+    const a = await api("my-queue");
+    myQueue = { queues: a.queues, tasks: a.tasks, error: "", loaded: true };
+  } catch (e) {
+    myQueue = { ...myQueue, error: e.message, loaded: true };
+  }
+}
+
+function myQueueScreen() {
+  const p = params();
+  const m = myQueue;
+  const runLink = (t) => {
+    const id = `<span class="mono" title="${esc(t.run_id)}">${esc(String(t.run_id).slice(0, 8))}</span>`;
+    return t.run_url ? `<a href="${esc(t.run_url)}" target="_blank" rel="noopener noreferrer" aria-label="Open the run ${esc(t.run_id)} in neorc">${id}</a>` : id;
+  };
+  const open = (t) => (t.task_url
+    ? `<a class="btn ghost" href="${esc(t.task_url)}" target="_blank" rel="noopener noreferrer" title="The task ${esc(t.id)}, on its queue's page">Open in neorc</a>`
+    : '<span class="muted">—</span>');
+  const cols = [
+    { k: "waiting", label: "waiting since", get: (t) => (t.created_at ? Date.parse(t.created_at) : null), cell: (t) => `<span class="nowrap">${clock(t.created_at)}</span> <span class="muted small">${ago(t.created_at)}</span>` },
+    { k: "flow", label: "flow", get: (t) => t.flow ?? null, cell: (t) => esc(t.flow ?? "—") },
+    { k: "task", label: "task", get: (t) => t.handler ?? null, cls: () => "prompt", cell: (t) => esc(t.handler ?? "") || "—" },
+    { k: "run", label: "run", get: (t) => t.run_id, cell: runLink },
+    { k: "open", label: "complete", get: () => null, cell: open },
+  ];
+  const { sorted, head, body } = sortable(m.tasks, cols, p, { sort: "waiting", dir: "asc" });
+  const names = m.queues.map((q) => `<span class="mono">${esc(q.name)}</span>${q.declared ? "" : ' <span class="muted small">(neorc holds no such queue)</span>'}`);
+  const intro = !m.loaded ? ""
+    : names.length ? `The tasks that wait for a person on ${names.join(", ")}. Open one in neorc to complete it.`
+    : "No queue is set for My Queue: the console's operator names them in M3_FACTORY_CONSOLE_MY_QUEUES.";
+  const note = m.error ? `<p class="st-warn" role="status">neorc could not be read: ${esc(m.error)}</p>`
+    : m.loaded ? "" : '<p class="muted small" role="status">Reading neorc…</p>';
+  const none = !m.loaded ? "Reading neorc…" : names.length ? "Nothing waits for you." : "No queue is set.";
+
+  view.innerHTML = `
+    <header class="page"><h1>My Queue</h1></header>
+    <p class="muted" id="my-queue-whose">${intro}</p>
+    ${note}
+    <section class="card" data-testid="my-queue">
+      <div class="scroll">
+      <table class="tasks">
+        <thead><tr>${head}</tr></thead>
+        <tbody>${body.map((cells, i) => `<tr data-task-id="${esc(sorted[i].id)}">${cells}</tr>`).join("") || `<tr><td colspan="${cols.length}" class="muted center">${none}</td></tr>`}</tbody>
+      </table>
+      </div>
+      <div class="pager">
+        <span class="muted small">${sorted.length} task${sorted.length === 1 ? "" : "s"} waiting</span>
+      </div>
+    </section>`;
+
+  bindSort(p);
+}
+
 // ---------- + Code Task ----------
 
 // The console's own API, next to the UI: /ui/ serves the page, ../api/ resolves to /api/, and both
@@ -1005,6 +1065,7 @@ function route() {
   else if (top === "tasks") listScreen(tasksScreen);
   else if (top === "code-task") codeTaskScreen();
   else if (top === "my-runs") listScreen(myRunsScreen, loadMyRuns);
+  else if (top === "my-queue") listScreen(myQueueScreen, loadMyQueue);
   else if (top === "workers") listScreen(workersScreen);
   else if (top === "preferences") preferencesScreen();
   else if (top === "x") extensionScreen(id, part);

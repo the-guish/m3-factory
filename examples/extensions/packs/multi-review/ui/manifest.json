@@ -2,9 +2,9 @@
   "screens": [
     {
       "id": "review",
-      "title": "Multi review",
+      "title": "Review with report",
       "module": "review.ts",
-      "flows": ["multi_review"],
+      "flows": ["review_with_report"],
       "styles": ["multi-review.css"]
     }
   ]

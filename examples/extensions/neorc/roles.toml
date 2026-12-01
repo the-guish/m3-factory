@@ -39,6 +39,12 @@ applications = ["m3-worker"]
 permissions = ["neorc/runs:start", "neorc/runs:read", "neorc/queues:read"]
 applications = ["m3-console"]
 
+# The tests answer the queue of review-with-report's acknowledgements, as a responder: they list
+# its pending tasks and complete them, and do nothing else.
+[roles.m3-tests]
+permissions = ["neorc/queues/review-ack:respond"]
+applications = ["m3-tests"]
+
 # The workers of the packs, each on its own queue alone.
 [roles.worker-sec-triage-functions]
 permissions = ["neorc/queues/sec-triage-functions:work"]

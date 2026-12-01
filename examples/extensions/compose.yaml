@@ -49,6 +49,7 @@ services:
       NEORC_CALLER_M3_CI_SECRET: ${NEORC_CALLER_M3_CI_SECRET:?pass --env-file test.env}
       NEORC_CALLER_M3_WORKER_SECRET: ${NEORC_CALLER_M3_WORKER_SECRET:?pass --env-file test.env}
       NEORC_CALLER_M3_CONSOLE_SECRET: ${NEORC_CALLER_M3_CONSOLE_SECRET:?pass --env-file test.env}
+      NEORC_CALLER_M3_TESTS_SECRET: ${NEORC_CALLER_M3_TESTS_SECRET:?pass --env-file test.env}
       NEORC_CALLER_WORKER_SEC_TRIAGE_FUNCTIONS_SECRET: ${NEORC_CALLER_WORKER_SEC_TRIAGE_FUNCTIONS_SECRET:?pass --env-file test.env}
       NEORC_CALLER_WORKER_MULTI_REVIEW_FUNCTIONS_SECRET: ${NEORC_CALLER_WORKER_MULTI_REVIEW_FUNCTIONS_SECRET:?pass --env-file test.env}
     volumes:
@@ -182,6 +183,8 @@ services:
       M3_FACTORY_CONSOLE_SHELL_URL: http://127.0.0.1:8000
       # People sign in at the Keycloak of the tests, with console/oneberth.toml.
       M3_FACTORY_CONSOLE_ACCESS_FILE: /etc/m3/console/oneberth.toml
+      # My Queue lists the reports that wait for a person's acknowledgement.
+      M3_FACTORY_CONSOLE_MY_QUEUES: review-ack
       M3_CONSOLE_SESSION_SECRET: ${M3_CONSOLE_SESSION_SECRET:?pass --env-file test.env}
       M3_CONSOLE_CLIENT_SECRET: ${M3_CONSOLE_CLIENT_SECRET:?pass --env-file test.env}
       M3_CONSOLE_CALLER_M3_TESTS_SECRET: ${M3_CONSOLE_CALLER_M3_TESTS_SECRET:?pass --env-file test.env}

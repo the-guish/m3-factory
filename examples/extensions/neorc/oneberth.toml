@@ -39,6 +39,10 @@ secret_env = "NEORC_CALLER_M3_WORKER_SECRET"
 [callers.m3-console]
 secret_env = "NEORC_CALLER_M3_CONSOLE_SECRET"
 
+# The journey of tests/extensions/run.sh, which acknowledges a report as a person would.
+[callers.m3-tests]
+secret_env = "NEORC_CALLER_M3_TESTS_SECRET"
+
 # The worker of each queue of the packs: one caller per worker, whose role works its queue alone.
 [callers.worker-sec-triage-functions]
 secret_env = "NEORC_CALLER_WORKER_SEC_TRIAGE_FUNCTIONS_SECRET"

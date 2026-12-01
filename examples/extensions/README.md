@@ -17,7 +17,7 @@ effort, when it does not. The run ends with a report of the findings, in Markdow
 | `packs/sec-triage/workers/sec-triage-functions/` | a worker without an agent, `FROM m3-worker-basic`: `pick-reviewer` turns the triage into the reviewer's runner, and `report` writes the report |
 | `packs/sec-triage/flows/` | `sec_triage`: triage, pick_reviewer, review and report; and `queues.toml` |
 | `packs/sec-triage/ui/` | the screen "Security triage", which takes a pull request's link |
-| `packs/multi-review/` | several reviewers of a pull request in parallel, and their findings merged by majority vote: its [README](packs/multi-review/README.md) |
+| `packs/multi-review/` | several reviewers of a pull request in parallel, and their findings merged by majority vote; `review_with_report` then waits for a person to acknowledge the report, on an external queue: its [README](packs/multi-review/README.md) |
 | `agent.yaml`, `openshell/`, `make-sandbox.sh` | the real agent: Claude Code in an OpenShell sandbox |
 | `neorc/` | neorc's image for this host, and its manager's settings |
 | `test.env` | the fixed secrets of the tests |

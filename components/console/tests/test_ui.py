@@ -112,3 +112,14 @@ def test_my_runs_is_on_the_menu_and_keeps_its_hooks_for_a_browser_test() -> None
     assert "My Runs</a>" in index
     assert 'data-testid="my-runs"' in script
     assert '<tr data-run-id="' in script
+
+
+def test_my_queue_is_on_the_menu_below_my_runs_and_keeps_its_hooks() -> None:
+    """README.md, "Screens": the menu's entry, the list of the tasks, and each task's row."""
+    script = (STATIC / "app.js").read_text()
+    index = (STATIC / "index.html").read_text()
+
+    assert index.index("My Runs</a>") < index.index('<a href="#/my-queue" data-top="my-queue">')
+    assert "My Queue</a>" in index
+    assert 'data-testid="my-queue"' in script
+    assert '<tr data-task-id="' in script

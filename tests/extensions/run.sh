@@ -8,15 +8,16 @@
 # - a pull request that touches security is triaged, and reviewed by sec-review-deep, on Fable;
 # - any other is reviewed by sec-review, on Opus;
 # - three reviewers review a pull request in parallel, and their findings merge into groups,
-#   graded by majority vote;
+#   graded by majority vote; the report then waits on an external queue until it is acknowledged;
 # - the run's output is the report, which the pack's worker wrote;
 # - a run that the caller starts for a person is that person's at neorc, and in My Runs;
+# - My Queue lists the report that waits on review-ack;
 # - a runner the code worker does not offer fails the task;
 # - the console starts no flow that a screen does not name;
 #
 # and in Chromium, a person triages a pull request on the screen "Security triage", and edits
-# the reviewers of a multi review on the screen "Multi review". The journey
-# runs without Keycloak.
+# the reviewers of a review on the screen "Review with report". The journey runs without
+# Keycloak.
 #
 #     tests/extensions/run.sh
 #
@@ -122,6 +123,36 @@ ended() {
     body_of "$answer"
 }
 
+# The id of the run's task on the queue review-ack, once it waits there, up to 60
+# seconds, as the neorc caller m3-tests, a responder of that queue. Fails unless its review holds
+# the group G1.
+waiting_acknowledgement() {
+    tries=0
+    while :; do
+        task=$(curl --silent --show-error --fail --max-time 30 \
+            "$manager/neorc/queues/review-ack/tasks/pending" \
+            --header "Authorization: Bearer $responder" |
+            python3 -I -c 'import json, sys
+for t in json.load(sys.stdin)["tasks"]:
+    if t["task"]["run_id"] == sys.argv[1]:
+        assert t["inputs"]["review"]["findings"][0]["key"] == "G1", t["inputs"]
+        print(t["task"]["id"])' "$1") || fail "the pending task of the run $1 holds no G1"
+        [ -z "$task" ] || break
+        tries=$((tries + 1))
+        [ "$tries" -lt 60 ] || fail "no task of the run $1 waits on review-ack"
+        sleep 1
+    done
+    printf '%s\n' "$task"
+}
+
+# Completes the task of the first argument with the result of the second, as the neorc caller
+# m3-tests. Prints the status.
+complete() {
+    curl --silent --show-error --max-time 30 --request POST "$manager/neorc/tasks/$1/complete" \
+        --header "Authorization: Bearer $responder" --header 'Content-Type: application/json' \
+        --output /dev/null --write-out '%{http_code}' --data "{\"result\": $2}"
+}
+
 # The error of the run's one task.
 task_error() {
     curl --silent --show-error --max-time 30 "$manager/neorc/runs/$1/tasks" \
@@ -140,6 +171,9 @@ scheduler=$(sed -n 's/^NEORC_CALLER_SCHEDULER_SECRET=//p' "$extensions/test.env"
 # examples/extensions/console/oneberth.toml names it. Nobody signs in at Keycloak here.
 caller=$(sed -n 's/^M3_CONSOLE_CALLER_M3_TESTS_SECRET=//p' "$extensions/test.env")
 [ -n "$caller" ] || fail "examples/extensions/test.env holds no secret of the console's caller m3-tests"
+# neorc's caller m3-tests: a responder of the queue review-ack, as a person would be.
+responder=$(sed -n 's/^NEORC_CALLER_M3_TESTS_SECRET=//p' "$extensions/test.env")
+[ -n "$responder" ] || fail "examples/extensions/test.env holds no secret of neorc's caller m3-tests"
 
 step "start neorc, upload every pack's flows, start the workers and the console"
 compose up --detach --wait --scale keycloak=0
@@ -265,10 +299,22 @@ esac
 printf 'the run %s, started by the user %s; GET /api/my-runs: theirs alone, and m3-tests has its own\n' \
     "$theirs" "$person"
 
-step 'three reviewers review a pull request, and one agent merges their findings by majority'
+step 'three reviewers review a pull request, one agent merges their findings, and a person acknowledges the report'
 reviewers='[{\"model\": \"haiku\", \"effort\": \"medium\"}, {\"model\": \"sonnet\", \"effort\": \"medium\"}, {\"model\": \"opus\", \"effort\": \"medium\"}]'
-run=$(started multi_review "$(printf '{"pull_request": "%s", "reviewers": "%s", "instructions": "", "deadline": {"$datetime": "%s"}}' \
+run=$(started review_with_report "$(printf '{"pull_request": "%s", "reviewers": "%s", "instructions": "", "deadline": {"$datetime": "%s"}}' \
     https://github.com/example/web/pull/9 "$reviewers" "$deadline")")
+task=$(waiting_acknowledgement "$run")
+mine=$(curl --silent --show-error --fail --max-time 30 "$console/api/my-queue" \
+    --header "Authorization: Bearer $caller")
+case $mine in
+*'"queues":[{"name":"review-ack","declared":true}]'*"\"id\":\"$task\""*'"task_url":"'*"/ui/#/queues/review-ack?window=1y&task=$task\""*) ;;
+*) fail "GET /api/my-queue lists no task $task on review-ack: $mine" ;;
+esac
+# The form's one button sets the status to acknowledged: the manager refuses any other result.
+refused=$(complete "$task" '{"status": "seen"}')
+[ "$refused" != 204 ] || fail "the manager took an acknowledgement off the form for the task $task"
+done_status=$(complete "$task" '{"status": "acknowledged"}')
+[ "$done_status" = 204 ] || fail "POST /neorc/tasks/$task/complete answered $done_status"
 answer=$(ended "$run")
 for expected in '"status":"succeeded"' '"reviewer-3":{"model":"opus","effort":"medium","findings":2}' \
     '"key":"G1","title":"Session token compared in variable time","description":' \
@@ -279,7 +325,8 @@ for expected in '"status":"succeeded"' '"reviewer-3":{"model":"opus","effort":"m
     *) fail "the run $run holds no $expected: $answer" ;;
     esac
 done
-printf 'the run %s succeeded: 3 reviews, G1 a blocker by majority, consolidated by opus\n' "$run"
+printf 'the run %s succeeded: 3 reviews, G1 a blocker by majority, consolidated by opus; %s, then %s acknowledged it\n' \
+    "$run" "My Queue listed it, a result off the form: $refused" "$task"
 
 step "a runner the code worker does not offer fails the task"
 run=$(started sec_triage "$(triage https://github.com/example/web/pull/7 os:system)")
@@ -293,6 +340,6 @@ task_error "$run" | grep -q 'runner=os:system: this worker offers no such runner
 printf 'the run %s failed: runner=os:system: this worker offers no such runner\n' "$run"
 
 step 'a person triages a pull request on the screen "Security triage", in Chromium'
-M3_NEORC_TOKEN=$scheduler M3_NEORC_URL=$manager \
+M3_NEORC_TOKEN=$scheduler M3_NEORC_URL=$manager M3_NEORC_RESPONDER_TOKEN=$responder \
     M3_CONSOLE_CALLER_SECRET=$caller \
     uv run pytest tests/extensions/browser_extensions.py --base-url "$console" "$@"

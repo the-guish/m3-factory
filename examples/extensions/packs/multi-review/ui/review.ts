@@ -1,9 +1,10 @@
-// The screen of the flow multi_review: a pull request's link, the reviewers that review it in
-// parallel, each a model at an effort, and the person's instructions for all of them. One more
-// agent then merges their findings, graded by majority vote: the run's output in neorc.
+// The screen of the flow review_with_report: a pull request's link, the reviewers that review it
+// in parallel, each a model at an effort, and the person's instructions for all of them. The
+// sub-flow multi_review merges their findings, graded by majority vote, and the run then waits on
+// the external queue review-ack until a person acknowledges the report.
 import type { ConsoleError, ConsoleHost } from "m3-console";
 
-const FLOW = "multi_review";
+const FLOW = "review_with_report";
 const MODELS: Record<string, string> = {
   haiku: "Claude Haiku 5.5",
   sonnet: "Claude Sonnet 5.5",
@@ -123,7 +124,7 @@ export function mount(root: HTMLElement, host: ConsoleHost): () => void {
       { className: "mr-steps muted" },
       el("li", {}, "Each reviewer reads the pull request on its own, and lists its findings: blocker, high, medium or low."),
       el("li", {}, "Claude Opus then merges the findings into groups, links each group to the reviewers' findings, and grades it by their majority vote."),
-      el("li", {}, "The run's output, in neorc, is the report. The agents run nothing of the pull request's."),
+      el("li", {}, "The report then waits in neorc's queue review-ack until a person acknowledges it. The agents run nothing of the pull request's."),
     ),
     field("Pull request", link, "A pull request of a repository that the code worker keeps."),
     el("div", { className: "mr-field" }, el("span", {}, "Reviewers"), table, el("div", { className: "mr-actions" }, add)),
@@ -157,7 +158,7 @@ export function mount(root: HTMLElement, host: ConsoleHost): () => void {
         ...(open ? [" ", open] : []),
       );
       status.dataset.runId = run.run_id;
-      host.toast(`Multi review started, with ${reviewers.length} reviewers`);
+      host.toast(`Review with report started, with ${reviewers.length} reviewers`);
     } catch (error) {
       status.replaceChildren((error as ConsoleError).message);
       status.className = "mr-status st-warn";

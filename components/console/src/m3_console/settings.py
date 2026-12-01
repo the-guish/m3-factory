@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,6 +27,10 @@ SHELL_URL_ENV = "M3_FACTORY_CONSOLE_SHELL_URL"
 GITHUB_TOKEN_ENV = "M3_FACTORY_CONSOLE_GITHUB_TOKEN"
 EXTENSIONS_DIR_ENV = "M3_FACTORY_CONSOLE_EXTENSIONS_DIR"
 ACCESS_FILE_ENV = "M3_FACTORY_CONSOLE_ACCESS_FILE"
+MY_QUEUES_ENV = "M3_FACTORY_CONSOLE_MY_QUEUES"
+
+QUEUE_NAME = re.compile(r"[A-Za-z0-9_-]+")
+"""What may name a neorc queue: letters, digits, ``_`` and ``-``, as neorc's manager says."""
 
 DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1", "::1")
 DEFAULT_HOST = "127.0.0.1"
@@ -68,6 +73,9 @@ class Settings:
     """The screens of the extensions' packs: none without ``M3_FACTORY_CONSOLE_EXTENSIONS_DIR``."""
     """A GitHub token. With it, the repositories of "+ Code Task" are those it can push to, in
     place of the catalog's."""
+    my_queues: tuple[str, ...] = ()
+    """The queues of My Queue: the console lists their pending tasks, for people to complete in
+    neorc's UI. None by default."""
     access: Config | None = field(default=None, repr=False)
     """oneberth-access's configuration: the sign-in, the roles and the callers. Without it,
     nobody signs in, and the API answers anyone who reaches it."""
@@ -107,6 +115,8 @@ class Settings:
           one folder per pack (``extensions.py``).
         - ``M3_FACTORY_CONSOLE_ACCESS_FILE``: oneberth-access's ``oneberth.toml``. People then
           sign in with its identity provider, and the API needs a permission of its roles.
+        - ``M3_FACTORY_CONSOLE_MY_QUEUES``: the queues of My Queue, split by commas, such as
+          ``review-ack,approvals``. My Queue lists their pending tasks.
 
         The manager's address needs its secret's file, and the reverse.
         """
@@ -174,6 +184,15 @@ class Settings:
                 access = load_config(access_file)
             except (ConfigError, OSError) as e:
                 raise SettingsError(f"{ACCESS_FILE_ENV}={access_file}: {e}") from None
+        my_queues: list[str] = []
+        for name in (n.strip() for n in env.get(MY_QUEUES_ENV, "").split(",")):
+            if not name or name in my_queues:
+                continue
+            if not QUEUE_NAME.fullmatch(name):
+                raise SettingsError(
+                    f"{MY_QUEUES_ENV}: {name!r} is not a queue name: letters, digits, _ and -"
+                )
+            my_queues.append(name)
         return cls(
             neorc_url=url.rstrip("/") if url else None,
             neorc_token=token,
@@ -187,4 +206,5 @@ class Settings:
             github_token=(env.get(GITHUB_TOKEN_ENV) or "").strip() or None,
             extensions=extensions,
             access=access,
+            my_queues=tuple(my_queues),
         )

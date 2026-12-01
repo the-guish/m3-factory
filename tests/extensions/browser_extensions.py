@@ -2,13 +2,16 @@
 
 The console lists sec-triage's and multi-review's screens beside its own, loads each module from
 its pack's compiled ui/, and each screen starts a run of its flow through the console. The code
-worker's runners ask the stand-in agent.
+worker's runners ask the stand-in agent. multi-review's screen starts review_with_report, whose
+report waits on neorc's external queue review-ack: the test acknowledges it there, as
+neorc's caller m3-tests.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import urllib.request
 from typing import Any
@@ -138,11 +141,11 @@ def test_an_unknown_screen_says_so(page: Page) -> None:
     expect(page.get_by_role("heading", name="Screen not found")).to_be_visible()
 
 
-def test_a_person_edits_the_reviewers_and_starts_a_multi_review(page: Page) -> None:
+def test_a_person_edits_the_reviewers_and_starts_a_review_with_report(page: Page) -> None:
     errors: list[str] = []
     page.on("console", lambda message: errors.extend(_error_of(message)))
     page.goto("/")
-    page.get_by_role("link", name="Multi review").click()
+    page.get_by_role("link", name="Review with report").click()
 
     expect(page).to_have_url("/ui/#/x/multi-review/review")
     expect(page.get_by_label("Model of reviewer-1")).to_have_value("haiku")
@@ -163,6 +166,15 @@ def test_a_person_edits_the_reviewers_and_starts_a_multi_review(page: Page) -> N
     expect(status).to_contain_text("Run started")
     run_id = status.get_attribute("data-run-id")
     assert run_id
+    # Once the reviews end, the report waits in My Queue, with a link to complete it in neorc.
+    page.get_by_role("link", name="My Queue").click()
+    waiting = page.get_by_test_id("my-queue").locator("tr[data-task-id]", has_text=run_id[:8])
+    expect(waiting).to_be_visible(timeout=RUN_TIMEOUT * 1000)
+    expect(waiting.get_by_role("link", name="Open in neorc")).to_have_attribute(
+        "href", re.compile(r"/ui/#/queues/review-ack\?window=1y&task=")
+    )
+    _acknowledge(run_id)
+    expect(waiting).to_have_count(0, timeout=15_000)
     run = _run_when_ended(run_id)
     assert run["status"] == "succeeded", run
     assert run["inputs"]["instructions"] == "Look at the session handling."
@@ -184,6 +196,33 @@ def test_the_last_reviewer_stays(page: Page) -> None:
     page.get_by_role("button", name="Remove reviewer-2").click()
 
     expect(page.get_by_role("button", name="Remove reviewer-1")).to_be_disabled()
+
+
+def _acknowledge(run_id: str) -> None:
+    """Completes the run's task on review-ack, once it waits there, as the form's
+    button Acknowledge does."""
+    address, token = os.environ["M3_NEORC_URL"], os.environ["M3_NEORC_RESPONDER_TOKEN"]
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    pending = urllib.request.Request(
+        f"{address}/neorc/queues/review-ack/tasks/pending", headers=headers
+    )
+    deadline = time.monotonic() + RUN_TIMEOUT
+    while True:
+        with urllib.request.urlopen(pending, timeout=10) as answer:
+            tasks: list[dict[str, Any]] = json.load(answer)["tasks"]
+        ours = [t["task"]["id"] for t in tasks if t["task"]["run_id"] == run_id]
+        if ours:
+            break
+        assert time.monotonic() < deadline, f"no task of the run {run_id} waits to be acknowledged"
+        time.sleep(1)
+    complete = urllib.request.Request(
+        f"{address}/neorc/tasks/{ours[0]}/complete",
+        data=json.dumps({"result": {"status": "acknowledged"}}).encode(),
+        headers=headers,
+        method="POST",
+    )
+    with urllib.request.urlopen(complete, timeout=10) as answer:
+        assert answer.status == 204
 
 
 def _run_when_ended(run_id: str) -> dict[str, Any]:

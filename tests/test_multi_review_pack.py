@@ -1,4 +1,5 @@
-"""examples/extensions: the pack multi-review, in neorc's cluster.
+"""examples/extensions: the pack multi-review, in neorc's cluster: its flows multi_review, and
+review_with_report, which calls it as a sub-flow and waits for a person to acknowledge the report.
 
 neorc's cluster runs in this process, with one code location that holds the executables of
 multi-review-functions and m3-factory's handlers, which the code worker runs. The pack's runners
@@ -7,6 +8,7 @@ ask the deployment's stand-in agent, as the example's Compose project does witho
 
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
 import subprocess
@@ -17,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from neorc_core import RunStatus
+from neorc_core import InvalidValueError, RunStatus
 from neorc_core.local import LocalCluster
 from pydantic import JsonValue
 
@@ -32,6 +34,7 @@ EXECUTABLES = PACK / "workers" / "multi-review-functions" / "executables"
 CODE_WORKER = EXAMPLE / "code-worker"
 DEADLINE: JsonValue = {"$datetime": datetime(2100, 1, 1, tzinfo=UTC).isoformat()}
 PULL_REQUEST = "https://github.com/example/web/pull/7"
+ACKNOWLEDGEMENTS = "review-ack"
 
 sys.path.insert(0, str(PACK / "runners"))
 from multi_review import Consolidation, majority, problems_of  # noqa: E402
@@ -276,3 +279,49 @@ def test_the_pack_brings_its_two_runners() -> None:
 
     assert offered["multi-review"] == "multi_review:MultiReview"
     assert offered["multi-review-consolidate"] == "multi_review:MultiReviewConsolidate"
+
+
+async def _waiting(cluster: LocalCluster, run_id: str) -> Any:
+    """The run's task on the queue of acknowledgements, once the reviews have ended."""
+    for _ in range(120):
+        for delivery in await cluster.manager.pending_tasks(ACKNOWLEDGEMENTS):
+            if str(delivery.task.run_id) == run_id:
+                return delivery
+        await asyncio.sleep(0.5)
+    raise AssertionError(f"no task of the run {run_id} waits on {ACKNOWLEDGEMENTS}")
+
+
+async def test_the_report_waits_on_the_queue_until_a_person_acknowledges_it(
+    cluster: LocalCluster,
+) -> None:
+    run = await cluster.client.start_run("review_with_report", review_of(*THREE))
+
+    waiting = await _waiting(cluster, str(run.id))
+    review: Any = waiting.inputs["review"]
+    assert review["pull_request"] == PULL_REQUEST
+    assert [group["key"] for group in review["findings"]] == ["G1", "G2"]
+    assert waiting.task.handler == "Read the multi review of the pull request, then acknowledge it."
+    assert (await cluster.client.get_run(run.id)).status is RunStatus.ACTIVE
+
+    acknowledged: JsonValue = {"status": "acknowledged"}
+    await cluster.manager.complete_task(waiting.task.id, result=acknowledged)
+
+    ended = await cluster.wait(run.id, timeout=30)
+    assert ended.status is RunStatus.SUCCEEDED, ended.reason
+    output: Any = ended.output
+    assert output == review
+    assert await cluster.manager.pending_tasks(ACKNOWLEDGEMENTS) == []
+
+
+async def test_an_answer_off_the_form_does_not_complete_the_acknowledgement(
+    cluster: LocalCluster,
+) -> None:
+    run = await cluster.client.start_run("review_with_report", review_of(("haiku", "low")))
+    waiting = await _waiting(cluster, str(run.id))
+
+    with pytest.raises(InvalidValueError, match="not one of acknowledged"):
+        await cluster.manager.complete_task(waiting.task.id, result={"status": "seen"})
+
+    pending = await cluster.manager.pending_tasks(ACKNOWLEDGEMENTS)
+    assert [delivery.task.id for delivery in pending] == [waiting.task.id]
+    await cluster.client.cancel_run(run.id)
