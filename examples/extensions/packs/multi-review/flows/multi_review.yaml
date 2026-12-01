@@ -14,7 +14,8 @@
 # `prompt`, one string of JSON. plan, collect and report are executables of the pack's worker,
 # multi-review-functions.
 #
-# The screen "Multi review" starts its runs.
+# It has no screen of its own: other flows call it as a sub-flow, such as review_with_report of
+# this pack, whose screen starts the runs.
 name: multi_review
 version: 1.0.0
 

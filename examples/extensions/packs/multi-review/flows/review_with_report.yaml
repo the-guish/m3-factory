@@ -1,0 +1,38 @@
+# A multi review of a pull request, then a person's acknowledgement of its report.
+#
+# 1. review: the sub-flow multi_review, of this pack, with this run's inputs. Its output is the
+#    report: the merged findings, graded by majority vote, and each review.
+# 2. acknowledge: a task on the external queue review-ack. A person opens it in
+#    neorc's UI, reads the findings, and presses Acknowledge. Until then the task is pending, so
+#    the queue lists the reports nobody has acknowledged yet, and the run stays running.
+#
+# The screen "Review with report" starts its runs. The run's output is the report.
+name: review_with_report
+version: 1.0.1
+
+inputs:
+  # As multi_review's: the pull request's link, the reviewers as a JSON list of rows of model and
+  # effort, the person's instructions for every reviewer, and when the reviews must end.
+  pull_request: string
+  reviewers: string
+  instructions: string
+  deadline: datetime
+
+output: flows.review
+
+steps:
+  review:
+    flow: multi_review
+    params:
+      pull_request: inputs.pull_request
+      reviewers: inputs.reviewers
+      instructions: inputs.instructions
+      deadline: inputs.deadline
+
+  # The result is {"status": "acknowledged"}.
+  acknowledge:
+    queue: review-ack
+    handler: Read the multi review of the pull request, then acknowledge it.
+    params:
+      review: flows.review
+    form: acknowledge.form.json

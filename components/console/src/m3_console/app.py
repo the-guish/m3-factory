@@ -10,6 +10,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import quote, urlencode
 from uuid import UUID
 
 import httpx
@@ -484,6 +485,43 @@ def create_app(
             raise HTTPException(e.status, e.detail) from None
         return {"starter": starter, "runs": runs, "next": cursor if older else None}
 
+    @app.get("/api/my-queue", dependencies=read, tags=["neorc"], responses=neorc_read_errors)
+    async def my_queue(request: Request) -> dict[str, Any]:
+        """The pending tasks of the queues of My Queue, the one that waited longest first, up to
+        500 of each queue: tasks for a person to complete in neorc's UI.
+
+        ``M3_FACTORY_CONSOLE_MY_QUEUES`` names the queues. Each comes with ``declared``: whether
+        neorc's manager holds it. Each task links to its queue's page in neorc's UI, opened on it.
+        """
+        refused = read_refusal(request, allowed_hosts)
+        if refused:
+            raise HTTPException(*refused)
+        if not settings.my_queues:
+            return {"queues": [], "tasks": []}
+        neorc = _configured(request)
+        try:
+            declared = {str(q.get("name")) for q in await neorc.queues()}
+            pages = await asyncio.gather(
+                *(neorc.pending_tasks(q, limit=QUEUE_TASKS) for q in settings.my_queues)
+            )
+        except NeorcError as e:
+            raise HTTPException(e.status, e.detail) from None
+        base = settings.run_link_base
+        tasks = [
+            {
+                **_task(listed["task"], base, flow=listed.get("flow")),
+                "task_url": _task_link(base, listed["task"]),
+            }
+            for page in pages
+            for listed in page
+            if isinstance(listed.get("task"), dict) and listed["task"].get("status") == "pending"
+        ]
+        tasks.sort(key=lambda t: t["created_at"] or "")
+        return {
+            "queues": [{"name": q, "declared": q in declared} for q in settings.my_queues],
+            "tasks": tasks,
+        }
+
     extensions = settings.extensions
 
     @app.get(
@@ -637,6 +675,16 @@ def _task(wire: dict[str, Any], run_link_base: str | None, flow: Any = None) -> 
         "result": wire.get("result"),
         "error": wire.get("error"),
     }
+
+
+def _task_link(run_link_base: str | None, wire: dict[str, Any]) -> str | None:
+    """Where a person completes a task: its queue's page in neorc's UI, opened on the task, over
+    a year back, so a task that waited long stays on the page."""
+    queue, task_id = wire.get("queue"), wire.get("id")
+    if not run_link_base or not isinstance(queue, str) or not isinstance(task_id, str):
+        return None
+    query = urlencode({"window": "1y", "task": task_id})
+    return f"{run_link_base}/ui/#/queues/{quote(queue, safe='')}?{query}"
 
 
 def _refused(field: str, message: str) -> HTTPException:

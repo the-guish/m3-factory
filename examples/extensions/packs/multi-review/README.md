@@ -3,9 +3,16 @@
 Several agents review one pull request in parallel. Then one more agent merges their findings
 into one list, and grades each merged finding by the reviewers' majority vote.
 
+The pack has two flows, two ways to use the same review:
+
+| flow | what |
+|---|---|
+| `multi_review` | the review itself. It has no screen: other flows call it as a sub-flow |
+| `review_with_report` | `multi_review` as a sub-flow, then a task for a person to acknowledge the report, on neorc's external queue `review-ack`. The screen "Review with report" starts it |
+
 ## The form
 
-The screen "Multi review" takes:
+The screen "Review with report" takes:
 
 | field | what |
 |---|---|
@@ -115,9 +122,32 @@ It answers, for example:
   wrong in it. A second wrong answer fails the task, with the reason.
 - The consolidation runs on Opus 5.5, at medium effort.
 
+## The flow, `review_with_report`
+
+```
+review (the sub-flow multi_review) ──► acknowledge (review-ack, external)
+```
+
+1. **review**: `multi_review`, with the run's inputs. Its output is the report below.
+2. **acknowledge**: a task on `review-ack`, an external queue: no worker takes it. A
+   person opens it in neorc's UI, on the queue's page, and its form shows the pull request and
+   one card per group, with its key, severity, title, description and links. The one button,
+   Acknowledge, completes it with `{"status": "acknowledged"}`. neorc refuses any other result.
+
+Until then the task is pending and the run stays active. So the queue's pending tasks are the
+reports that nobody has acknowledged yet. The run's output is the report.
+
+The console's My Queue lists them: `examples/extensions` sets `M3_FACTORY_CONSOLE_MY_QUEUES` to
+`review-ack`. Each links to the task in neorc's UI.
+
+- A person completes the task with the role `user`'s `neorc/tasks:complete`. A system completes
+  it as a responder of the queue, with `neorc/queues/review-ack:respond`, as the
+  tests' caller `m3-tests` does in `examples/extensions`.
+- neorc does not record who acknowledged a report, and sets no deadline on the wait.
+
 ## The run's output
 
-`report` returns the run's output:
+`report` returns `multi_review`'s output, which is also `review_with_report`'s:
 
 ```json
 {
@@ -138,18 +168,20 @@ It answers, for example:
 own findings, so a link can be followed to its finding. `report` is the same in Markdown: each
 group, with a table of its links and where each finding is.
 
-The screen starts the run, and links to it in neorc's UI, where the person reads the output.
-The console offers a screen no way to read a run yet.
+The screen starts a run of `review_with_report`, and links to it in neorc's UI, where the person
+reads the output. The console offers a screen no way to read a run yet.
 
 ## The pack's files
 
 | part | what |
 |---|---|
-| `flows/multi_review.yaml` | the flow |
-| `flows/queues.toml` | the queue `multi-review-functions` |
+| `flows/multi_review.yaml` | the review, called as a sub-flow |
+| `flows/review_with_report.yaml` | the review, then a person's acknowledgement |
+| `flows/acknowledge.form.json` | the form of the task `acknowledge`, in neorc's subset of A2UI |
+| `flows/queues.toml` | the worker queue `multi-review-functions`, and the external queue `review-ack` |
 | `runners/` | `multi-review` and `multi-review-consolidate`, which `runners.toml` lists |
 | `workers/multi-review-functions/` | the worker of `plan`, `collect` and `report`, `FROM m3-worker-basic` |
-| `ui/` | the screen "Multi review": the form, and a run's merged findings |
+| `ui/` | the screen "Review with report", which starts `review_with_report` |
 
 ## Why it is built this way
 
@@ -171,4 +203,5 @@ The console offers a screen no way to read a run yet.
 ## Run it
 
 `examples/extensions` builds and runs every pack in `packs/`. With the real agent, see
-`examples/extensions/README.md`. Then open the screen "Multi review" in the console.
+`examples/extensions/README.md`. Then open the screen "Review with report" in the console, and
+acknowledge the report from the console's My Queue, which opens it in neorc's UI.

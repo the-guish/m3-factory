@@ -25,6 +25,7 @@ needs of a neorc deployment"). People sign in with oneberth-access, when it is c
 | `GET /api/extensions` | the screens of the extensions' packs: each with its `module`, its `styles` and the `flows` it may start |
 | `POST /api/flows/{flow}/runs` | takes `{"inputs": {...}}`, and starts a run of a flow that a screen names; `404` for any other flow; answers `201` with `run_id`, `status` and `run_url` |
 | `GET /api/my-runs` | the runs that the one who asks started, of any flow, the newest first: `starter`, `runs` and `next` ("My Runs") |
+| `GET /api/my-queue` | the pending tasks of the queues of My Queue, the one that waited longest first, up to 500 per queue: `queues`, each with its `name` and whether neorc `declared` it, and `tasks`, each as in `GET /api/tasks` with a `task_url` that opens it on its queue's page in neorc's UI ("My Queue") |
 | `GET /api/queues` | neorc's queues, each with its `name` and `kind` |
 | `GET /api/tasks` | the tasks of every queue that changed in the last 24 hours, up to 500 per queue, the last published first: each with its `id`, `run_id`, `run_url`, `flow`, `queue`, `handler`, `status`, `attempts`, `lease_expires_at`, `created_at`, `started_at`, `finished_at`, `result` and `error` |
 | `GET /api/tasks/{id}` | one task, as above, with its `inputs`; `404` when neorc holds no such task |
@@ -140,6 +141,25 @@ asks, as the manager holds them.
 - Sub-flow runs stay out. A run's tree has the starter of its first run.
 - A run that the console started before it named people stays its caller's.
 
+### My Queue
+
+Some tasks wait for a person: a task on an external queue of neorc, such as the acknowledgement
+of a review's report on `review-ack`. `M3_FACTORY_CONSOLE_MY_QUEUES` names the queues of such
+tasks, and `GET /api/my-queue` lists their pending tasks, the one that waited longest first.
+
+- The console reads neorc's list of a queue's tasks, with `status=pending` and `since` the start
+  of 1970, so a task that has waited for days stays on it. That list needs `neorc/queues:read`
+  alone, which the console's caller holds. neorc's own list of a queue's pending tasks needs a
+  responder's permission on the queue, which the console does not take.
+- The console lists the tasks and completes none. A task's `task_url` opens its queue's page in
+  neorc's UI on the task, a year back. There the person completes it: with the task's form, when
+  the flow gives it one.
+- Every person sees the same queues: the console names them, not the person. neorc gives every
+  signed-in person `neorc/tasks:complete`, on every queue.
+- A queue that neorc does not hold comes with `"declared": false`, and no task.
+- Without `M3_FACTORY_CONSOLE_MY_QUEUES`, My Queue lists nothing, and the console asks neorc
+  nothing for it.
+
 ### Other sites
 
 The console starts runs with its own token. So other sites must not start runs or read the lists
@@ -184,6 +204,7 @@ The service serves the UI the way neorc's manager serves its own.
 | `M3_FACTORY_CONSOLE_ALLOWED_HOSTS` | the host names the console answers to, split by commas: `localhost`, `127.0.0.1` and `::1` by default, or `*` for any. A port is dropped: `console.example:8443` allows `console.example` |
 | `M3_FACTORY_CONSOLE_HOST`, `M3_FACTORY_CONSOLE_PORT` | where the service listens: `127.0.0.1` and `8081` by default |
 | `M3_FACTORY_CONSOLE_ACCESS_FILE` | oneberth-access's `oneberth.toml`; without it, nobody signs in ("Sign-in") |
+| `M3_FACTORY_CONSOLE_MY_QUEUES` | the queues of My Queue, split by commas, such as `review-ack,approvals`; none by default ("My Queue") |
 | `M3_FACTORY_CONSOLE_EXTENSIONS_DIR` | the folder of the extensions' compiled screens, one folder per pack; `/app/extensions` in the image ([docs/architecture/extensions.md](../../docs/architecture/extensions.md), "Screens") |
 
 - The manager's address and the secret's file go together. One without the other stops the service
@@ -231,13 +252,14 @@ from `examples/extensions/test.env`:
 
 ## Screens
 
-The menu on the left holds five screens: + Code Task, My Runs, Queues, Workers and Tasks. The
-profile at its foot opens Preferences.
+The menu on the left holds six screens: + Code Task, My Runs, My Queue, Queues, Workers and
+Tasks. The profile at its foot opens Preferences.
 
 | screen | route | shows |
 |---|---|---|
 | + Code Task | `#/code-task` | the lists of a code task and its description, beside the run the console's server starts; then the started run, with its branch and its link to neorc's UI |
 | My Runs | `#/my-runs` | the runs that the person signed in started, the newest first: each with its flow, what it is about, its status, how long it took, and a link to the run in neorc's UI; filtered by status |
+| My Queue | `#/my-queue` | the tasks that wait for a person on the queues of `M3_FACTORY_CONSOLE_MY_QUEUES`, the one that waited longest first: each with when it was published, its flow, its text for the person, its run, and a link that opens it in neorc's UI, where the person completes it |
 | Queues | `#/queues` | a bar chart of the queued tasks per queue, in lexicographical order; then one row per queue with its queued and running tasks, and its completed tasks and errors of the last hour |
 | Workers | `#/workers` | each worker's queue, status, last heartbeat, CPU, memory and running tasks |
 | Tasks | `#/tasks` | every task with its creation time, queue, worker and status, filtered by queue, status and text, 25 to a page |
@@ -258,6 +280,10 @@ profile at its foot opens Preferences.
 - My Runs says whose runs it shows: the person's, or the console's own without a person.
 - The list of My Runs is `data-testid="my-runs"`, and each run's row has its id in `data-run-id`,
   for a browser test.
+- My Queue reads neorc again every 5 seconds, so a task that someone completed leaves it. It names
+  a queue that neorc does not hold, such as one with a typo in its name.
+- The list of My Queue is `data-testid="my-queue"`, and each task's row has its id in
+  `data-task-id`, for a browser test.
 - "Run again" on a task opens "+ Code Task" with that task's repository, branch and prompt.
 - Every table sorts by any column, both ways. A queue's row opens the Tasks screen, filtered to it.
 - A completed task finished with success. An error finished with an error, the deadline included.

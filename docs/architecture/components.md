@@ -538,8 +538,9 @@ the tasks, and each task's result and logs.
 - `M3_FACTORY_CONSOLE_NEORC_URL` holds the manager's address, and
   `M3_FACTORY_CONSOLE_NEORC_TOKEN_FILE` names the file with the secret of the console's neorc
   caller. `M3_FACTORY_CONSOLE_ACCESS_FILE` signs people in with oneberth-access.
-- My Runs lists the runs that neorc records as started by the person signed in. Queues and Tasks
-  read neorc's queues and tasks. Workers stays empty. [components/console/README.md](../../components/console/README.md)
+- My Runs lists the runs that neorc records as started by the person signed in. My Queue lists
+  the pending tasks of the queues that `M3_FACTORY_CONSOLE_MY_QUEUES` names: tasks for a person
+  to complete in neorc's UI. Queues and Tasks read neorc's queues and tasks. Workers stays empty. [components/console/README.md](../../components/console/README.md)
   lists them.
 
 ## Folders

@@ -1,8 +1,8 @@
 """The console's client of neorc's manager: the secret of one caller.
 
 The caller's role holds ``neorc/runs:start``, ``neorc/queues:read`` and ``neorc/runs:read``. The
-console starts runs, and reads the queues and their tasks for its screens Queues and Tasks, and
-the runs for My Runs.
+console starts runs, and reads the queues and their tasks for its screens Queues, Tasks and My
+Queue, and the runs for My Runs.
 
 A run started for a person names that person, with oneberth-access's header of a call for a
 user. neorc's manager then records the person as the run's starter, and the console's caller
@@ -22,6 +22,10 @@ log = logging.getLogger(__name__)
 
 API_PREFIX = "/neorc"
 """Where the manager serves its API, under its address."""
+
+EVER = "1970-01-01T00:00:00+00:00"
+"""The ``since`` of a read of every pending task: neorc's list of a queue's tasks keeps those that
+changed since then, and a pending task changed when it was published."""
 
 USER_HEADER = "Oneberth-User"
 """oneberth-access's header of a call for a user: the person's subject at the identity provider,
@@ -126,6 +130,15 @@ class NeorcManager:
         path = f"{API_PREFIX}/queues/{quote(queue, safe='')}/tasks/recent"
         body = await self._get(path, params={"limit": limit})
         return _list(body, "tasks")
+
+    async def pending_tasks(self, queue: str, *, limit: int) -> list[dict[str, Any]]:
+        """Up to ``limit`` pending tasks of ``queue``, however long they have waited, the last
+        published first. Each is ``{"task": ..., "flow": ..., "version": ...}``. Needs
+        ``neorc/queues:read``: unlike neorc's list of a queue's pending tasks, which a responder
+        of the queue reads, this one takes no permission on the queue."""
+        path = f"{API_PREFIX}/queues/{quote(queue, safe='')}/tasks/recent"
+        params = {"status": "pending", "since": EVER, "limit": limit}
+        return _list(await self._get(path, params=params), "tasks")
 
     async def task_inputs(self, task_id: str) -> dict[str, Any] | None:
         """A task with its inputs, ``{"task": ..., "inputs": ...}``, or ``None`` when the manager

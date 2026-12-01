@@ -170,3 +170,16 @@ def test_the_variables_set_where_it_listens_and_its_names() -> None:
 def test_a_port_that_is_not_one_stops_the_start(port: str) -> None:
     with pytest.raises(SettingsError, match="M3_FACTORY_CONSOLE_PORT"):
         Settings.from_env({"M3_FACTORY_CONSOLE_PORT": port})
+
+
+def test_my_queue_names_its_queues_once_each_and_none_by_default() -> None:
+    assert Settings.from_env({}).my_queues == ()
+
+    s = Settings.from_env({"M3_FACTORY_CONSOLE_MY_QUEUES": " review-ack, approvals,,review-ack "})
+
+    assert s.my_queues == ("review-ack", "approvals")
+
+
+def test_a_queue_name_off_neorc_s_rule_stops_the_start() -> None:
+    with pytest.raises(SettingsError, match="'a/b' is not a queue name"):
+        Settings.from_env({"M3_FACTORY_CONSOLE_MY_QUEUES": "review-ack,a/b"})
