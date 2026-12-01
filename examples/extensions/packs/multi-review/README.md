@@ -130,20 +130,25 @@ review (the sub-flow multi_review) ──► acknowledge (review-ack, external)
 
 1. **review**: `multi_review`, with the run's inputs. Its output is the report below.
 2. **acknowledge**: a task on `review-ack`, an external queue: no worker takes it. A
-   person opens it in neorc's UI, on the queue's page, and its form shows the pull request and
-   one card per group, with its key, severity, title, description and links. The one button,
-   Acknowledge, completes it with `{"status": "acknowledged"}`. neorc refuses any other result.
+   person opens it from the console's My Queue, on the pack's screen "Acknowledge a review",
+   `ui/ack.ts`, which the task's fixed param `m3_screen: x/multi-review/ack` names. The screen
+   shows the pull request and the merged findings, by key, severity and title. Its button,
+   Acknowledge, completes the task with
+   `{"status": "acknowledged", "completed_by": {"name": ..., "email": ...}}`.
 
 Until then the task is pending and the run stays active. So the queue's pending tasks are the
 reports that nobody has acknowledged yet. The run's output is the report.
 
-The console's My Queue lists them: `examples/extensions` sets `M3_FACTORY_CONSOLE_MY_QUEUES` to
-`review-ack`. Each links to the task in neorc's UI.
-
-- A person completes the task with the role `user`'s `neorc/tasks:complete`. A system completes
-  it as a responder of the queue, with `neorc/queues/review-ack:respond`, as the
-  tests' caller `m3-tests` does in `examples/extensions`.
-- neorc does not record who acknowledged a report, and sets no deadline on the wait.
+- `examples/extensions` sets `M3_FACTORY_CONSOLE_MY_QUEUES` to `review-ack`, and gives the
+  console's caller at neorc `neorc/queues/review-ack:respond`: the console completes the task
+  for the person signed in.
+- The task has no neorc form: neorc takes any result. Opened in neorc's own UI, the task offers
+  a text field for its result.
+- `completed_by` is the person signed in to the console, as the screen reads it: neorc does not
+  record who completed a task. **Pending:** the browser sets it, and nothing checks it, so a
+  call to the console's API can name anyone. To validate it, the console's server should set it,
+  or check it against the person signed in.
+- The wait has no deadline.
 
 ## The run's output
 
@@ -168,8 +173,8 @@ The console's My Queue lists them: `examples/extensions` sets `M3_FACTORY_CONSOL
 own findings, so a link can be followed to its finding. `report` is the same in Markdown: each
 group, with a table of its links and where each finding is.
 
-The screen starts a run of `review_with_report`, and links to it in neorc's UI, where the person
-reads the output. The console offers a screen no way to read a run yet.
+The screen starts a run of `review_with_report`, and sends the person to the console's My Queue,
+where the report comes once the reviewers end. The run's output is read in neorc's UI. The console offers a screen no way to read a run yet.
 
 ## The pack's files
 
@@ -177,11 +182,10 @@ reads the output. The console offers a screen no way to read a run yet.
 |---|---|
 | `flows/multi_review.yaml` | the review, called as a sub-flow |
 | `flows/review_with_report.yaml` | the review, then a person's acknowledgement |
-| `flows/acknowledge.form.json` | the form of the task `acknowledge`, in neorc's subset of A2UI |
 | `flows/queues.toml` | the worker queue `multi-review-functions`, and the external queue `review-ack` |
 | `runners/` | `multi-review` and `multi-review-consolidate`, which `runners.toml` lists |
 | `workers/multi-review-functions/` | the worker of `plan`, `collect` and `report`, `FROM m3-worker-basic` |
-| `ui/` | the screen "Review with report", which starts `review_with_report` |
+| `ui/` | the screen "Review with report", which starts `review_with_report`; and "Acknowledge a review", off the menu, which completes the task `acknowledge` |
 
 ## Why it is built this way
 
@@ -204,4 +208,4 @@ reads the output. The console offers a screen no way to read a run yet.
 
 `examples/extensions` builds and runs every pack in `packs/`. With the real agent, see
 `examples/extensions/README.md`. Then open the screen "Review with report" in the console, and
-acknowledge the report from the console's My Queue, which opens it in neorc's UI.
+acknowledge the report from the console's My Queue, which opens it on the screen ack.

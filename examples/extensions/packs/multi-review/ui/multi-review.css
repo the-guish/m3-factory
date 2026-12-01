@@ -11,3 +11,4 @@
 .mr-rows td { padding: 4px 12px 4px 0; }
 .mr-actions { display: flex; gap: 8px; }
 .mr-status:empty { display: none; }
+.mr-findings { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 4px; }

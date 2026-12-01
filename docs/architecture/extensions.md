@@ -221,6 +221,9 @@ forms: any control, lists that depend on each other, values computed in the brow
 - `module` is an ES module of `ui/`. A `.ts` file is served as the `.js` that its build makes.
 - `flows` are the flows the screen may start. **The console starts no other flow for it.**
 - `styles` are CSS files of `ui/`, loaded with the screen.
+- `menu`, `true` by default, puts the screen on the console's menu. A screen with `false` opens
+  from a link alone, such as a task's screen from My Queue, and may start no flow: its `flows`
+  may be left out.
 
 The module exports `mount`. The console calls it with an empty element and the console's host,
 and calls the function it returns, if any, when the person leaves the screen:
@@ -255,12 +258,42 @@ export function mount(root: HTMLElement, host: ConsoleHost): () => void {
 | `datetime(when)` | a datetime input, in neorc's form `{"$datetime": "..."}` |
 | `toast(message)` | a short message at the bottom of the page |
 | `runLink(run)` | a link to the run in neorc's UI, or `null` |
+| `params` | the query of the screen's route, such as `task` |
+| `user` | the person signed in, `name` and `email`, or `null` without sign-in |
+| `task(id)` | `GET /api/tasks/<id>`: a task with its inputs |
+| `completeTask(id, result)` | `POST /api/tasks/<id>/complete`: completes a pending task of My Queue for the person |
 
 - The console's page allows no inline script and no inline `style` attribute. A screen draws
   with DOM calls, and styles with its CSS files and `element.style`.
 - A screen's module and its imports load from the console's own origin, under
   `/extensions/<pack>/`. A screen may import other modules of its pack, as `./form.ts`.
 - neorc's manager checks the inputs against the flow, whoever starts the run.
+
+### A task's screen
+
+A task of an external queue waits for a person. The console's My Queue lists such tasks, and
+opens each in neorc's UI, unless its flow names a screen of the pack for it, with the fixed param
+`m3_screen` of the task's step:
+
+```yaml
+acknowledge:
+  queue: review-ack
+  handler: Read the multi review of the pull request, then acknowledge it.
+  params:
+    review: flows.review
+  fixed_params:
+    m3_screen: x/multi-review/ack
+```
+
+- `m3_screen` is the screen's route in the console, `x/<pack>/<screen>`. My Queue opens
+  `#/x/<pack>/<screen>?task=<id>`, and the screen reads the task's id in `host.params.task`.
+- The screen is one of the pack's manifest, off the menu, with `"menu": false`.
+- It reads the task with `host.task(id)`, and completes it with `host.completeTask(id, result)`.
+  The console completes a task of My Queue's queues alone, for the person signed in
+  (components/console/README.md, "My Queue").
+- A task with a screen may drop neorc's form: neorc then takes any result, and its own UI offers
+  a text field for it. The screen decides the result.
+- multi-review's `ui/ack.ts` is one: the pull request, the merged findings, and Acknowledge.
 
 ### The build
 

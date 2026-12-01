@@ -25,7 +25,8 @@ needs of a neorc deployment"). People sign in with oneberth-access, when it is c
 | `GET /api/extensions` | the screens of the extensions' packs: each with its `module`, its `styles` and the `flows` it may start |
 | `POST /api/flows/{flow}/runs` | takes `{"inputs": {...}}`, and starts a run of a flow that a screen names; `404` for any other flow; answers `201` with `run_id`, `status` and `run_url` |
 | `GET /api/my-runs` | the runs that the one who asks started, of any flow, the newest first: `starter`, `runs` and `next` ("My Runs") |
-| `GET /api/my-queue` | the pending tasks of the queues of My Queue, the one that waited longest first, up to 500 per queue: `queues`, each with its `name` and whether neorc `declared` it, and `tasks`, each as in `GET /api/tasks` with a `task_url` that opens it on its queue's page in neorc's UI ("My Queue") |
+| `GET /api/my-queue` | the pending tasks of the queues of My Queue, the one that waited longest first, up to 500 per queue: `queues`, each with its `name` and whether neorc `declared` it, and `tasks`, each as in `GET /api/tasks` with a `task_url` that opens it on its queue's page in neorc's UI, and a `screen_url`, the route of its pack's screen, or `null` ("My Queue") |
+| `POST /api/tasks/{id}/complete` | takes `{"result": ...}`, and completes a pending task of a queue of My Queue for the one who asks; `404` for a task off those queues, `409` for one no longer pending, `422` for a result neorc refuses ("My Queue") |
 | `GET /api/queues` | neorc's queues, each with its `name` and `kind` |
 | `GET /api/tasks` | the tasks of every queue that changed in the last 24 hours, up to 500 per queue, the last published first: each with its `id`, `run_id`, `run_url`, `flow`, `queue`, `handler`, `status`, `attempts`, `lease_expires_at`, `created_at`, `started_at`, `finished_at`, `result` and `error` |
 | `GET /api/tasks/{id}` | one task, as above, with its `inputs`; `404` when neorc holds no such task |
@@ -151,9 +152,20 @@ tasks, and `GET /api/my-queue` lists their pending tasks, the one that waited lo
   of 1970, so a task that has waited for days stays on it. That list needs `neorc/queues:read`
   alone, which the console's caller holds. neorc's own list of a queue's pending tasks needs a
   responder's permission on the queue, which the console does not take.
-- The console lists the tasks and completes none. A task's `task_url` opens its queue's page in
-  neorc's UI on the task, a year back. There the person completes it: with the task's form, when
-  the flow gives it one.
+- A task's `task_url` opens its queue's page in neorc's UI on the task, a year back. There the
+  person completes it: with the task's form, when the flow gives it one.
+- **A pack's screen for a task.** A flow names one with the fixed param `m3_screen` of the task's
+  step, such as `m3_screen: x/multi-review/ack`: a screen of its pack, off the menu
+  ([docs/architecture/extensions.md](../../docs/architecture/extensions.md), "A task's screen").
+  The task then has `screen_url`, `#/x/multi-review/ack?task=<id>`, and My Queue's Open goes
+  there in the place of neorc's UI. A screen the console does not list gives no `screen_url`: a
+  flow names no other page.
+- **The console completes a task** of My Queue with `POST /api/tasks/{id}/complete`, which a
+  task's screen calls. It names the person to neorc's manager, as it does when it starts a run.
+  It completes the tasks of the queues of `M3_FACTORY_CONSOLE_MY_QUEUES` alone, and needs its
+  caller to hold `neorc/queues/<queue>:respond` on each: a call for a person has the caller's
+  permissions at neorc. neorc checks the result against the task's form, when it has one. neorc
+  does not record who completed a task: a screen may say it in the result.
 - Every person sees the same queues: the console names them, not the person. neorc gives every
   signed-in person `neorc/tasks:complete`, on every queue.
 - A queue that neorc does not hold comes with `"declared": false`, and no task.
@@ -259,7 +271,7 @@ Tasks. The profile at its foot opens Preferences.
 |---|---|---|
 | + Code Task | `#/code-task` | the lists of a code task and its description, beside the run the console's server starts; then the started run, with its branch and its link to neorc's UI |
 | My Runs | `#/my-runs` | the runs that the person signed in started, the newest first: each with its flow, what it is about, its status, how long it took, and a link to the run in neorc's UI; filtered by status |
-| My Queue | `#/my-queue` | the tasks that wait for a person on the queues of `M3_FACTORY_CONSOLE_MY_QUEUES`, the one that waited longest first: each with when it was published, its flow, its text for the person, its run, and a link that opens it in neorc's UI, where the person completes it |
+| My Queue | `#/my-queue` | the tasks that wait for a person on the queues of `M3_FACTORY_CONSOLE_MY_QUEUES`, the one that waited longest first: each with when it was published, its flow, its text for the person, its run, and Open: its pack's screen, when the flow names one, or neorc's UI, where the person completes it |
 | Queues | `#/queues` | a bar chart of the queued tasks per queue, in lexicographical order; then one row per queue with its queued and running tasks, and its completed tasks and errors of the last hour |
 | Workers | `#/workers` | each worker's queue, status, last heartbeat, CPU, memory and running tasks |
 | Tasks | `#/tasks` | every task with its creation time, queue, worker and status, filtered by queue, status and text, 25 to a page |
@@ -280,8 +292,9 @@ Tasks. The profile at its foot opens Preferences.
 - My Runs says whose runs it shows: the person's, or the console's own without a person.
 - The list of My Runs is `data-testid="my-runs"`, and each run's row has its id in `data-run-id`,
   for a browser test.
-- My Queue reads neorc again every 5 seconds, so a task that someone completed leaves it. It names
-  a queue that neorc does not hold, such as one with a typo in its name.
+- My Queue is its title and its table alone. It reads neorc again every 5 seconds, so a task
+  that someone completed leaves it. A queue that neorc does not hold shows in
+  `GET /api/my-queue`, with `"declared": false`.
 - The list of My Queue is `data-testid="my-queue"`, and each task's row has its id in
   `data-task-id`, for a browser test.
 - "Run again" on a task opens "+ Code Task" with that task's repository, branch and prompt.

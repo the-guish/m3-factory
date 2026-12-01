@@ -220,3 +220,37 @@ def test_my_runs_need_the_permission_of_the_console_s_reads(
 
     assert with_neorc.get("/api/my-runs").status_code == 403
     assert neorc.received == []
+
+
+def test_a_person_completes_a_task_of_my_queue_in_their_name(
+    idp: StandInIdentityProvider,
+) -> None:
+    received: list[httpx.Request] = []
+
+    def neorc_answer(request: httpx.Request) -> httpx.Response:
+        received.append(request)
+        if request.url.path.endswith("/inputs"):
+            task = {"id": "t-1", "queue": "review-ack", "status": "pending"}
+            return httpx.Response(200, json={"task": task, "inputs": {}})
+        return httpx.Response(204)
+
+    access = idp.config(PUBLIC_URL, roles=load_roles(ROLES), callers={"m3-tests": CALLER_SECRET})
+    app = create_app(
+        Settings(neorc_url=NEORC_URL, neorc_token=TOKEN, access=access, my_queues=("review-ack",)),
+        ui=False,
+        transport=httpx.MockTransport(neorc_answer),
+        access_transport=idp.transport,
+    )
+    with TestClient(app, base_url=PUBLIC_URL) as client:
+        sign_in(client, idp, sub="ada-1", name="Ada Lovelace", groups=["m3-users"])
+        response = client.post(
+            "/api/tasks/t-1/complete",
+            json={"result": {"status": "acknowledged"}},
+            headers={"origin": PUBLIC_URL},
+        )
+
+    assert response.status_code == 200, response.text
+    completed = received[-1]
+    assert completed.url.path == "/neorc/tasks/t-1/complete"
+    assert completed.headers["authorization"] == f"Bearer {TOKEN}"
+    assert completed.headers["oneberth-user"] == "ada-1"

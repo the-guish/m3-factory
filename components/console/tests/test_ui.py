@@ -123,3 +123,12 @@ def test_my_queue_is_on_the_menu_below_my_runs_and_keeps_its_hooks() -> None:
     assert "My Queue</a>" in index
     assert 'data-testid="my-queue"' in script
     assert '<tr data-task-id="' in script
+
+
+def test_a_screen_off_the_menu_stays_off_it_and_my_queue_opens_a_task_s_screen() -> None:
+    """docs/architecture/extensions.md, "A task's screen"."""
+    script = (STATIC / "app.js").read_text()
+
+    assert "if (s.menu === false) continue;" in script
+    assert "t.screen_url" in script
+    assert "completeTask: (id, result) =>" in script

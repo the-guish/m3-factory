@@ -34,16 +34,17 @@ applications = ["m3-ci"]
 permissions = ["neorc/queues/m3-code:work"]
 applications = ["m3-worker"]
 
-# The console starts runs, and reads the queues and their tasks.
+# The console starts runs, and reads the queues and their tasks. It completes the tasks of My
+# Queue's queues, for the person who asks: a responder of each, as M3_FACTORY_CONSOLE_MY_QUEUES
+# names them in compose.yaml.
 [roles.m3-console]
-permissions = ["neorc/runs:start", "neorc/runs:read", "neorc/queues:read"]
+permissions = [
+    "neorc/runs:start",
+    "neorc/runs:read",
+    "neorc/queues:read",
+    "neorc/queues/review-ack:respond",
+]
 applications = ["m3-console"]
-
-# The tests answer the queue of review-with-report's acknowledgements, as a responder: they list
-# its pending tasks and complete them, and do nothing else.
-[roles.m3-tests]
-permissions = ["neorc/queues/review-ack:respond"]
-applications = ["m3-tests"]
 
 # The workers of the packs, each on its own queue alone.
 [roles.worker-sec-triage-functions]

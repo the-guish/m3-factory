@@ -15,6 +15,9 @@ The manifest lists the pack's screens:
   ``.js`` its build made.
 - ``flows`` are the flows the screen may start. The console starts no other flow for a screen.
 - ``styles``, optional, are CSS files of the pack, which the console loads with the screen.
+- ``menu``, optional and ``true`` by default, puts the screen on the console's menu. A screen
+  with ``false`` opens from a link alone, such as a task's in My Queue, and may start no flow:
+  its ``flows`` may then be empty or left out.
 
 A manifest the console cannot read stops it at start, with the reason.
 """
@@ -47,6 +50,13 @@ class Screen:
     """The module's path in the pack's folder: a ``.js`` file."""
     flows: tuple[str, ...]
     styles: tuple[str, ...] = ()
+    menu: bool = True
+    """Whether the screen is on the console's menu. One that is not opens from a link alone."""
+
+    @property
+    def route(self) -> str:
+        """The screen's route in the console's UI, after its ``#/``."""
+        return f"x/{self.pack}/{self.id}"
 
     def described(self) -> dict[str, Any]:
         """The screen, as ``GET /api/extensions`` says it to the UI."""
@@ -58,6 +68,7 @@ class Screen:
             "module": f"{base}/{self.module}",
             "styles": [f"{base}/{style}" for style in self.styles],
             "flows": list(self.flows),
+            "menu": self.menu,
         }
 
 
@@ -70,6 +81,10 @@ class Extensions:
     def flows(self) -> frozenset[str]:
         """Every flow that a screen may start."""
         return frozenset(flow for screen in self.screens for flow in screen.flows)
+
+    def screen(self, route: str) -> Screen | None:
+        """The screen of this route, such as ``x/multi-review/ack``, or ``None``."""
+        return next((s for s in self.screens if s.route == route), None)
 
     @classmethod
     def from_directory(cls, directory: Path) -> Extensions:
@@ -110,7 +125,7 @@ def _screen(pack: Path, where: str, index: int, item: object) -> Screen:
     at = f"{where}: screens[{index}]"
     if not isinstance(item, dict):
         raise ExtensionError(f"{at}: expected an object")
-    unknown = set(item) - {"id", "title", "module", "flows", "styles"}
+    unknown = set(item) - {"id", "title", "module", "flows", "styles", "menu"}
     if unknown:
         raise ExtensionError(f"{at}: unknown fields {', '.join(sorted(unknown))}")
     screen_id, title, module = item.get("id"), item.get("title"), item.get("module")
@@ -118,10 +133,14 @@ def _screen(pack: Path, where: str, index: int, item: object) -> Screen:
         raise ExtensionError(f"{at}.id: lowercase letters, digits and '-'")
     if not isinstance(title, str) or not title.strip():
         raise ExtensionError(f"{at}.title: expected a text")
-    flows = item.get("flows")
+    menu = item.get("menu", True)
+    if not isinstance(menu, bool):
+        raise ExtensionError(f"{at}.menu: expected true or false")
+    # A screen off the menu opens from a link, and may start no flow.
+    flows = item.get("flows", None if menu else [])
     if (
         not isinstance(flows, list)
-        or not flows
+        or (menu and not flows)
         or not all(isinstance(f, str) and _FLOW.match(f) for f in flows)
     ):
         raise ExtensionError(f"{at}.flows: expected a list of flow names")
@@ -135,6 +154,7 @@ def _screen(pack: Path, where: str, index: int, item: object) -> Screen:
         module=_file(pack, f"{at}.module", module, compiled=True),
         flows=tuple(flows),
         styles=tuple(_file(pack, f"{at}.styles", style) for style in styles),
+        menu=menu,
     )
 
 

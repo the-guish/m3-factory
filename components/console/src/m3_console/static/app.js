@@ -544,7 +544,10 @@ function myQueueScreen() {
     const id = `<span class="mono" title="${esc(t.run_id)}">${esc(String(t.run_id).slice(0, 8))}</span>`;
     return t.run_url ? `<a href="${esc(t.run_url)}" target="_blank" rel="noopener noreferrer" aria-label="Open the run ${esc(t.run_id)} in neorc">${id}</a>` : id;
   };
-  const open = (t) => (t.task_url
+  // The pack's screen for the task, when its flow names one; neorc's queue page otherwise.
+  const open = (t) => (t.screen_url
+    ? `<a class="btn" href="${esc(t.screen_url)}" title="The task ${esc(t.id)}, on its pack's screen">Open</a>`
+    : t.task_url
     ? `<a class="btn ghost" href="${esc(t.task_url)}" target="_blank" rel="noopener noreferrer" title="The task ${esc(t.id)}, on its queue's page">Open in neorc</a>`
     : '<span class="muted">—</span>');
   const cols = [
@@ -555,18 +558,12 @@ function myQueueScreen() {
     { k: "open", label: "complete", get: () => null, cell: open },
   ];
   const { sorted, head, body } = sortable(m.tasks, cols, p, { sort: "waiting", dir: "asc" });
-  const names = m.queues.map((q) => `<span class="mono">${esc(q.name)}</span>${q.declared ? "" : ' <span class="muted small">(neorc holds no such queue)</span>'}`);
-  const intro = !m.loaded ? ""
-    : names.length ? `The tasks that wait for a person on ${names.join(", ")}. Open one in neorc to complete it.`
-    : "No queue is set for My Queue: the console's operator names them in M3_FACTORY_CONSOLE_MY_QUEUES.";
-  const note = m.error ? `<p class="st-warn" role="status">neorc could not be read: ${esc(m.error)}</p>`
-    : m.loaded ? "" : '<p class="muted small" role="status">Reading neorc…</p>';
-  const none = !m.loaded ? "Reading neorc…" : names.length ? "Nothing waits for you." : "No queue is set.";
+  // The title and the table alone: what the table cannot show, it says in its empty row.
+  const none = m.error ? `neorc could not be read: ${esc(m.error)}`
+    : !m.loaded ? "Reading neorc…" : m.queues.length ? "Nothing waits for you." : "No queue is set.";
 
   view.innerHTML = `
     <header class="page"><h1>My Queue</h1></header>
-    <p class="muted" id="my-queue-whose">${intro}</p>
-    ${note}
     <section class="card" data-testid="my-queue">
       <div class="scroll">
       <table class="tasks">
@@ -963,6 +960,8 @@ function extensionNav() {
   const nav = document.querySelector(".nav");
   nav.querySelectorAll("a[data-extension]").forEach((a) => a.remove());
   for (const s of extensionScreens) {
+    // A screen off the menu opens from a link alone, such as a task's in My Queue.
+    if (s.menu === false) continue;
     const a = document.createElement("a");
     a.href = `#/x/${encodeURIComponent(s.pack)}/${encodeURIComponent(s.id)}`;
     a.dataset.top = `x/${s.pack}/${s.id}`;
@@ -980,6 +979,11 @@ function consoleHost(s) {
     startRun: (flow, inputs) =>
       api(`flows/${encodeURIComponent(flow)}/runs`, { method: "POST", body: JSON.stringify({ inputs }) }),
     datetime: (when) => ({ $datetime: new Date(when).toISOString() }),
+    params: Object.freeze(params()),
+    user: me ? Object.freeze({ name: me.name, email: me.email }) : null,
+    task: (id) => api(`tasks/${encodeURIComponent(id)}`),
+    completeTask: (id, result) =>
+      api(`tasks/${encodeURIComponent(id)}/complete`, { method: "POST", body: JSON.stringify({ result }) }),
     toast,
     runLink(run) {
       if (!run?.run_url) return null;
