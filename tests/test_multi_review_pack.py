@@ -1,0 +1,278 @@
+"""examples/extensions: the pack multi-review, in neorc's cluster.
+
+neorc's cluster runs in this process, with one code location that holds the executables of
+multi-review-functions and m3-factory's handlers, which the code worker runs. The pack's runners
+ask the deployment's stand-in agent, as the example's Compose project does without a gateway.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+from neorc_core import RunStatus
+from neorc_core.local import LocalCluster
+from pydantic import JsonValue
+
+from m3_core import Outcome, Runner, Task
+from m3_worker_neorc import close_runner, runner_names, use_runner
+
+ROOT = Path(__file__).parents[1]
+EXAMPLE = ROOT / "examples" / "extensions"
+PACKS = EXAMPLE / "packs"
+PACK = PACKS / "multi-review"
+EXECUTABLES = PACK / "workers" / "multi-review-functions" / "executables"
+CODE_WORKER = EXAMPLE / "code-worker"
+DEADLINE: JsonValue = {"$datetime": datetime(2100, 1, 1, tzinfo=UTC).isoformat()}
+PULL_REQUEST = "https://github.com/example/web/pull/7"
+
+sys.path.insert(0, str(PACK / "runners"))
+from multi_review import Consolidation, majority, problems_of  # noqa: E402
+
+
+def _image_env() -> dict[str, str]:
+    """The ENV of the deployment's code worker's Dockerfile."""
+    text = (CODE_WORKER / "Dockerfile").read_text().replace("\\\n", " ")
+    line = next(line for line in text.splitlines() if line.startswith("ENV "))
+    return dict(part.split("=", 1) for part in line.split()[1:])
+
+
+def review_of(*rows: tuple[str, str], instructions: str = "") -> dict[str, JsonValue]:
+    reviewers = json.dumps([{"model": model, "effort": effort} for model, effort in rows])
+    return {
+        "pull_request": PULL_REQUEST,
+        "reviewers": reviewers,
+        "instructions": instructions,
+        "deadline": DEADLINE,
+    }
+
+
+THREE = (("haiku", "medium"), ("sonnet", "medium"), ("opus", "medium"))
+
+
+@pytest.fixture
+async def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[LocalCluster]:
+    code = tmp_path / "neorc-code"
+    shutil.copytree(ROOT / "components" / "worker-neorc" / "neorc-code", code)
+    shutil.copytree(EXECUTABLES, code / "executables")
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.syspath_prepend(str(CODE_WORKER / "runners"))
+    monkeypatch.setenv("M3_RUNNERS", _image_env()["M3_RUNNERS"])
+    monkeypatch.setenv("M3_RUNNER_PACKS", str(PACKS))
+    monkeypatch.setenv("M3_RUNNER", "receipt")
+    monkeypatch.setenv("MULTI_REVIEW_AGENT", "stand-in-agent")
+    # neorc imports the handler's module once a process: each test's code location is new.
+    monkeypatch.delitem(sys.modules, "m3_tasks", raising=False)
+    async with LocalCluster(code_location=code, poll_timeout=0.5) as cluster:
+        await cluster.upload(ROOT / "components" / "worker-neorc" / "flows")
+        await cluster.upload(PACK / "flows")
+        await cluster.start()
+        yield cluster
+    await close_runner()
+    sys.modules.pop("m3_tasks", None)
+
+
+async def test_three_reviewers_and_one_consolidation_grade_by_majority(
+    cluster: LocalCluster,
+) -> None:
+    run = await cluster.run("multi_review", review_of(*THREE), timeout=60)
+
+    assert run.status is RunStatus.SUCCEEDED, run.reason
+    report: Any = run.output
+    assert report["reviewers"] == {
+        "reviewer-1": {"model": "haiku", "effort": "medium", "findings": 1},
+        "reviewer-2": {"model": "sonnet", "effort": "medium", "findings": 2},
+        "reviewer-3": {"model": "opus", "effort": "medium", "findings": 2},
+    }
+    assert report["consolidated_by"] == {"model": "opus", "effort": "medium"}
+    g1, g2 = report["findings"]
+    # Haiku says high, Sonnet and Opus blocker: the majority is blocker.
+    assert g1["key"] == "G1"
+    assert g1["title"] == "Session token compared in variable time"
+    assert g1["severity"] == "blocker"
+    assert g1["links"] == {
+        "reviewer-1": {"finding": 1, "severity": "high"},
+        "reviewer-2": {"finding": 1, "severity": "blocker"},
+        "reviewer-3": {"finding": 1, "severity": "blocker"},
+    }
+    # Haiku missed it: Sonnet says low, Opus medium, and the tie goes to the more severe.
+    assert g2["key"] == "G2"
+    assert g2["severity"] == "medium"
+    assert g2["links"] == {
+        "reviewer-2": {"finding": 2, "severity": "low"},
+        "reviewer-3": {"finding": 2, "severity": "medium"},
+    }
+    assert report["reviews"]["reviewer-1"]["findings"][0]["finding"] == 1
+    markdown = str(report["report"])
+    assert markdown.startswith(f"## Multi review of {PULL_REQUEST}\n")
+    assert "### G1 🔴 Session token compared in variable time" in markdown
+    assert "| reviewer-1 | 1: Session token compared in variable time | high |" in markdown
+
+
+async def test_each_reviewer_asks_its_own_model_at_its_effort_with_the_instructions(
+    cluster: LocalCluster,
+) -> None:
+    asked: list[dict[str, Any]] = []
+
+    class Agent(Runner):
+        async def run(self, task: Task, deadline: datetime) -> Outcome:
+            inputs: Any = task.inputs
+            asked.append(inputs)
+            if "summary" in inputs["answer_schema"]["properties"]:
+                return Outcome(
+                    result={"response": {"summary": "ok", "findings": []}, "usage": None}
+                )
+            return Outcome(result={"response": {"findings": []}, "usage": None})
+
+    use_runner(Agent(), "stand-in-agent")
+
+    run = await cluster.run(
+        "multi_review",
+        review_of(("haiku", "low"), ("haiku", "max"), instructions="Look at the SQL alone."),
+        timeout=60,
+    )
+
+    assert run.status is RunStatus.SUCCEEDED, run.reason
+    *reviewers, consolidation = asked
+    assert sorted(
+        (a["model"]["model"], a["harness"]["settings"]["reasoning_effort"]) for a in reviewers
+    ) == [("claude-haiku-5-5", "low"), ("claude-haiku-5-5", "max")]
+    for inputs in reviewers:
+        assert inputs["kind"] == "review"
+        assert inputs["pull_request"] == PULL_REQUEST
+        assert inputs["harness"]["adapter_id"] == "nvidia.fabric.claude"
+        assert inputs["prompt"].startswith("Review this pull request.")
+        assert inputs["prompt"].endswith("adds:\n\nLook at the SQL alone.")
+        assert set(inputs["answer_schema"]["required"]) == {"summary", "findings"}
+    # The consolidation, on Opus at medium effort, gets every review.
+    assert consolidation["model"] == {"provider": "anthropic", "model": "claude-opus-5-5"}
+    assert consolidation["harness"]["settings"] == {"reasoning_effort": "medium"}
+    assert '"reviewer": "reviewer-2"' in consolidation["prompt"]
+
+
+async def test_a_reviewer_off_the_lists_fails_the_plan(cluster: LocalCluster) -> None:
+    run = await cluster.run("multi_review", review_of(("gpt", "medium")), timeout=30)
+
+    assert run.status is RunStatus.FAILED
+
+
+def test_plan_keys_the_reviewers_by_row_with_the_instructions() -> None:
+    given = {
+        "reviewers": json.dumps([dict(model=m, effort=e) for m, e in THREE]),
+        "instructions": " ",
+    }
+    done = subprocess.run(
+        [EXECUTABLES / "plan"], input=json.dumps(given), capture_output=True, text=True, check=True
+    )
+
+    briefs = [json.loads(brief) for brief in json.loads(done.stdout)]
+    assert briefs == [
+        {"key": "reviewer-1", "model": "haiku", "effort": "medium", "instructions": ""},
+        {"key": "reviewer-2", "model": "sonnet", "effort": "medium", "instructions": ""},
+        {"key": "reviewer-3", "model": "opus", "effort": "medium", "instructions": ""},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("rows", "error"),
+    [
+        ([], "one row at least"),
+        ([{"model": "haiku", "effort": "huge"}], "row 1"),
+        ([{"model": "haiku", "effort": "low"}] * 11, "10 at most"),
+    ],
+)
+def test_plan_refuses_rows_off_the_lists(rows: list[dict[str, str]], error: str) -> None:
+    done = subprocess.run(
+        [EXECUTABLES / "plan"],
+        input=json.dumps({"reviewers": json.dumps(rows), "instructions": ""}),
+        capture_output=True,
+        text=True,
+    )
+
+    assert done.returncode == 1
+    assert error in done.stderr
+
+
+def test_a_tie_goes_to_the_more_severe() -> None:
+    assert majority(["low", "medium"]) == "medium"
+    assert majority(["high", "blocker", "high"]) == "high"
+    assert majority(["low", "low", "blocker", "blocker", "medium"]) == "blocker"
+
+
+REVIEWS = {
+    "reviewer-1": [{"severity": "high"}, {"severity": "low"}],
+    "reviewer-2": [{"severity": "blocker"}],
+}
+
+
+def _consolidation(*groups: dict[str, Any]) -> Consolidation:
+    return Consolidation.model_validate(
+        {
+            "findings": [
+                {"title": "t", "description": "d", **group, "key": f"G{i}"}
+                for i, group in enumerate(groups, start=1)
+            ]
+        }
+    )
+
+
+def test_a_right_consolidation_has_no_problem() -> None:
+    right = _consolidation(
+        {
+            "severity": "blocker",
+            "links": {
+                "reviewer-1": {"finding": 1, "severity": "high"},
+                "reviewer-2": {"finding": 1, "severity": "blocker"},
+            },
+        },
+        {"severity": "low", "links": {"reviewer-1": {"finding": 2, "severity": "low"}}},
+    )
+
+    assert problems_of(right, REVIEWS) == []
+
+
+def test_the_runner_finds_every_problem_of_a_consolidation() -> None:
+    wrong = _consolidation(
+        # A severity off its links' majority, and a severity the reviewer did not give.
+        {
+            "severity": "low",
+            "links": {
+                "reviewer-1": {"finding": 1, "severity": "medium"},
+                "reviewer-2": {"finding": 1, "severity": "blocker"},
+            },
+        },
+        # A finding in two groups, one that does not exist, and a reviewer that does not.
+        {
+            "severity": "blocker",
+            "links": {
+                "reviewer-2": {"finding": 1, "severity": "blocker"},
+                "reviewer-3": {"finding": 1, "severity": "low"},
+            },
+        },
+        {"severity": "low", "links": {"reviewer-1": {"finding": 3, "severity": "low"}}},
+    )
+
+    assert problems_of(wrong, REVIEWS) == [
+        "G1 gives reviewer-1's finding 1 the severity medium, and the reviewer gave high",
+        "G1 is low, and its links' majority is blocker",
+        "G2 links reviewer-3, which is no reviewer",
+        "G3 links reviewer-1's finding 3, which it has not",
+        "reviewer-1's finding 2 is in no group",
+        "reviewer-2's finding 1 is in 2 groups",
+    ]
+
+
+def test_the_pack_brings_its_two_runners() -> None:
+    offered = runner_names(
+        {"M3_RUNNERS": _image_env()["M3_RUNNERS"], "M3_RUNNER_PACKS": str(PACKS)}
+    )
+
+    assert offered["multi-review"] == "multi_review:MultiReview"
+    assert offered["multi-review-consolidate"] == "multi_review:MultiReviewConsolidate"

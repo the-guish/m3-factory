@@ -200,19 +200,21 @@ The service serves the UI the way neorc's manager serves its own.
 ## Run it
 
 The Compose project of the tests runs the console beside neorc's manager, its scheduler and the
-neorc worker (README.md, "The Compose project of the tests"):
+code worker (README.md, "The Compose project of the tests"):
 
-    docker build -f components/worker/Dockerfile -t m3-worker .
-    docker compose --project-directory examples/docker --env-file examples/docker/test.env up --build
+    cd examples/extensions
+    ./build.sh
+    docker compose --env-file test.env up
 
-The console then serves at `http://127.0.0.1:8081`. To run the console from the workspace instead,
-with the Compose project's manager and the console's secret from `examples/docker/test.env`:
+The console then serves at `http://127.0.0.1:8081`, with sign-in. To run the console from the
+workspace instead, without sign-in, with the Compose project's manager and the console's secret
+from `examples/extensions/test.env`:
 
-    sed -n 's/^NEORC_CALLER_M3_CONSOLE_SECRET=//p' examples/docker/test.env > /tmp/console-token
+    sed -n 's/^NEORC_CALLER_M3_CONSOLE_SECRET=//p' examples/extensions/test.env > /tmp/console-token
     uv sync
     M3_FACTORY_CONSOLE_NEORC_URL=http://127.0.0.1:8420 \
       M3_FACTORY_CONSOLE_NEORC_TOKEN_FILE=/tmp/console-token \
-      M3_FACTORY_CONSOLE_CATALOG_FILE=examples/docker/catalog.toml \
+      M3_FACTORY_CONSOLE_CATALOG_FILE=examples/extensions/catalog.toml \
       M3_FACTORY_CONSOLE_PORT=8082 uv run m3-console
 
 - The image builds from the repository's root, as the other images do:
@@ -313,5 +315,3 @@ reads real data.
   would keep them current, through `cred-proxy` and a token that reads.
 - **More kinds of task.** "+ Code Task" starts the flow `m3_code_task` alone. A review task, and
   the flows of several tasks, each take a flow and a screen.
-- **Sign-in in examples/docker.** The console of `examples/docker` runs without sign-in, for the
-  e2e and browser journeys.

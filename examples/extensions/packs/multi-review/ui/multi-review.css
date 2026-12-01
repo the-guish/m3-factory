@@ -1,0 +1,13 @@
+/* multi-review's screen, in the console's own tokens. */
+.mr-form { display: grid; gap: 12px; }
+.mr-steps { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+.mr-field { display: grid; gap: 4px; }
+.mr-field > span { font-weight: 600; }
+.mr-field input, .mr-field select, .mr-field textarea,
+.mr-rows select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--ink); }
+.mr-field textarea { min-height: 80px; resize: vertical; }
+.mr-rows { border-collapse: collapse; width: max-content; }
+.mr-rows th { text-align: left; font-weight: 600; padding: 4px 12px 4px 0; }
+.mr-rows td { padding: 4px 12px 4px 0; }
+.mr-actions { display: flex; gap: 8px; }
+.mr-status:empty { display: none; }

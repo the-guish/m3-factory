@@ -1,0 +1,11 @@
+{
+  "screens": [
+    {
+      "id": "review",
+      "title": "Multi review",
+      "module": "review.ts",
+      "flows": ["multi_review"],
+      "styles": ["multi-review.css"]
+    }
+  ]
+}

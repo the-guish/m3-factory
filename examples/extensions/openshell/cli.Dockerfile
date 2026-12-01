@@ -1,8 +1,8 @@
 # OpenShell's command line, which imports the provider profile into the gateway. OpenShell
 # publishes no image of it, so this one holds the release's own binary, checked by its SHA-256.
-# OPENSHELL_VERSION is the version of the gateway's image in compose.yaml.
+# OPENSHELL_VERSION is the version of the gateway's image in agent.yaml.
 #
-#     docker build -f deploy/compose/openshell/cli.Dockerfile -t m3-openshell-cli deploy/compose/openshell
+#     docker build -f openshell/cli.Dockerfile -t m3-openshell-cli openshell
 
 ARG OPENSHELL_VERSION=0.1.2
 

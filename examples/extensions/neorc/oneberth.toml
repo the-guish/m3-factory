@@ -1,5 +1,5 @@
 # The sign-in of the neorc manager of the tests, as oneberth-access reads it. A secret is the name
-# of an environment variable, and examples/extensions/test.env sets them.
+# of an environment variable, and test.env sets them.
 #
 # The manager's public address is the one Compose publishes on this host.
 public_url = "http://127.0.0.1:8420"
@@ -42,3 +42,6 @@ secret_env = "NEORC_CALLER_M3_CONSOLE_SECRET"
 # The worker of each queue of the packs: one caller per worker, whose role works its queue alone.
 [callers.worker-sec-triage-functions]
 secret_env = "NEORC_CALLER_WORKER_SEC_TRIAGE_FUNCTIONS_SECRET"
+
+[callers.worker-multi-review-functions]
+secret_env = "NEORC_CALLER_WORKER_MULTI_REVIEW_FUNCTIONS_SECRET"

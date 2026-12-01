@@ -1,8 +1,8 @@
-"""A person on the screen of an extension, in a real browser: tests/extensions/run.sh runs it.
+"""A person on the screens of the extensions, in a real browser: tests/extensions/run.sh runs it.
 
-The console lists sec-triage's screen beside its own, loads its module from the pack's compiled
-ui/, and the screen starts a run of sec_triage through the console. The code worker's runners
-ask the stand-in agent.
+The console lists sec-triage's and multi-review's screens beside its own, loads each module from
+its pack's compiled ui/, and each screen starts a run of its flow through the console. The code
+worker's runners ask the stand-in agent.
 """
 
 from __future__ import annotations
@@ -136,6 +136,54 @@ def test_an_unknown_screen_says_so(page: Page) -> None:
     page.goto("/ui/#/x/sec-triage/nothing")
 
     expect(page.get_by_role("heading", name="Screen not found")).to_be_visible()
+
+
+def test_a_person_edits_the_reviewers_and_starts_a_multi_review(page: Page) -> None:
+    errors: list[str] = []
+    page.on("console", lambda message: errors.extend(_error_of(message)))
+    page.goto("/")
+    page.get_by_role("link", name="Multi review").click()
+
+    expect(page).to_have_url("/ui/#/x/multi-review/review")
+    expect(page.get_by_label("Model of reviewer-1")).to_have_value("haiku")
+    expect(page.get_by_label("Model of reviewer-2")).to_have_value("sonnet")
+    expect(page.get_by_label("Model of reviewer-3")).to_have_value("opus")
+    expect(page.get_by_label("Effort of reviewer-3")).to_have_value("medium")
+    expect(page.get_by_label("Instructions")).to_have_value("")
+    # Sonnet goes, Opus moves up to reviewer-2 at high effort, and a Haiku comes in last.
+    page.get_by_role("button", name="Remove reviewer-2").click()
+    page.get_by_label("Effort of reviewer-2").select_option("high")
+    page.get_by_role("button", name="Add a reviewer").click()
+    page.get_by_label("Model of reviewer-3").select_option("haiku")
+    page.get_by_label("Pull request").fill(PULL_REQUEST)
+    page.get_by_label("Instructions").fill("Look at the session handling.")
+    page.get_by_role("button", name="Review the pull request").click()
+
+    status = page.get_by_test_id("mr-status")
+    expect(status).to_contain_text("Run started")
+    run_id = status.get_attribute("data-run-id")
+    assert run_id
+    run = _run_when_ended(run_id)
+    assert run["status"] == "succeeded", run
+    assert run["inputs"]["instructions"] == "Look at the session handling."
+    assert run["output"]["reviewers"] == {
+        "reviewer-1": {"model": "haiku", "effort": "medium", "findings": 1},
+        "reviewer-2": {"model": "opus", "effort": "high", "findings": 2},
+        "reviewer-3": {"model": "haiku", "effort": "medium", "findings": 1},
+    }
+    # Two Haikus say high and Opus blocker: the majority is high.
+    first = run["output"]["findings"][0]
+    assert (first["key"], first["severity"]) == ("G1", "high")
+    assert errors == []
+
+
+def test_the_last_reviewer_stays(page: Page) -> None:
+    page.goto("/ui/#/x/multi-review/review")
+
+    page.get_by_role("button", name="Remove reviewer-3").click()
+    page.get_by_role("button", name="Remove reviewer-2").click()
+
+    expect(page.get_by_role("button", name="Remove reviewer-1")).to_be_disabled()
 
 
 def _run_when_ended(run_id: str) -> dict[str, Any]:

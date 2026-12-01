@@ -1,0 +1,174 @@
+# multi-review
+
+Several agents review one pull request in parallel. Then one more agent merges their findings
+into one list, and grades each merged finding by the reviewers' majority vote.
+
+## The form
+
+The screen "Multi review" takes:
+
+| field | what |
+|---|---|
+| pull request | its link, such as `https://github.com/owner/name/pull/7` |
+| reviewers | rows of model and effort, which the person edits, deletes or adds to |
+| instructions | optional text for every reviewer, empty by default |
+
+The rows start as:
+
+| model | effort |
+|---|---|
+| haiku | medium |
+| sonnet | medium |
+| opus | medium |
+
+- A row's model is one of `haiku`, `sonnet`, `opus` and `fable`: Claude Haiku 5.5, Sonnet 5.5,
+  Opus 5.5 and Fable 5.2.
+- A row's effort is one of `low`, `medium`, `high`, `xhigh` and `max`.
+- The run needs one row at least. The same model may appear twice, at the same effort or not.
+- Reviewers are named by their row: `reviewer-1` is the first row, `reviewer-2` the second.
+
+## The flow, `multi_review`
+
+```
+plan ──► review (fan-out, one per row) ──► collect ──► consolidate ──► report
+```
+
+1. **plan**: checks the rows, and turns them into one brief per reviewer: its key, model,
+   effort, and the instructions.
+2. **review**: a fan-out over the briefs. Each branch is one reviewer, on the code worker, with
+   its own model and effort. It answers a list of findings.
+3. **collect**: waits for every branch, and puts the reviews in one brief for the consolidation.
+4. **consolidate**: one agent, in one task, merges the findings and grades them. It also runs on
+   the code worker.
+5. **report**: the merged findings in Markdown, beside the structured output: the run's output.
+
+`plan`, `collect` and `report` are executables of the pack's worker, `multi-review-functions`.
+`review` and `consolidate` run m3-factory's `m3_tasks:review_task` on the code worker's queue,
+`m3-code`, with the pack's runners `multi-review` and `multi-review-consolidate`.
+
+### A reviewer
+
+Each reviewer reads the pull request's diff, and the code the diff touches. It changes no file
+and runs nothing of the pull request's: no tests. The instructions, when given, go after the
+pack's own question. It answers:
+
+```json
+{
+  "summary": "...",
+  "findings": [
+    {"finding": 1, "severity": "high", "title": "...", "file": "src/auth.py", "line": 42,
+     "detail": "what is wrong, and why it matters", "fix": "..."}
+  ]
+}
+```
+
+- `finding` numbers the reviewer's findings from 1, in order. The runner numbers them: the
+  agent answers the list alone.
+- `severity` is one of `blocker`, `high`, `medium` and `low`.
+- A reviewer may find nothing: `findings` is then empty.
+
+### The consolidation
+
+The consolidation agent gets the pull request and every reviewer's findings. In one task, it:
+
+1. **Groups** the findings that describe the same problem into one merged finding, `G1`, `G2`,
+   and on. Each reviewer's finding lands in exactly one group. A group may have no finding of
+   some reviewers, since a reviewer may miss a problem.
+2. **Grades** each group by majority vote: the severity that most of its linked findings gave.
+   A tie goes to the more severe.
+3. **Links** each group to its reviewers' findings, with the severity each gave.
+
+It answers, for example:
+
+```json
+{
+  "findings": [
+    {
+      "key": "G1",
+      "title": "Session token compared in variable time",
+      "description": "...",
+      "severity": "blocker",
+      "links": {
+        "reviewer-1": {"finding": 2, "severity": "blocker"},
+        "reviewer-2": {"finding": 2, "severity": "high"},
+        "reviewer-3": {"finding": 1, "severity": "blocker"}
+      }
+    },
+    {
+      "key": "G2",
+      "title": "...",
+      "description": "...",
+      "severity": "medium",
+      "links": {
+        "reviewer-1": {"finding": 1, "severity": "medium"}
+      }
+    }
+  ]
+}
+```
+
+- `links` holds one finding per reviewer at most. A reviewer whose two findings describe the
+  same problem still lands each in one group: the agent keeps them in two groups.
+- The runner checks the answer before it accepts it. Every reviewer's finding is in exactly one
+  group, each link names a real finding with the severity its reviewer gave, and each group's
+  severity is the majority of its links. A wrong answer gets one more question, with what is
+  wrong in it. A second wrong answer fails the task, with the reason.
+- The consolidation runs on Opus 5.5, at medium effort.
+
+## The run's output
+
+`report` returns the run's output:
+
+```json
+{
+  "pull_request": "https://github.com/owner/name/pull/7",
+  "reviewers": {
+    "reviewer-1": {"model": "haiku", "effort": "medium", "findings": 3},
+    "reviewer-2": {"model": "sonnet", "effort": "medium", "findings": 2},
+    "reviewer-3": {"model": "opus", "effort": "medium", "findings": 4}
+  },
+  "consolidated_by": {"model": "opus", "effort": "medium"},
+  "findings": [{"key": "G1", "...": "..."}],
+  "reviews": {"reviewer-1": {"summary": "...", "findings": ["..."]}},
+  "report": "## Multi review of ...\n..."
+}
+```
+
+`findings` is the consolidation's answer, most severe first, and `reviews` keeps each reviewer's
+own findings, so a link can be followed to its finding. `report` is the same in Markdown: each
+group, with a table of its links and where each finding is.
+
+The screen starts the run, and links to it in neorc's UI, where the person reads the output.
+The console offers a screen no way to read a run yet.
+
+## The pack's files
+
+| part | what |
+|---|---|
+| `flows/multi_review.yaml` | the flow |
+| `flows/queues.toml` | the queue `multi-review-functions` |
+| `runners/` | `multi-review` and `multi-review-consolidate`, which `runners.toml` lists |
+| `workers/multi-review-functions/` | the worker of `plan`, `collect` and `report`, `FROM m3-worker-basic` |
+| `ui/` | the screen "Multi review": the form, and a run's merged findings |
+
+## Why it is built this way
+
+- **The briefs.** A flow's inputs are strings, numbers, booleans and datetimes: no lists. A
+  fan-out needs a list, so `plan` makes it from the rows, which the form sends as JSON in one
+  string.
+- **The reviewer's settings travel in `prompt`.** `review_task` takes fixed params, and a
+  reference can't reach into the fan-out's item (`neorc.item.model` is no reference). Each brief
+  is one string of JSON, handed to the runner as `prompt`. The runner reads its model, effort and
+  instructions from it.
+- **Parallel needs more code workers.** neorc's worker runs one task at a time. With one code
+  worker, the branches queue and run one after another. Running them in parallel takes one code
+  worker per reviewer, such as `docker compose up --scale worker=3`, each with its own sandbox.
+- **One failing reviewer fails the run.** A branch that fails fails the fan-out, and the run
+  ends without a consolidation.
+- **The agents** are the code worker's, as in sec-triage: `MULTI_REVIEW_AGENT` names one,
+  `fabric-openshell` by default, or `stand-in-agent`, which answers without a gateway.
+
+## Run it
+
+`examples/extensions` builds and runs every pack in `packs/`. With the real agent, see
+`examples/extensions/README.md`. Then open the screen "Multi review" in the console.

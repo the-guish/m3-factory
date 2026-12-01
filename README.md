@@ -5,31 +5,35 @@ Contributions follow [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## The Compose project of the tests
 
-m3-factory runs in the cloud. `examples/docker/` holds the Compose project of the tests: neorc's
-manager and scheduler, Keycloak, the upload of the flows, the neorc worker and the console. The
-tests start it on one host, and a person starts it the same way. The neorc worker's image starts
-from the worker's, which Compose does not build:
+m3-factory runs in the cloud. `examples/extensions/` holds the Compose project of the tests:
+neorc's manager and scheduler, Keycloak, the upload of the flows, the code worker with the
+extensions' packs, their workers, and the console. The tests start it on one host, and a person
+starts it the same way. Its `build.sh` builds every image first:
 
-    docker build -f components/worker/Dockerfile -t m3-worker .
-    docker compose --project-directory examples/docker --env-file examples/docker/test.env up --build
+    cd examples/extensions
+    ./build.sh
+    docker compose --env-file test.env up
 
-The console serves on http://127.0.0.1:8081. Its "+ Code Task" offers the repositories, their
-branches, the agents and their models of `examples/docker/catalog.toml`, and starts a run of the
-neorc flow `m3_code_task` on the manager. The neorc worker runs the run's one task, and prints
+The console serves on http://127.0.0.1:8081: sign in at the Keycloak of the tests as `ada`, with
+the password `ada`. Its "+ Code Task" offers the repositories, their branches, the agents and
+their models of `examples/extensions/catalog.toml`, and starts a run of the neorc flow
+`m3_code_task` on the manager. The code worker runs the run's one task, and prints
 `task received` with the run's id: the worker there has the stand-in runner.
+`examples/extensions/README.md` adds the real agent.
 
-The console's API starts one the same way:
+A program calls the console's API with a caller's secret, such as the tests' `m3-tests`:
 
+    secret=$(sed -n 's/^M3_CONSOLE_CALLER_M3_TESTS_SECRET=//p' examples/extensions/test.env)
     curl -X POST http://127.0.0.1:8081/api/code-tasks \
-        -H 'Content-Type: application/json' \
-        -d '{"repository": "acme/web", "base_branch": "main", "prompt": "Add a health check.",
+        -H "Authorization: Bearer $secret" -H 'Content-Type: application/json' \
+        -d '{"repository": "example/web", "base_branch": "main", "prompt": "Add a health check.",
              "harness": "nvidia.fabric.claude", "model_provider": "anthropic",
              "model": "claude-opus-5-5", "reasoning_effort": "high", "time_limit_minutes": 60}'
 
 neorc's manager answers on http://127.0.0.1:8420. The scheduler's secret, in
-`examples/docker/test.env`, reads a run:
+`examples/extensions/test.env`, reads a run:
 
-    secret=$(sed -n 's/^NEORC_CALLER_SCHEDULER_SECRET=//p' examples/docker/test.env)
+    secret=$(sed -n 's/^NEORC_CALLER_SCHEDULER_SECRET=//p' examples/extensions/test.env)
     curl http://127.0.0.1:8420/neorc/runs/<run id> -H "Authorization: Bearer $secret"
 
 The console's link "Open the run in neorc" opens the run in neorc's UI. Click "Sign in" there, and

@@ -23,7 +23,7 @@ neorc holds the flows, their runs and the tasks of each run. Its manager and its
 neorc's own documentation says; m3-factory adds its flows, in `components/worker-neorc/flows/`,
 and its worker. m3-factory holds no queue service of its own.
 
-The Compose project of the tests is in `examples/docker/`. The AWS deployment is in
+The Compose project of the tests is in `examples/extensions/`. The AWS deployment is in
 `deploy/aws/`, and [docs/deployment/aws/overview.md](../deployment/aws/overview.md) describes it.
 
 ```
@@ -576,35 +576,40 @@ pyproject.toml  the uv workspace of the Python packages, with uv.lock
 
 ## The Compose project of the tests
 
-`examples/docker/compose.yaml` runs neorc and m3-factory on one host, for `tests/e2e/run.sh` and
-`tests/browser/run.sh`. m3-factory runs in the cloud. The project is no local environment.
+`examples/extensions/compose.yaml` runs neorc and m3-factory on one host, for `tests/e2e/run.sh`,
+`tests/browser/run.sh` and `tests/extensions/run.sh`. m3-factory runs in the cloud. The project
+is no local environment. `examples/extensions/build.sh` builds its images, and
+[extensions.md](extensions.md) describes its packs.
 
 | service | runs |
 |---|---|
 | `neorc-manager` | neorc's manager, on a SQLite file in a volume of its own, at `http://127.0.0.1:8420` |
 | `keycloak` | the identity provider of the tests, with the realm `m3`, at `http://localhost:8080` |
 | `neorc-scheduler` | neorc's scheduler |
-| `flows-upload` | once, as `m3-ci`: declares the queue `m3-code` and uploads the flows |
-| `worker` | the neorc worker, with the `receipt` runner |
-| `console` | the console, with `examples/docker/catalog.toml`, at `http://127.0.0.1:8081` |
+| `flows-upload` | once, as `m3-ci`: declares the queues and uploads m3-factory's flows and the packs' |
+| `worker` | the code worker, with the `receipt` runner and the packs' runners |
+| `ext-<queue>` | each worker of the packs |
+| `console` | the console, with sign-in, the packs' screens and `catalog.toml`, at `http://127.0.0.1:8081` |
+| `shell` | oneberth's shell, over the console and neorc's UI, at `http://127.0.0.1:8000` |
 
 - neorc's processes and m3-factory's share the manager's address and a secret each. The manager
   alone mounts its database.
-- `examples/docker/neorc/` holds the manager's `oneberth.toml` and `roles.toml`. The four callers
-  are neorc's scheduler, `m3-ci`, `m3-worker` and `m3-console`.
-- `examples/docker/test.env` holds the secrets, for the tests on one host alone. Compose hands the
-  worker and the console each its own secret as a file, under `/run/secrets/`.
+- `examples/extensions/neorc/` holds the manager's `oneberth.toml` and `roles.toml`. The callers
+  are neorc's scheduler, `m3-ci`, `m3-worker`, `m3-console`, and one per worker of the packs.
+- `examples/extensions/test.env` holds the secrets, for the tests on one host alone. Compose hands
+  the workers and the console each its own secret as a file, under `/run/secrets/`.
 - The identity provider of `oneberth.toml` is the Keycloak of the tests. Its realm, in
-  `examples/docker/keycloak/realm.json`, holds one person, `ada`, of the group `m3-users`.
+  `examples/extensions/keycloak/realm.json`, holds one person, `ada`, of the group `m3-users`.
 - The role `user` holds the group `m3-users`. `tests/browser/run.sh` signs in to neorc's UI as
-  `ada`, and `tests/e2e/run.sh` runs without Keycloak.
+  `ada`. The tests call the console as its caller `m3-tests`, and `tests/e2e/run.sh` runs
+  without Keycloak.
 - The manager and the browser reach Keycloak at one address. Keycloak shares the manager's
   network, and the manager publishes the port 8080.
 - A sign-in needs the two fixed addresses of `oneberth.toml`. The manager takes the host's port
   8420, and Keycloak the port 8080.
 - A deployment of neorc brings its own identity provider. Keycloak is part of the tests alone.
-- The worker has the `receipt` runner until an OpenShell gateway joins the project.
-- The image `m3-worker-neorc` starts from `m3-worker`, which Compose does not build.
+- The worker has the `receipt` runner. `examples/extensions/agent.yaml` adds the OpenShell
+  gateway, and the real agent.
 
 ## Open
 

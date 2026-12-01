@@ -1,18 +1,21 @@
 #!/bin/sh
-# The journey of the extensions' packs through the images: examples/extensions, with its pack
-# sec-triage. Its build.sh builds every image, as a deployment would, and its compose.yaml runs
-# them: the code worker with sec-triage's runners, the pack's worker, the upload of every flow,
-# and the console with the pack's screen. The runners ask the stand-in agent. Then, through the
+# The journey of the extensions' packs through the images: examples/extensions, with its packs
+# sec-triage and multi-review. Its build.sh builds every image, as a deployment would, and its
+# compose.yaml runs them: the code worker with the packs' runners, the packs' workers, the upload
+# of every flow, and the console with the packs' screens. The runners ask the stand-in agent. Then, through the
 # console's API:
 #
 # - a pull request that touches security is triaged, and reviewed by sec-review-deep, on Fable;
 # - any other is reviewed by sec-review, on Opus;
+# - three reviewers review a pull request in parallel, and their findings merge into groups,
+#   graded by majority vote;
 # - the run's output is the report, which the pack's worker wrote;
 # - a run that the caller starts for a person is that person's at neorc, and in My Runs;
 # - a runner the code worker does not offer fails the task;
 # - the console starts no flow that a screen does not name;
 #
-# and in Chromium, a person triages a pull request on the screen "Security triage". The journey
+# and in Chromium, a person triages a pull request on the screen "Security triage", and edits
+# the reviewers of a multi review on the screen "Multi review". The journey
 # runs without Keycloak.
 #
 #     tests/extensions/run.sh
@@ -261,6 +264,22 @@ case $listed in
 esac
 printf 'the run %s, started by the user %s; GET /api/my-runs: theirs alone, and m3-tests has its own\n' \
     "$theirs" "$person"
+
+step 'three reviewers review a pull request, and one agent merges their findings by majority'
+reviewers='[{\"model\": \"haiku\", \"effort\": \"medium\"}, {\"model\": \"sonnet\", \"effort\": \"medium\"}, {\"model\": \"opus\", \"effort\": \"medium\"}]'
+run=$(started multi_review "$(printf '{"pull_request": "%s", "reviewers": "%s", "instructions": "", "deadline": {"$datetime": "%s"}}' \
+    https://github.com/example/web/pull/9 "$reviewers" "$deadline")")
+answer=$(ended "$run")
+for expected in '"status":"succeeded"' '"reviewer-3":{"model":"opus","effort":"medium","findings":2}' \
+    '"key":"G1","title":"Session token compared in variable time","description":' \
+    '"severity":"blocker","links":{"reviewer-1":{"finding":1,"severity":"high"}' \
+    '"consolidated_by":{"model":"opus","effort":"medium"}'; do
+    case $answer in
+    *"$expected"*) ;;
+    *) fail "the run $run holds no $expected: $answer" ;;
+    esac
+done
+printf 'the run %s succeeded: 3 reviews, G1 a blocker by majority, consolidated by opus\n' "$run"
 
 step "a runner the code worker does not offer fails the task"
 run=$(started sec_triage "$(triage https://github.com/example/web/pull/7 os:system)")

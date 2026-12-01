@@ -180,11 +180,10 @@ def test_the_pack_brings_its_runners_and_the_deployment_s_code_worker_holds_none
 def test_the_compose_file_runs_a_worker_per_queue_on_its_built_image() -> None:
     compose: dict[str, Any] = yaml.safe_load((EXAMPLE / "compose.yaml").read_text())
     services = compose["services"]
-    declared = tomllib.loads((PACK / "flows" / "queues.toml").read_text())["queues"]
-
-    for queue in _queues():
-        assert queue in declared, f"flows/queues.toml declares no queue {queue}"
-        assert (PACK / "workers" / queue / "build.sh").is_file()
+    for pack, queue in _queues():
+        declared = tomllib.loads((pack / "flows" / "queues.toml").read_text())["queues"]
+        assert queue in declared, f"{pack.name}/flows/queues.toml declares no queue {queue}"
+        assert (pack / "workers" / queue / "build.sh").is_file()
         service = services[f"ext-{queue}"]
         assert service["image"] == f"${{M3_IMAGE_PREFIX:-}}m3-ext-{queue}:${{M3_IMAGE_TAG:-latest}}"
         assert service["environment"]["M3_NEORC_QUEUE"] == queue
@@ -194,6 +193,7 @@ def test_the_compose_file_runs_a_worker_per_queue_on_its_built_image() -> None:
     assert worker["image"] == "${M3_IMAGE_PREFIX:-}m3-code-worker:${M3_IMAGE_TAG:-latest}"
     assert "M3_NEORC_QUEUE" not in worker["environment"]  # m3-code, the code tasks'
     assert worker["environment"]["SEC_TRIAGE_AGENT"] == "${M3_EXTENSIONS_AGENT:-stand-in-agent}"
+    assert worker["environment"]["MULTI_REVIEW_AGENT"] == "${M3_EXTENSIONS_AGENT:-stand-in-agent}"
     assert (CODE_WORKER / "build.sh").is_file()
     assert services["console"]["image"] == (
         "${M3_IMAGE_PREFIX:-}m3-console-extensions:${M3_IMAGE_TAG:-latest}"
@@ -210,7 +210,7 @@ def test_each_worker_s_caller_works_its_queue_alone_with_a_secret_of_its_own() -
     compose: dict[str, Any] = yaml.safe_load((EXAMPLE / "compose.yaml").read_text())
     secrets = (EXAMPLE / "test.env").read_text()
 
-    for queue in _queues():
+    for _, queue in _queues():
         caller = f"worker-{queue}"
         variable = oneberth["callers"][caller]["secret_env"]
         assert roles[caller] == {
@@ -228,5 +228,12 @@ def _pack_runners() -> dict[str, str]:
     return runners
 
 
-def _queues() -> list[str]:
-    return sorted(p.name for p in (PACK / "workers").iterdir() if p.is_dir())
+def _queues() -> list[tuple[Path, str]]:
+    """Every worker's queue, with its pack: a worker's folder names its queue."""
+    return sorted(
+        (pack, worker.name)
+        for pack in PACKS.iterdir()
+        if (pack / "workers").is_dir()
+        for worker in (pack / "workers").iterdir()
+        if worker.is_dir()
+    )

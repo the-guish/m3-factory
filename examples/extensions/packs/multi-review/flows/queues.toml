@@ -1,0 +1,5 @@
+# The queues of multi-review's flows. multi-review-functions is a worker queue, served by the
+# pack's worker of the same name (workers/multi-review-functions/). The agents' tasks run on the
+# code worker's queue, m3-code. `neorc flows upload` declares the queues before the flows.
+[queues.multi-review-functions]
+kind = "worker"

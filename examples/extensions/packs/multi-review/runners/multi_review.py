@@ -1,0 +1,308 @@
+"""The runners of the pack multi-review: reviewers of a pull request, and their consolidation.
+
+- ``multi-review``: one reviewer. Its brief, in the task's ``prompt``, names its key, model,
+  effort and the person's instructions. It answers a list of findings, each graded blocker,
+  high, medium or low.
+- ``multi-review-consolidate``: merges every reviewer's findings into groups, G1, G2, ..., and
+  grades each group by its reviewers' majority vote. Its brief, in ``prompt``, holds the reviews.
+
+The flow multi_review hands each runner its brief as one string of JSON: review_task takes fixed
+params, and a reference can't reach into a fan-out's item. Each runner asks the agent that
+MULTI_REVIEW_AGENT names, fabric-openshell by default, one question in a schema. The agent reads
+the pull request's head in a workspace of the code worker, changes no file and runs nothing of
+the pull request's.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections import Counter
+from datetime import datetime
+from typing import Annotated, Any, ClassVar, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
+
+from m3_core import Outcome, Runner, Task
+from m3_worker_neorc import the_runner
+
+AGENT = "MULTI_REVIEW_AGENT"
+"""The variable that names the agent the runners ask: a runner the code worker offers."""
+
+HARNESS = "nvidia.fabric.claude"
+PROVIDER = "anthropic"
+MODELS = {
+    "haiku": "claude-haiku-5-5",
+    "sonnet": "claude-sonnet-5-5",
+    "opus": "claude-opus-5-5",
+    "fable": "claude-fable-5-2",
+}
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+SEVERITIES = ("blocker", "high", "medium", "low")
+"""Most severe first: a tie in a vote goes to the one earlier here."""
+
+CONSOLIDATOR = ("opus", "medium")
+
+Severity = Literal["blocker", "high", "medium", "low"]
+_Text = Annotated[str, Field(min_length=1, max_length=4000)]
+_Title = Annotated[str, Field(min_length=1, max_length=200)]
+
+
+class _Answer(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class Finding(_Answer):
+    severity: Severity
+    title: _Title
+    file: _Text
+    line: Annotated[int, Field(ge=1)] | None
+    detail: _Text
+    """What is wrong, and why it matters."""
+    fix: _Text
+
+
+class Review(_Answer):
+    """One reviewer's answer."""
+
+    summary: _Text
+    findings: Annotated[list[Finding], Field(max_length=50)]
+
+
+class Link(_Answer):
+    finding: Annotated[int, Field(ge=1)]
+    severity: Severity
+
+
+class Group(_Answer):
+    key: Annotated[str, Field(pattern=r"^G[1-9][0-9]*$")]
+    title: _Title
+    description: _Text
+    severity: Severity
+    links: dict[Annotated[str, Field(pattern=r"^reviewer-[1-9][0-9]*$")], Link]
+
+
+class Consolidation(_Answer):
+    """The merged findings."""
+
+    findings: Annotated[list[Group], Field(max_length=200)]
+
+
+REVIEW_QUESTION = """\
+Review this pull request. Read its diff against the base branch, and the code that the changed
+lines touch. Do not change any file, and do not run anything of the pull request's: no tests, no
+scripts.
+
+Report each problem you find: bugs, security issues, data loss, broken behaviour, missing error
+handling, and risky design. Leave out matters of taste. Give each finding its file and line, what
+is wrong and why it matters, and the fix. Grade each finding:
+
+- blocker: must be fixed before the pull request merges;
+- high: should be fixed before it merges;
+- medium: should be fixed soon;
+- low: worth a look.
+
+Report no finding when you find no problem. The summary says in a few sentences what the pull
+request does and how it stands."""
+
+CONSOLIDATE_QUESTION = """\
+Several reviewers reviewed this pull request on their own. Their findings are below, as JSON:
+each reviewer's key, and its findings, numbered from 1. Read the pull request as far as you need
+to judge whether two findings describe the same problem.
+
+Merge the findings into groups. A group is one problem:
+
+1. Put the findings that describe the same problem in one group. Every finding of every reviewer
+   goes in exactly one group: none is left out, and none is in two groups. A group links one
+   finding of a reviewer at most: when a reviewer reports one problem twice, its two findings go
+   in two groups. A reviewer may have missed a problem, so a group may link no finding of some
+   reviewers.
+2. Key the groups G1, G2, and on, most severe first.
+3. Give each group a title, and a description of the problem that draws on every linked finding.
+4. Under links, name each linked finding by its reviewer's key and its number, with the severity
+   that the reviewer gave it.
+5. Grade each group by majority vote: the severity that most of its linked findings gave. On a
+   tie, the more severe one wins: blocker, then high, then medium, then low.
+
+The reviews:"""
+
+
+def majority(severities: list[str]) -> str:
+    """The severity most of these gave; a tie goes to the more severe."""
+    counts = Counter(severities)
+    return min(counts, key=lambda s: (-counts[s], SEVERITIES.index(s)))
+
+
+def problems_of(
+    consolidation: Consolidation, reviews: dict[str, list[dict[str, Any]]]
+) -> list[str]:
+    """What the consolidation gets wrong about these reviews, by reviewer's key: none if right."""
+    problems: list[str] = []
+    keys = [group.key for group in consolidation.findings]
+    for key, count in Counter(keys).items():
+        if count > 1:
+            problems.append(f"the key {key} names {count} groups")
+    placed: Counter[tuple[str, int]] = Counter()
+    for group in consolidation.findings:
+        for reviewer, link in group.links.items():
+            findings = reviews.get(reviewer)
+            if findings is None:
+                problems.append(f"{group.key} links {reviewer}, which is no reviewer")
+                continue
+            if not 1 <= link.finding <= len(findings):
+                problems.append(
+                    f"{group.key} links {reviewer}'s finding {link.finding}, which it has not"
+                )
+                continue
+            placed[(reviewer, link.finding)] += 1
+            given = findings[link.finding - 1]["severity"]
+            if link.severity != given:
+                problems.append(
+                    f"{group.key} gives {reviewer}'s finding {link.finding} the severity "
+                    f"{link.severity}, and the reviewer gave {given}"
+                )
+        if not group.links:
+            problems.append(f"{group.key} links no finding")
+        elif group.severity != (
+            voted := majority([link.severity for link in group.links.values()])
+        ):
+            problems.append(f"{group.key} is {group.severity}, and its links' majority is {voted}")
+    for reviewer, findings in reviews.items():
+        for number in range(1, len(findings) + 1):
+            count = placed[(reviewer, number)]
+            if count == 0:
+                problems.append(f"{reviewer}'s finding {number} is in no group")
+            elif count > 1:
+                problems.append(f"{reviewer}'s finding {number} is in {count} groups")
+    return problems
+
+
+def _brief(task: Task) -> dict[str, Any]:
+    inputs = task.inputs if isinstance(task.inputs, dict) else {}
+    try:
+        brief = json.loads(str(inputs.get("prompt") or ""))
+    except json.JSONDecodeError as error:
+        raise ValueError(f"prompt: expected the brief, as JSON: {error}") from None
+    if not isinstance(brief, dict):
+        raise ValueError("prompt: expected the brief, a JSON object")
+    return brief
+
+
+def _pull_request(task: Task) -> str:
+    inputs = task.inputs if isinstance(task.inputs, dict) else {}
+    pull_request = inputs.get("pull_request")
+    if not isinstance(pull_request, str):
+        raise ValueError("pull_request: expected the link of a pull request")
+    return pull_request
+
+
+class _Asks(Runner):
+    """Asks a code agent one question about a pull request, for an answer in a schema."""
+
+    answer: ClassVar[type[_Answer]]
+
+    async def ask(
+        self, task: Task, deadline: datetime, question: str, model: str, effort: str
+    ) -> _Answer | Outcome:
+        asked: dict[str, Any] = {
+            "kind": "review",
+            "pull_request": _pull_request(task),
+            "prompt": question,
+            "answer_schema": self.answer.model_json_schema(),
+            "harness": {"adapter_id": HARNESS, "settings": {"reasoning_effort": effort}},
+            "model": {"provider": PROVIDER, "model": MODELS[model]},
+        }
+        agent = await the_runner(os.environ.get(AGENT) or "fabric-openshell")
+        outcome = await agent.run(Task(id=task.id, inputs=asked, deadline=task.deadline), deadline)
+        if outcome.error is not None:
+            return outcome
+        response = outcome.result.get("response") if isinstance(outcome.result, dict) else None
+        try:
+            return self.answer.model_validate(response)
+        except ValidationError as error:
+            return Outcome(error=f"the agent's answer does not fit: {error}")
+
+
+class MultiReview(_Asks):
+    """``multi-review``: one reviewer of the pull request, on its brief's model and effort."""
+
+    answer = Review
+
+    async def run(self, task: Task, deadline: datetime) -> Outcome:
+        try:
+            brief = _brief(task)
+            key, model, effort = brief["key"], brief["model"], brief["effort"]
+            if model not in MODELS or effort not in EFFORTS:
+                raise ValueError(f"{key}: no model {model!r} at effort {effort!r}")
+        except (ValueError, KeyError) as error:
+            return Outcome(error=f"the reviewer's brief: {error}")
+        question = REVIEW_QUESTION
+        if instructions := str(brief.get("instructions") or "").strip():
+            question += f"\n\nThe person who asked for this review adds:\n\n{instructions}"
+        answer = await self.ask(task, deadline, question, model, effort)
+        if isinstance(answer, Outcome):
+            return answer
+        assert isinstance(answer, Review)
+        findings: list[JsonValue] = [
+            {"finding": number, **finding.model_dump(mode="json")}
+            for number, finding in enumerate(answer.findings, start=1)
+        ]
+        return Outcome(
+            result={
+                "reviewer": key,
+                "model": model,
+                "effort": effort,
+                "summary": answer.summary,
+                "findings": findings,
+            }
+        )
+
+
+class MultiReviewConsolidate(_Asks):
+    """``multi-review-consolidate``: the reviewers' findings, merged and graded by majority."""
+
+    answer = Consolidation
+
+    async def run(self, task: Task, deadline: datetime) -> Outcome:
+        try:
+            reviews = {
+                str(review["reviewer"]): list(review["findings"])
+                for review in _brief(task)["reviews"]
+            }
+        except (ValueError, KeyError, TypeError) as error:
+            return Outcome(error=f"the consolidation's brief: {error}")
+        shown = [
+            {
+                "reviewer": reviewer,
+                "findings": [
+                    {k: f[k] for k in ("finding", "severity", "title", "file", "line", "detail")}
+                    for f in findings
+                ],
+            }
+            for reviewer, findings in reviews.items()
+        ]
+        question = f"{CONSOLIDATE_QUESTION}\n\n```json\n{json.dumps(shown, indent=2)}\n```"
+        model, effort = CONSOLIDATOR
+        answer = await self.ask(task, deadline, question, model, effort)
+        if isinstance(answer, Outcome):
+            return answer
+        assert isinstance(answer, Consolidation)
+        # A wrong answer gets one more question, with what is wrong in it.
+        if problems := problems_of(answer, reviews):
+            again = (
+                f"{question}\n\nA previous answer got this wrong, fix every point:\n\n"
+                + "\n".join(f"- {problem}" for problem in problems)
+            )
+            answer = await self.ask(task, deadline, again, model, effort)
+            if isinstance(answer, Outcome):
+                return answer
+            assert isinstance(answer, Consolidation)
+            if problems := problems_of(answer, reviews):
+                return Outcome(error="the consolidation is wrong: " + "; ".join(problems))
+        return Outcome(
+            result={
+                "model": model,
+                "effort": effort,
+                "findings": [group.model_dump(mode="json") for group in answer.findings],
+            }
+        )

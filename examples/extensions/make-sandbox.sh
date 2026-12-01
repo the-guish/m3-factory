@@ -10,7 +10,7 @@
 #     M3_REPOSITORIES     the repositories that the sandbox keeps a clone of, split by commas,
 #                         such as owner/name,owner/other; the script needs one at least
 #     M3_SANDBOX_IMAGE    an image built already, in place of m3-sandbox
-#     M3_GATEWAY_PORT     the gateway's port, 17670 by default, as in compose.yaml
+#     M3_GATEWAY_PORT     the gateway's port, 17670 by default, as in agent.yaml
 set -eu
 
 cd "$(dirname "$0")"

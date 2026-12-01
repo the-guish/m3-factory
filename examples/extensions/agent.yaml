@@ -1,12 +1,18 @@
-# The real agent on top of compose.yaml: sec-triage's runners ask Claude in the code worker's
-# OpenShell sandbox, and "+ Code Task" runs there. The gateway and its providers are
-# examples/docker's, from its agent.yaml, with its sandbox and the worker's settings:
+# The real agent on top of compose.yaml: the packs' runners ask Claude in the code worker's
+# OpenShell sandbox, and "+ Code Task" runs there.
 #
-#     (cd ../docker && M3_REPOSITORIES=owner/name ./make-sandbox.sh)
-#     docker compose -f compose.yaml -f agent.yaml --env-file test.env --env-file ../docker/.env up
+#     M3_REPOSITORIES=owner/name ./make-sandbox.sh
+#     docker compose -f compose.yaml -f agent.yaml --env-file test.env --env-file .env up
 #
-# ../docker/.env holds GITHUB_TOKEN and CLAUDE_CODE_OAUTH_TOKEN, as ../docker/agent.yaml says.
-# M3_REPOSITORIES names the repositories of the pull requests to triage.
+# M3_REPOSITORIES names the repositories of the pull requests to triage and of the code tasks.
+# .env, which git ignores, holds two tokens:
+#
+#     GITHUB_TOKEN=...              pushes to the repositories and opens pull requests
+#     CLAUDE_CODE_OAUTH_TOKEN=...   a Claude subscription, from `claude setup-token`
+#
+# Only the gateway holds them. openshell-setup gives each to the gateway as a provider, and the
+# sandbox holds placeholders. The gateway swaps a placeholder for its token on the way to
+# GitHub or Anthropic alone: the agent and the worker never see a token.
 
 services:
   worker:
@@ -17,26 +23,68 @@ services:
     environment:
       M3_RUNNER: fabric-openshell
       SEC_TRIAGE_AGENT: fabric-openshell
+      MULTI_REVIEW_AGENT: fabric-openshell
       M3_FABRIC_OPENSHELL_SETTINGS_FILE: /etc/m3/worker/settings.toml
     volumes:
-      # ../docker/make-sandbox.sh writes the settings.
-      - ../docker/worker:/etc/m3/worker:ro
-      - ../docker/openshell/sandbox-policy.yaml:/etc/m3/openshell/sandbox-policy.yaml:ro
+      # make-sandbox.sh writes the settings.
+      - ./worker:/etc/m3/worker:ro
+      - ./openshell/sandbox-policy.yaml:/etc/m3/openshell/sandbox-policy.yaml:ro
 
+  console:
+    environment:
+      # "+ Code Task" lists the repositories that the token pushes to, in place of catalog.toml's.
+      M3_FACTORY_CONSOLE_GITHUB_TOKEN: ${GITHUB_TOKEN:?pass --env-file .env, with GITHUB_TOKEN}
+
+  # The gateway's keys, made once in its volume: they sign the token of each sandbox.
   openshell-keys:
-    extends:
-      file: ../docker/agent.yaml
-      service: openshell-keys
+    image: ghcr.io/nvidia/openshell/gateway:0.1.2
+    user: "0"
+    command: ["generate-certs", "--output-dir", "/var/lib/openshell/tls"]
+    volumes:
+      - openshell:/var/lib/openshell
 
+  # The OpenShell gateway, with its `docker` compute driver: a sandbox is a container of this
+  # host. The Docker socket gives the gateway root on the host.
   openshell-gateway:
-    extends:
-      file: ../docker/agent.yaml
-      service: openshell-gateway
+    image: ghcr.io/nvidia/openshell/gateway:0.1.2
+    depends_on:
+      openshell-keys:
+        condition: service_completed_successfully
+    user: "0"
+    # The image's own command names a port, which goes over the configuration's.
+    command: ["--bind-address", "0.0.0.0", "--port", "17670"]
+    environment:
+      OPENSHELL_GATEWAY_CONFIG: /etc/openshell/gateway.toml
+      OPENSHELL_DB_URL: sqlite:/var/lib/openshell/gateway.db?mode=rwc
+      OPENSHELL_LOCAL_TLS_DIR: /var/lib/openshell/tls
+      XDG_DATA_HOME: /var/lib/openshell
+      XDG_STATE_HOME: /var/lib/openshell/state
+      HOME: /var/lib/openshell
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - openshell:/var/lib/openshell
+      - ./openshell/gateway.toml:/etc/openshell/gateway.toml:ro
+    ports:
+      # A sandbox's supervisor runs on the host's network, and calls the gateway on this port
+      # of the host's loopback. So the port is the same on both sides.
+      - "127.0.0.1:17670:17670"
 
+  # Imports the two provider profiles, and makes the providers of the tokens of .env.
   openshell-setup:
-    extends:
-      file: ../docker/agent.yaml
-      service: openshell-setup
+    image: m3-openshell-cli
+    build:
+      context: ./openshell
+      dockerfile: cli.Dockerfile
+    depends_on:
+      - openshell-gateway
+    environment:
+      M3_GATEWAY_URL: http://openshell-gateway:17670
+      M3_PROFILES: /etc/m3/openshell
+      GITHUB_TOKEN: ${GITHUB_TOKEN:?pass --env-file .env, with GITHUB_TOKEN}
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?pass --env-file .env, with CLAUDE_CODE_OAUTH_TOKEN}
+    volumes:
+      - ./openshell/github.yaml:/etc/m3/openshell/github.yaml:ro
+      - ./openshell/claude.yaml:/etc/m3/openshell/claude.yaml:ro
 
 volumes:
   openshell:

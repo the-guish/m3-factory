@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+"""The task collect of the flow multi_review: every review, as the consolidation's brief.
+
+Standard input: {"reviews": <the list of the fan-out's reviews, by branch>}. Standard output:
+one string of JSON, {"reviews": [{"reviewer": "reviewer-1", "findings": [...]}, ...]}, which
+the task consolidate hands its runner as its prompt.
+"""
+
+import json
+import sys
+
+reviews = json.load(sys.stdin).get("reviews")
+if not isinstance(reviews, list) or not all(isinstance(r, dict) for r in reviews):
+    print("reviews: expected the list of the reviews", file=sys.stderr)
+    sys.exit(1)
+brief = {"reviews": [{"reviewer": r["reviewer"], "findings": r["findings"]} for r in reviews]}
+json.dump(json.dumps(brief, ensure_ascii=False), sys.stdout)

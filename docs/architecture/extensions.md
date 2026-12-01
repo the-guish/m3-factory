@@ -338,7 +338,7 @@ builds nothing**: it runs the images that `build.sh` built, under the names of t
     ./build.sh
     docker compose --env-file test.env up
 
-The folder holds all it runs, copied from `examples/docker` where they are the same:
+The folder holds all it runs, and is the Compose project of the tests too:
 
 | file | holds |
 |---|---|
@@ -353,8 +353,8 @@ A worker of your own takes four lines in three files: its service in `compose.ya
 
 The code worker there has the stand-in runner `receipt` as its default, and sec-triage's runners
 ask the stand-in agent. `examples/extensions/agent.yaml`, on top of the Compose file, names the
-real agent for both. It takes `examples/docker`'s gateway, sandbox and worker's settings, with the
-pull requests' repositories in them.
+real agent for both, with its OpenShell gateway, the sandbox of `make-sandbox.sh` and the worker's
+settings, with the pull requests' repositories in them.
 
 ## A deployment
 
