@@ -2,11 +2,11 @@
 
 The person starts a code task on the "+ Code Task" screen, from the console's lists, and the
 neorc worker runs it. The person finds the run in My Runs, opens it in neorc's UI from there, and
-signs in at the Keycloak of the tests as ada. tests/browser/run.sh starts the Compose project,
-and runs this file with the console's address, and the manager's address and a secret that reads
-runs:
+signs in at the Keycloak of the tests as ada. tests/browser/run.sh starts the Compose project of
+examples/extensions, and runs this file with the console's address, the secret of the console's
+caller m3-tests, and the manager's address and a secret that reads runs:
 
-    M3_NEORC_URL=http://127.0.0.1:8420 M3_NEORC_TOKEN=... \
+    M3_NEORC_URL=http://127.0.0.1:8420 M3_NEORC_TOKEN=... M3_CONSOLE_CALLER_SECRET=... \
         uv run pytest tests/browser/browser_journey.py --base-url http://127.0.0.1:28081
 
 The file's name keeps it out of `uv run pytest`, which has no console and no browser.
@@ -21,12 +21,26 @@ import time
 import urllib.request
 from typing import Any
 
-from playwright.sync_api import ConsoleMessage, Page, Route, expect
+import pytest
+from playwright.sync_api import BrowserContext, ConsoleMessage, Page, Route, expect
 
 RUN_ID = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 
 # A worker takes a task within a second or two, and the scheduler ends the run.
 RUN_TIMEOUT = 60.0
+
+
+@pytest.fixture
+def context(context: BrowserContext, base_url: str) -> BrowserContext:
+    """The console's requests carry the secret of its caller m3-tests: nobody signs in to the
+    console here. Its address alone gets the secret, so neorc's UI signs ada in at Keycloak."""
+    secret = os.environ["M3_CONSOLE_CALLER_SECRET"]
+
+    def as_the_caller(route: Route) -> None:
+        route.continue_(headers={**route.request.headers, "authorization": f"Bearer {secret}"})
+
+    context.route(f"{base_url}/**", as_the_caller)
+    return context
 
 
 def test_a_person_starts_a_code_task_and_the_worker_runs_it(page: Page) -> None:
@@ -37,7 +51,7 @@ def test_a_person_starts_a_code_task_and_the_worker_runs_it(page: Page) -> None:
 
     page.goto("/")
     page.get_by_role("link", name="+ Code Task").click()
-    page.get_by_label("Repository").select_option("acme/web")
+    page.get_by_label("Repository").select_option("example/web")
     page.get_by_label("Starting branch").select_option("release/1.x")
     page.get_by_label("Task description").fill("Add a health endpoint at /healthz, with a test.")
     page.get_by_label("Agent").select_option("nvidia.fabric.claude")
@@ -63,15 +77,15 @@ def test_a_person_starts_a_code_task_and_the_worker_runs_it(page: Page) -> None:
     assert run["inputs"]["model"] == "claude-sonnet-5-5"
     assert run["output"] == "received"
 
-    # My Runs lists the run as neorc records it. Nobody signs in to this console, so its caller
-    # at neorc started the run.
+    # My Runs lists the run as neorc records it. The caller m3-tests calls for no person, so the
+    # console's caller at neorc started the run.
     assert run["started_by"] == {"kind": "service", "id": "m3-console", "name": "m3-console"}
     started.get_by_role("link", name="See My Runs").click()
     expect(page).to_have_url(re.compile(r"/ui/#/my-runs$"))
     expect(page.locator("#my-runs-whose")).to_contain_text("started as m3-console")
     mine = page.get_by_test_id("my-runs").locator(f'tr[data-run-id="{run_id}"]')
     expect(mine).to_contain_text("m3_code_task")
-    expect(mine).to_contain_text("acme/web Add a health endpoint at /healthz, with a test.")
+    expect(mine).to_contain_text("example/web Add a health endpoint at /healthz, with a test.")
     expect(mine.locator(".badge")).to_have_text("succeeded")
     assert errors == []
 
@@ -99,7 +113,7 @@ def test_an_agent_without_efforts_offers_none(page: Page) -> None:
 
 def test_the_branches_are_the_repository_s(page: Page) -> None:
     page.goto("/ui/#/code-task")
-    page.get_by_label("Repository").select_option("acme/payments")
+    page.get_by_label("Repository").select_option("example/payments")
 
     branches = page.get_by_label("Starting branch").locator("option").all_inner_texts()
     assert branches == ["main", "develop"]

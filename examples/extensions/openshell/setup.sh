@@ -9,8 +9,8 @@
 #     CLAUDE_CODE_OAUTH_TOKEN  the Claude subscription's OAuth token
 set -eu
 
-: "${GITHUB_TOKEN:?set GITHUB_TOKEN in examples/docker/.env}"
-: "${CLAUDE_CODE_OAUTH_TOKEN:?set CLAUDE_CODE_OAUTH_TOKEN in examples/docker/.env}"
+: "${GITHUB_TOKEN:?set GITHUB_TOKEN in examples/extensions/.env}"
+: "${CLAUDE_CODE_OAUTH_TOKEN:?set CLAUDE_CODE_OAUTH_TOKEN in examples/extensions/.env}"
 
 openshell() {
     command openshell --gateway-endpoint "$M3_GATEWAY_URL" "$@"

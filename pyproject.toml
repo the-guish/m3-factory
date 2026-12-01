@@ -64,9 +64,10 @@ files = [
     "components/worker-neorc/neorc-code",
     "examples/extensions/code-worker/runners",
     "examples/extensions/packs/sec-triage/runners",
+    "examples/extensions/packs/multi-review/runners",
     "tests",
 ]
-mypy_path = "tests/support"
+mypy_path = "tests/support:examples/extensions/packs/multi-review/runners"
 # The adapter loader takes a port, and a port is an abstract class.
 disable_error_code = ["type-abstract"]
 

@@ -1,0 +1,5 @@
+# The runners that multi-review brings to the code worker, beside the built-in ones and the
+# deployment's own. Each is name = "module:attribute", a module of this folder.
+[runners]
+multi-review = "multi_review:MultiReview"
+multi-review-consolidate = "multi_review:MultiReviewConsolidate"

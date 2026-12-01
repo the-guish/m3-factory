@@ -49,8 +49,8 @@ build 'm3-factory: m3-worker-neorc' -f "$m3/components/worker-neorc/Dockerfile" 
     -t m3-worker-neorc "$m3"
 build 'm3-factory: m3-worker-basic' -f "$m3/components/worker-basic/Dockerfile" \
     -t m3-worker-basic "$m3"
-build 'neorc, for the local Compose project' -f "$m3/examples/docker/neorc/Dockerfile" \
-    -t m3-neorc "$m3"
+build 'neorc, for the local Compose project' -f "$here/neorc/Dockerfile" \
+    -t m3-neorc "$here/neorc"
 
 printf "== the deployment's code worker: m3-code-worker-own\n"
 IMAGE=m3-code-worker-own sh "$here/code-worker/build.sh"

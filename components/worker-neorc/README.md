@@ -98,7 +98,7 @@ Build the worker's images from the repository's root:
     docker build -f components/worker/Dockerfile -t m3-worker .
     docker build -f components/worker-neorc/Dockerfile -t m3-worker-neorc .
 
-The Compose project of the tests does all of it on one host (examples/docker/compose.yaml).
+The Compose project of the tests does all of it on one host (examples/extensions/compose.yaml).
 
 ## Try it without a deployment
 

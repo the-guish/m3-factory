@@ -1,8 +1,8 @@
 # neorc's manager and scheduler, for the Compose project of the tests: neorc publishes no image,
 # so this one builds neorc from the commit that the root pyproject.toml pins. It names no cloud.
-# Build it from the repository's root:
+# build.sh builds it:
 #
-#     docker build -f examples/docker/neorc/Dockerfile -t m3-neorc .
+#     docker build -f neorc/Dockerfile -t m3-neorc neorc
 #
 # A deployment runs neorc as neorc's own documentation says. m3-factory adds its flows
 # (components/worker-neorc/flows/) and its worker (components/worker-neorc/).

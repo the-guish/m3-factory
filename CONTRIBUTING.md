@@ -56,9 +56,9 @@ The Python packages share one uv workspace, on Python 3.12.
   `m3_code_task` on neorc's in-memory cluster. `uv sync` builds neorc from the commit that the
   root `pyproject.toml` pins, with git.
 - `tests/e2e/run.sh` builds the images and starts a code task through the Compose project of the
-  tests: the console, neorc's manager and scheduler, the upload of the flows, and the neorc
-  worker. A change to a Dockerfile, to `examples/docker/`, to a flow or to an endpoint runs it
-  before it is done.
+  tests, `examples/extensions/`: the console, neorc's manager and scheduler, the upload of the
+  flows, and the code worker. A change to a Dockerfile, to `examples/extensions/`, to a flow or to
+  an endpoint runs it before it is done.
 - `tests/proxy/run.sh` builds the images of `cred-proxy` and `cred-authz`, and sends a task's
   requests through them to a stand-in for Anthropic, OpenAI, GitHub and the tools server. A
   change to either component runs it before it is done.

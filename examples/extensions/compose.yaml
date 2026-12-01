@@ -50,6 +50,7 @@ services:
       NEORC_CALLER_M3_WORKER_SECRET: ${NEORC_CALLER_M3_WORKER_SECRET:?pass --env-file test.env}
       NEORC_CALLER_M3_CONSOLE_SECRET: ${NEORC_CALLER_M3_CONSOLE_SECRET:?pass --env-file test.env}
       NEORC_CALLER_WORKER_SEC_TRIAGE_FUNCTIONS_SECRET: ${NEORC_CALLER_WORKER_SEC_TRIAGE_FUNCTIONS_SECRET:?pass --env-file test.env}
+      NEORC_CALLER_WORKER_MULTI_REVIEW_FUNCTIONS_SECRET: ${NEORC_CALLER_WORKER_MULTI_REVIEW_FUNCTIONS_SECRET:?pass --env-file test.env}
     volumes:
       - neorc-manager:/data
       - ./neorc:/etc/neorc:ro
@@ -122,7 +123,7 @@ services:
   # deployment's own of code-worker/, and every pack's runners/. "+ Code Task" runs on the
   # default, M3_RUNNER: the stand-in receipt here. sec-triage's runners ask the deployment's
   # stand-in agent here. agent.yaml, on top of this file, names the real agent for both, with
-  # examples/docker's gateway, sandbox and settings.
+  # its OpenShell gateway, sandbox and settings.
   worker:
     <<: *built
     image: ${M3_IMAGE_PREFIX:-}m3-code-worker:${M3_IMAGE_TAG:-latest}
@@ -134,6 +135,7 @@ services:
       M3_NEORC_TOKEN_FILE: /run/secrets/neorc-worker
       M3_RUNNER: ${M3_EXTENSIONS_RUNNER:-receipt}
       SEC_TRIAGE_AGENT: ${M3_EXTENSIONS_AGENT:-stand-in-agent}
+      MULTI_REVIEW_AGENT: ${M3_EXTENSIONS_AGENT:-stand-in-agent}
     secrets:
       - neorc-worker
 
@@ -151,6 +153,22 @@ services:
       M3_NEORC_TOKEN_FILE: /run/secrets/worker-sec-triage-functions
     secrets:
       - worker-sec-triage-functions
+
+  # multi-review's worker without an agent: the executables of
+  # packs/multi-review/workers/multi-review-functions/, which plan the reviewers, collect their
+  # reviews and write the report.
+  ext-multi-review-functions:
+    <<: *built
+    image: ${M3_IMAGE_PREFIX:-}m3-ext-multi-review-functions:${M3_IMAGE_TAG:-latest}
+    depends_on:
+      flows-upload:
+        condition: service_completed_successfully
+    environment:
+      <<: *neorc-client
+      M3_NEORC_QUEUE: multi-review-functions
+      M3_NEORC_TOKEN_FILE: /run/secrets/worker-multi-review-functions
+    secrets:
+      - worker-multi-review-functions
 
   # The console, with every pack's screens compiled in.
   console:
@@ -203,6 +221,8 @@ secrets:
     environment: NEORC_CALLER_M3_CONSOLE_SECRET
   worker-sec-triage-functions:
     environment: NEORC_CALLER_WORKER_SEC_TRIAGE_FUNCTIONS_SECRET
+  worker-multi-review-functions:
+    environment: NEORC_CALLER_WORKER_MULTI_REVIEW_FUNCTIONS_SECRET
 
 volumes:
   neorc-manager:

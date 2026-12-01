@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""The task report of the flow multi_review: the merged findings and the reviews, as one report.
+
+Standard input: {"pull_request": <link>, "reviews": <the list of the reviews>, "consolidation":
+<the consolidation's answer>}. Standard output: the run's output, one JSON object: the
+reviewers, the merged findings, each reviewer's own findings, and the report in Markdown under
+"report", which a person reads in neorc's UI.
+"""
+
+import json
+import sys
+
+ICONS = {"blocker": "🔴", "high": "🟠", "medium": "🟡", "low": "⚪"}
+ORDER = list(ICONS)
+
+given = json.load(sys.stdin)
+pull_request, reviews, consolidation = (
+    given["pull_request"], given["reviews"], given["consolidation"]
+)
+groups = sorted(consolidation["findings"], key=lambda g: ORDER.index(g["severity"]))
+by_reviewer = {r["reviewer"]: r for r in reviews}
+counts = {s: sum(1 for g in groups if g["severity"] == s) for s in ORDER}
+
+lines = [
+    f"## Multi review of {pull_request}",
+    "",
+    " · ".join(f"{ICONS[s]} {counts[s]} {s}" for s in ORDER),
+    "",
+    "| reviewer | model | effort | findings |",
+    "|---|---|---|---|",
+    *(f"| {r['reviewer']} | {r['model']} | {r['effort']} | {len(r['findings'])} |" for r in reviews),
+    f"| consolidation | {consolidation['model']} | {consolidation['effort']} | {len(groups)} groups |",
+]
+for group in groups:
+    lines += ["", f"### {group['key']} {ICONS[group['severity']]} {group['title']}",
+              f"{group['severity']}, by majority vote", "", group["description"], "",
+              "| reviewer | finding | severity | where |", "|---|---|---|---|"]
+    for reviewer, link in sorted(group["links"].items()):
+        finding = by_reviewer[reviewer]["findings"][link["finding"] - 1]
+        where = finding["file"] + (f":{finding['line']}" if finding.get("line") else "")
+        lines.append(f"| {reviewer} | {link['finding']}: {finding['title']} | {link['severity']} | `{where}` |")
+missed = [r["reviewer"] for r in reviews if not r["findings"]]
+if missed:
+    lines += ["", "Found nothing: " + ", ".join(missed) + "."]
+
+json.dump(
+    {
+        "pull_request": pull_request,
+        "reviewers": {
+            r["reviewer"]: {"model": r["model"], "effort": r["effort"], "findings": len(r["findings"])}
+            for r in reviews
+        },
+        "consolidated_by": {"model": consolidation["model"], "effort": consolidation["effort"]},
+        "findings": groups,
+        "reviews": {r["reviewer"]: {"summary": r["summary"], "findings": r["findings"]} for r in reviews},
+        "report": "\n".join(lines) + "\n",
+    },
+    sys.stdout,
+    ensure_ascii=False,
+)

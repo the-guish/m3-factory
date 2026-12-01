@@ -2,14 +2,23 @@
 
 A runner of the deployment's own, in its code worker for every pack: an example of what
 code-worker/ adds. It reads the question's schema, as an agent would, and answers in it: here,
-sec-triage's schemas. A pull request of an odd number touches authentication, and its review
-blocks; one of an even number touches nothing, and its review finds no issue.
-SEC_TRIAGE_AGENT=fabric-openshell asks the real agent instead.
+sec-triage's schemas and multi-review's.
+
+- sec-triage: a pull request of an odd number touches authentication, and its review blocks; one
+  of an even number touches nothing, and its review finds no issue.
+- multi-review: every reviewer finds the session token compared in variable time, Haiku as high
+  and the others as blocker; Sonnet and Opus also find a missing test. The consolidation groups
+  the findings by title, and grades each group by majority vote.
+
+SEC_TRIAGE_AGENT=fabric-openshell and MULTI_REVIEW_AGENT=fabric-openshell ask the real agent
+instead.
 """
 
 from __future__ import annotations
 
+import json
 import re
+from collections import Counter
 from datetime import datetime
 from typing import Any
 
@@ -23,7 +32,14 @@ class StandInAgent(Runner):
         number = re.search(r"/pull/(\d+)", str(inputs.get("pull_request", "")))
         risky = bool(number) and int(number.group(1)) % 2 == 1 if number else False
         answer: dict[str, Any]
-        if "touches_security" in schema.get("properties", {}):
+        properties = set(schema.get("properties", {}))
+        if properties == {"summary", "findings"}:
+            model = str((inputs.get("model") or {}).get("model", ""))
+            return Outcome(result={"response": _review(model), "usage": None})
+        if properties == {"findings"}:
+            reviews = _reviews_in(str(inputs.get("prompt", "")))
+            return Outcome(result={"response": _consolidation(reviews), "usage": None})
+        if "touches_security" in properties:
             answer = {
                 "touches_security": risky,
                 "areas": ["authentication", "sessions_and_tokens"] if risky else [],
@@ -57,3 +73,61 @@ class StandInAgent(Runner):
                 "findings": [],
             }
         return Outcome(result={"response": answer, "usage": None})
+
+
+SEVERITIES = ("blocker", "high", "medium", "low")
+
+
+def _review(model: str) -> dict[str, Any]:
+    """A multi-review reviewer's answer, by its model."""
+    findings: list[dict[str, Any]] = [
+        {
+            "severity": "high" if "haiku" in model else "blocker",
+            "title": "Session token compared in variable time",
+            "file": "app/auth/session.py",
+            "line": 42,
+            "detail": "An attacker who can time requests recovers a valid token byte by byte.",
+            "fix": "Compare with hmac.compare_digest.",
+        }
+    ]
+    if "haiku" not in model:
+        findings.append(
+            {
+                "severity": "low" if "sonnet" in model else "medium",
+                "title": "No test for an expired session",
+                "file": "tests/test_session.py",
+                "line": None,
+                "detail": "Nothing checks that an expired session is refused.",
+                "fix": "Add a test that signs in with an expired session.",
+            }
+        )
+    return {"summary": f"A stand-in review, as {model or 'no model'}.", "findings": findings}
+
+
+def _reviews_in(prompt: str) -> list[dict[str, Any]]:
+    """The reviews that multi-review-consolidate's question holds, in its last JSON block."""
+    blocks = re.findall(r"```json\n(.*?)\n```", prompt, re.DOTALL)
+    found = json.loads(blocks[-1]) if blocks else []
+    return found if isinstance(found, list) else []
+
+
+def _consolidation(reviews: list[dict[str, Any]]) -> dict[str, Any]:
+    """The reviews' findings, grouped by title, each group graded by majority vote."""
+    groups: dict[str, dict[str, Any]] = {}
+    for review in reviews:
+        for finding in review["findings"]:
+            group = groups.setdefault(
+                finding["title"],
+                {"title": finding["title"], "description": finding["detail"], "links": {}},
+            )
+            group["links"][review["reviewer"]] = {
+                "finding": finding["finding"],
+                "severity": finding["severity"],
+            }
+    merged = []
+    for group in groups.values():
+        votes = Counter(link["severity"] for link in group["links"].values())
+        group["severity"] = min(votes, key=lambda s: (-votes[s], SEVERITIES.index(s)))
+        merged.append(group)
+    merged.sort(key=lambda g: SEVERITIES.index(g["severity"]))
+    return {"findings": [{"key": f"G{i}", **g} for i, g in enumerate(merged, start=1)]}

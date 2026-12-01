@@ -2,9 +2,10 @@
 # The journey of a code task through the images: a person starts one with the console's
 # "+ Code Task", the console starts a run of the neorc flow m3_code_task on neorc's manager,
 # and the neorc worker runs the run's one task. My Runs then lists the run. It runs the Compose
-# project of the tests: neorc's manager and scheduler, the upload of the flows, the neorc worker
-# with the receipt runner, and the console. The journey runs without Keycloak: neorc's callers
-# need no identity provider.
+# project of examples/extensions, as its build.sh builds it: neorc's manager and scheduler, the
+# upload of the flows, the code worker with the receipt runner, and the console. The journey
+# runs without Keycloak: it calls the console as its caller m3-tests, and neorc's callers need no
+# identity provider.
 #
 #     tests/e2e/run.sh
 #
@@ -13,7 +14,8 @@
 #     M3_NEORC_PORT        the host's port for neorc's manager, 18420 by default
 #     M3_CONSOLE_PORT      the host's port for the console, 18081 by default
 #     M3_KEYCLOAK_PORT     the host's port for Keycloak, 18080 by default
-#     M3_E2E_BUILD_ARGS    more arguments for `docker build`, such as --build-context
+#     M3_SHELL_PORT        the host's port for oneberth's shell, 18000 by default
+#     M3_E2E_BUILD_ARGS    more arguments for `docker build`, such as --platform linux/amd64
 #     M3_E2E_NO_BUILD      1 to run the images already built, under their tags
 set -eu
 
@@ -23,12 +25,14 @@ cd "$root"
 export M3_NEORC_PORT="${M3_NEORC_PORT:-18420}"
 export M3_CONSOLE_PORT="${M3_CONSOLE_PORT:-18081}"
 export M3_KEYCLOAK_PORT="${M3_KEYCLOAK_PORT:-18080}"
+export M3_SHELL_PORT="${M3_SHELL_PORT:-18000}"
 console="http://127.0.0.1:$M3_CONSOLE_PORT"
 manager="http://127.0.0.1:$M3_NEORC_PORT"
+extensions="$root/examples/extensions"
 
 compose() {
-    docker compose --project-name m3-factory-e2e --project-directory examples/docker \
-        --env-file examples/docker/test.env "$@"
+    docker compose --project-name m3-factory-e2e --project-directory "$extensions" \
+        --env-file "$extensions/test.env" "$@"
 }
 
 step() {
@@ -62,13 +66,21 @@ body_of() {
     printf '%s\n' "$1" | sed '$d'
 }
 
-# The console's POST /api/code-tasks with this body. Prints the body, then the status.
+# The console's GET of a path, as the caller m3-tests.
+console_get() {
+    curl --silent --show-error --fail --max-time 30 --header "Authorization: Bearer $caller" \
+        "$console$1"
+}
+
+# The console's POST /api/code-tasks with this body, as the caller m3-tests. Prints the body,
+# then the status.
 code_task() {
     curl --silent --show-error --max-time 30 --request POST "$console/api/code-tasks" \
+        --header "Authorization: Bearer $caller" \
         --header 'Content-Type: application/json' --write-out '\n%{http_code}' --data "$1"
 }
 
-CODE_TASK='{"repository": "acme/web", "base_branch": "release/1.x",
+CODE_TASK='{"repository": "example/web", "base_branch": "release/1.x",
     "prompt": "Add a health endpoint at /healthz, with a test.",
     "harness": "nvidia.fabric.claude", "model_provider": "anthropic",
     "model": "claude-opus-5-5", "reasoning_effort": "high", "time_limit_minutes": 60}'
@@ -109,25 +121,20 @@ worker_received() {
     printf 'the worker printed: task received %s\n' "$1"
 }
 
-step 'build the images'
+step "build the images with examples/extensions/build.sh"
 if [ "${M3_E2E_NO_BUILD:-}" != 1 ]; then
-    # shellcheck disable=SC2086  # the extra arguments split on purpose
-    docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f examples/docker/neorc/Dockerfile -t m3-neorc .
-    # shellcheck disable=SC2086
-    docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f components/worker/Dockerfile -t m3-worker .
-    # shellcheck disable=SC2086
-    docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f components/worker-neorc/Dockerfile \
-        -t m3-worker-neorc .
-    # shellcheck disable=SC2086
-    docker build --quiet ${M3_E2E_BUILD_ARGS:-} -f components/console/Dockerfile -t m3-console .
+    M3_BUILD_ARGS="${M3_E2E_BUILD_ARGS:-}" "$extensions/build.sh"
 fi
 
 # The scheduler's secret reads flows and runs: the journey checks the manager's side with it.
-scheduler=$(sed -n 's/^NEORC_CALLER_SCHEDULER_SECRET=//p' examples/docker/test.env)
-[ -n "$scheduler" ] || fail "examples/docker/test.env holds no scheduler's secret"
+scheduler=$(sed -n 's/^NEORC_CALLER_SCHEDULER_SECRET=//p' "$extensions/test.env")
+[ -n "$scheduler" ] || fail "examples/extensions/test.env holds no scheduler's secret"
+# The console's caller m3-tests: the journey calls the console's API with its secret.
+caller=$(sed -n 's/^M3_CONSOLE_CALLER_M3_TESTS_SECRET=//p' "$extensions/test.env")
+[ -n "$caller" ] || fail "examples/extensions/test.env holds no secret of the console's caller m3-tests"
 
-step "start neorc's manager and scheduler, upload the flows, start the neorc worker and the console"
-compose up --detach --no-build --wait --scale keycloak=0
+step "start neorc's manager and scheduler, upload the flows, start the code worker and the console"
+compose up --detach --wait --scale keycloak=0
 printf 'the services are up, and the upload of the flows ended\n'
 
 step "the manager holds the flow, and answers a known secret alone"
@@ -147,8 +154,8 @@ step "the console offers its lists, and refuses a value off them"
 headers=$(curl --silent --show-error --fail --location --dump-header - --output /dev/null "$console/")
 printf '%s' "$headers" | grep -qi '^content-security-policy: default-src .self.' ||
     fail "the console's UI came without its Content-Security-Policy"
-curl --silent --show-error --fail "$console/api/code-task/options" | grep -q '"acme/web"' ||
-    fail "the console's lists hold no acme/web"
+console_get /api/code-task/options | grep -q '"example/web"' ||
+    fail "the console's lists hold no example/web"
 answer=$(code_task "$(printf '%s' "$CODE_TASK" | sed 's/release\/1.x/develop/')")
 [ "$(status_of "$answer")" = 422 ] || fail "a branch off the list got $answer"
 printf 'GET /api/code-task/options: the catalog; a branch off the list: 422\n'
@@ -161,20 +168,20 @@ run_succeeds "$run"
 worker_received "$run"
 
 step "My Runs lists the run, under the starter that neorc's manager records"
-# Nobody signs in to this console: its caller m3-console started the run, and stands for whoever
-# asks.
+# The caller m3-tests calls for no person: the console's own caller at neorc, m3-console, started
+# the run.
 answer=$(curl --silent --show-error --fail --max-time 30 "$manager/neorc/runs/$run" \
     --header "Authorization: Bearer $scheduler")
 case $answer in
 *'"started_by":{"kind":"service","id":"m3-console"'*) ;;
 *) fail "the manager records another starter of the run $run: $answer" ;;
 esac
-listed=$(curl --silent --show-error --fail --max-time 30 "$console/api/my-runs")
+listed=$(console_get /api/my-runs)
 case $listed in
 *'"starter":{"kind":"service","id":"m3-console"}'*"\"id\":\"$run\""*'"status":"succeeded"'*) ;;
 *) fail "GET /api/my-runs lists no succeeded run $run of m3-console: $listed" ;;
 esac
-active=$(curl --silent --show-error --fail --max-time 30 "$console/api/my-runs?status=active")
+active=$(console_get "/api/my-runs?status=active")
 case $active in
 *"\"id\":\"$run\""*) fail "GET /api/my-runs?status=active lists the ended run $run: $active" ;;
 esac
@@ -188,7 +195,7 @@ printf 'the worker stopped with 0\n'
 run=$(start_code_task)
 printf 'the console started the run %s, with no worker\n' "$run"
 compose restart neorc-manager >/dev/null 2>&1
-compose up --detach --no-build --wait --scale keycloak=0 >/dev/null 2>&1
+compose up --detach --wait --scale keycloak=0 >/dev/null 2>&1
 printf "restarted the manager, and started the worker\n"
 run_succeeds "$run"
 worker_received "$run"
