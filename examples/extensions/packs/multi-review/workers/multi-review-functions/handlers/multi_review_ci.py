@@ -9,6 +9,7 @@ passes; each round is a run of ci_fix_round. These handlers are the parts that n
 - ``verdict``: CI's state, as the name of a case of the round's switch.
 - ``brief``: what the fix's runner, ``multi-review-ci-fix`` on the code worker, needs, as one
   string of JSON.
+- ``fix_deadline``: when the fix's agent ends, ``MULTI_REVIEW_CI_FIX_MINUTES`` from now.
 - ``pushed``: waits until the pull request's head holds the fix.
 - ``wait_fixed``: waits for CI on the fix.
 - ``round_of``: the round, with its fix: the output of ci_fix_round.
@@ -27,6 +28,10 @@ The variables:
 - ``MULTI_REVIEW_CI_POLL_SECONDS``: the time between two reads of the checks, 30 by default.
 - ``MULTI_REVIEW_CI_QUIET_SECONDS``: how long a head may show no check before its round fails,
   600 by default.
+- ``MULTI_REVIEW_CI_FIX_MINUTES``: how long a fix's agent works, 60 by default.
+
+The run has no deadline: a round waits as long as CI runs. A fix alone has a time limit, since
+the code worker ends each code task at a deadline.
 """
 
 from __future__ import annotations
@@ -36,7 +41,7 @@ import json
 import os
 import re
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -64,6 +69,7 @@ TOKEN = "MULTI_REVIEW_GITHUB_TOKEN"
 API_URL = "MULTI_REVIEW_GITHUB_API_URL"
 POLL = "MULTI_REVIEW_CI_POLL_SECONDS"
 QUIET = "MULTI_REVIEW_CI_QUIET_SECONDS"
+FIX_MINUTES = "MULTI_REVIEW_CI_FIX_MINUTES"
 
 PUSH_SECONDS = 300.0
 """How long ``pushed`` waits for the pull request's head to hold the fix."""
@@ -278,18 +284,14 @@ def _tail(text: str, most: int) -> str:
     return "…" + end[end.find("\n") + 1 :] if "\n" in end else "…" + end
 
 
-def _seconds(name: str, default: float) -> float:
+def _number(name: str, default: float) -> float:
     try:
         return float(os.environ.get(name) or default)
     except ValueError:
-        raise ValueError(f"{name}: expected a number of seconds") from None
+        raise ValueError(f"{name}: expected a number") from None
 
 
-def _left(deadline: datetime) -> float:
-    return (deadline - datetime.now(UTC)).total_seconds()
-
-
-async def wait_ci(plan: dict[str, Any], deadline: datetime) -> dict[str, Any]:
+async def wait_ci(plan: dict[str, Any]) -> dict[str, Any]:
     """One round: waits until every check of the pull request's head has ended, and says how
     CI ended on it.
 
@@ -297,14 +299,12 @@ async def wait_ci(plan: dict[str, Any], deadline: datetime) -> dict[str, Any]:
     no other check for ``MULTI_REVIEW_CI_QUIET_SECONDS`` fails the round, as a CI that never
     started.
     """
-    poll, quiet = _seconds(POLL, 30), _seconds(QUIET, 600)
+    poll, quiet = _number(POLL, 30), _number(QUIET, 600)
     repository = plan["repository"]
     async with GitHub() as github:
         seen: str | None = None
         since = time.monotonic()
         while True:
-            if _left(deadline) <= 0:
-                raise TimeoutError(f"the run's deadline passed while CI ran on {seen}")
             head = await head_of(github, plan)
             if head["head"] != seen:
                 seen, since = head["head"], time.monotonic()
@@ -333,7 +333,7 @@ async def wait_ci(plan: dict[str, Any], deadline: datetime) -> dict[str, Any]:
                     f"no CI check started on {head['head']} in {quiet:.0f} seconds"
                     + (f", but the skipped {', '.join(skipped)}" if skipped else "")
                 )
-            await asyncio.sleep(max(0.0, min(poll, _left(deadline))))
+            await asyncio.sleep(poll)
 
 
 def verdict(ci: dict[str, Any]) -> str:
@@ -364,18 +364,21 @@ def brief(plan: dict[str, Any], ci: dict[str, Any]) -> str:
     )
 
 
-async def pushed(
-    plan: dict[str, Any], ci: dict[str, Any], fix: dict[str, Any], deadline: datetime
-) -> dict[str, Any]:
+def fix_deadline(brief: str) -> datetime:
+    """When the fix's agent ends: ``MULTI_REVIEW_CI_FIX_MINUTES`` after its brief is ready."""
+    return datetime.now(UTC) + timedelta(minutes=_number(FIX_MINUTES, 60))
+
+
+async def pushed(plan: dict[str, Any], ci: dict[str, Any], fix: dict[str, Any]) -> dict[str, Any]:
     """Waits until the pull request's head moves past the failed one, and records the fix."""
-    poll = min(_seconds(POLL, 30), 10.0)
+    poll = min(_number(POLL, 30), 10.0)
     ends = time.monotonic() + PUSH_SECONDS
     async with GitHub() as github:
         while True:
             head = await head_of(github, plan)
             if head["head"] != ci["head"]:
                 break
-            if time.monotonic() > ends or _left(deadline) <= 0:
+            if time.monotonic() > ends:
                 raise RuntimeError(
                     f"{plan['pull_request']} is still at {ci['head']}: the fix reached no "
                     f"commit of {ci['branch']}"
@@ -391,11 +394,9 @@ async def pushed(
     }
 
 
-async def wait_fixed(
-    plan: dict[str, Any], pushed: dict[str, Any], deadline: datetime
-) -> dict[str, Any]:
+async def wait_fixed(plan: dict[str, Any], pushed: dict[str, Any]) -> dict[str, Any]:
     """The fix, with CI on it: ``wait_ci`` once the pull request's head holds the fix."""
-    return {**pushed, "ci": await wait_ci(plan, deadline)}
+    return {**pushed, "ci": await wait_ci(plan)}
 
 
 def round_of(ci: dict[str, Any], fix: dict[str, Any] | None) -> dict[str, Any]:

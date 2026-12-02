@@ -6,14 +6,16 @@
 #    passed or failed, with the summary, the annotations and the end of the log of each failed
 #    check. It skips the checks of DCO sign-offs and of commit signatures.
 # 3. ci_verdict: CI's state, passed or failed.
-# 4. fix, a switch on the verdict. On failed: fix_brief puts the failures in a brief; fix_ci has
-#    the agent fix them on the pull request's branch, and the code worker pushes the fix;
-#    fix_pushed waits until the pull request's head holds it; fix_checked waits for CI on the
-#    fix. On passed: nothing.
+# 4. fix, a switch on the verdict. On failed: fix_brief puts the failures in a brief;
+#    fix_deadline gives the fix MULTI_REVIEW_CI_FIX_MINUTES from then; fix_ci has the agent fix
+#    the failures on the pull request's branch, and the code worker pushes the fix; fix_pushed
+#    waits until the pull request's head holds it; fix_checked waits for CI on the fix. On
+#    passed: nothing.
 # 5. ci_round: the round: CI, the fix, and CI on the fix. The sub-flow's output.
 #
 # A round of a head whose CI has already ended reads it at once: the next round of a failed fix
-# starts with the fix's CI.
+# starts with the fix's CI. A round has no deadline: it waits as long as CI runs. The fix alone
+# has one, since the code worker ends each code task at its deadline.
 #
 # Every step but fix_ci runs on the pack's worker, multi-review-functions, as Python handlers
 # (workers/multi-review-functions/handlers/), with a GitHub token of their own. fix_ci runs
@@ -27,7 +29,6 @@ inputs:
   pull_request: string
   agent: string
   effort: string
-  deadline: datetime
 
 output: tasks.ci_round
 
@@ -45,7 +46,6 @@ steps:
     handler: multi_review_ci:wait_ci
     params:
       plan: tasks.ci_plan
-      deadline: inputs.deadline
 
   ci_verdict:
     queue: multi-review-functions
@@ -66,6 +66,13 @@ steps:
                 plan: tasks.ci_plan
                 ci: tasks.ci
 
+            # The fix's time limit, counted once the brief is ready: CI may have run for hours.
+            fix_deadline:
+              queue: multi-review-functions
+              handler: multi_review_ci:fix_deadline
+              params:
+                brief: tasks.fix_brief
+
             # A review task's handler, since it takes the pull request and a prompt: the runner
             # reads the brief there, and runs a code task of its own.
             fix_ci:
@@ -74,7 +81,7 @@ steps:
               params:
                 run_id: neorc.flow_run_id
                 pull_request: inputs.pull_request
-                deadline: inputs.deadline
+                deadline: tasks.fix_deadline
                 prompt: tasks.fix_brief
               fixed_params:
                 runner: multi-review-ci-fix
@@ -86,7 +93,6 @@ steps:
                 plan: tasks.ci_plan
                 ci: tasks.ci
                 fix: tasks.fix_ci
-                deadline: inputs.deadline
 
             fix_checked:
               queue: multi-review-functions
@@ -94,7 +100,6 @@ steps:
               params:
                 plan: tasks.ci_plan
                 pushed: tasks.fix_pushed
-                deadline: inputs.deadline
           output: tasks.fix_checked
         passed:
           steps: {}

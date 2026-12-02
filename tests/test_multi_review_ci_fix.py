@@ -14,7 +14,7 @@ import shutil
 import sys
 import threading
 from collections.abc import AsyncIterator, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -34,7 +34,6 @@ PACK = PACKS / "multi-review"
 FUNCTIONS = PACK / "workers" / "multi-review-functions"
 HANDLERS = FUNCTIONS / "handlers"
 CODE_WORKER = EXAMPLE / "code-worker"
-DEADLINE: JsonValue = {"$datetime": datetime(2100, 1, 1, tzinfo=UTC).isoformat()}
 REPOSITORY = "example/web"
 PULL_REQUEST = f"https://github.com/{REPOSITORY}/pull/7"
 BRANCH = "m3/fix-login"
@@ -194,10 +193,12 @@ class Fixer(Runner):
         self.github = github
         self.rounds = list(rounds)
         self.asked: list[dict[str, Any]] = []
+        self.deadlines: list[datetime] = []
 
     async def run(self, task: Task, deadline: datetime) -> Outcome:
         inputs: Any = task.inputs
         self.asked.append(inputs)
+        self.deadlines.append(deadline)
         if not self.rounds:
             return Outcome(
                 result={
@@ -233,7 +234,7 @@ async def errors_of(cluster: LocalCluster, run_id: Any) -> str:
 def fix_of(
     agent: str = "claude", effort: str = "high", link: str = PULL_REQUEST
 ) -> dict[str, JsonValue]:
-    return {"pull_request": link, "agent": agent, "effort": effort, "deadline": DEADLINE}
+    return {"pull_request": link, "agent": agent, "effort": effort}
 
 
 DCO = check("DCO sign-off and no AI", "failure", id=90)
@@ -298,6 +299,7 @@ async def test_failed_ci_gets_a_fix_on_the_pull_request_s_branch_until_it_passes
     use_runner(fixer, "stand-in-agent")
 
     # A link with a slash at its end is the same pull request.
+    started = datetime.now(UTC)
     run = await cluster.run("ci_fix", fix_of("codex", "medium", PULL_REQUEST + "/"), timeout=60)
 
     assert run.status is RunStatus.SUCCEEDED, run.reason
@@ -321,6 +323,10 @@ async def test_failed_ci_gets_a_fix_on_the_pull_request_s_branch_until_it_passes
     )
     assert f"| 1 | `{_sha(1)[:12]}` | failed | tests | `{_sha(2)[:12]}` | failed |" in report
     assert "### The fix of round 2\n\nFixed round 2." in report
+
+    # The run has no deadline. Each fix has its own, an hour from its start.
+    for deadline in fixer.deadlines:
+        assert timedelta(minutes=59) < deadline - started < timedelta(minutes=61)
 
     first, second = fixer.asked
     # A code task on the pull request's own branch: its base, and the branch it pushes.

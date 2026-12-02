@@ -168,12 +168,14 @@ CI on the fix. It loops until CI passes.
 | `pull_request` | its link, such as `https://github.com/owner/name/pull/7` |
 | `agent` | `claude`, Claude Code on Opus 5.5; or `codex`, Codex on `gpt-5` |
 | `effort` | `low`, `medium`, `high`, `xhigh` or `max` for `claude`; `low`, `medium` or `high` for `codex` |
-| `deadline` | when the run ends, every wait and fix included |
+
+The run has no deadline. A round waits as long as CI runs, and each fix's agent works for
+`MULTI_REVIEW_CI_FIX_MINUTES`, 60 by default.
 
 ```
 ci_fix:        round (the sub-flow ci_fix_round, in a loop) ──► ci_report
 ci_fix_round:  ci_plan ──► ci ──► ci_verdict ──► fix (switch) ──► ci_round
-                                                  failed: fix_brief ──► fix_ci ──► fix_pushed ──► fix_checked
+                                                  failed: fix_brief ──► fix_deadline ──► fix_ci ──► fix_pushed ──► fix_checked
                                                   passed: nothing
 ```
 
@@ -185,6 +187,8 @@ ci_fix_round:  ci_plan ──► ci ──► ci_verdict ──► fix (switch) 
 3. **ci_verdict**: `passed` or `failed`, the case of the switch.
 4. **fix**, on `failed`:
    - **fix_brief** puts the failures in a brief, one string of JSON.
+   - **fix_deadline** gives the fix its time limit, `MULTI_REVIEW_CI_FIX_MINUTES` from then. The
+     code worker ends each code task at a deadline, so the fix alone has one.
    - **fix_ci** runs the pack's runner `multi-review-ci-fix` on the code worker. The runner
      turns the brief into a code task whose base and branch are both the pull request's branch.
      The agent commits the fix there, and the code worker pushes the branch.
@@ -213,6 +217,8 @@ output.
   would find the same failures.
 - **A head with no check fails the round** after 10 minutes, as a CI that never started. The
   skipped checks count for nothing there.
+- **A check that never ends holds the run.** The run has no deadline, so neorc's UI cancels
+  such a run.
 - **A round of a head whose CI has ended reads it at once.** So the next round of a failed fix
   starts with the fix's CI.
 - **The token.** `MULTI_REVIEW_GITHUB_TOKEN`, on the pack's worker, reads the pull request, its
@@ -231,6 +237,7 @@ output.
 | `MULTI_REVIEW_GITHUB_API_URL` | `https://api.github.com` | GitHub's API |
 | `MULTI_REVIEW_CI_POLL_SECONDS` | `30` | the time between two reads of the checks |
 | `MULTI_REVIEW_CI_QUIET_SECONDS` | `600` | how long a head may show no check before its round fails |
+| `MULTI_REVIEW_CI_FIX_MINUTES` | `60` | how long a fix's agent works |
 
 The fix's agent reads the code task's own instructions, then the failures:
 

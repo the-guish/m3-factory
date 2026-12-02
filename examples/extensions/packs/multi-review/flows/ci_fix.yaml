@@ -5,9 +5,9 @@
 #    The loop ends once CI passes.
 # 2. ci_report: every round, and every fix, in Markdown: the run's output.
 #
-# CI that still fails after the fifth fix fails the run. The deadline bounds the whole run. The
-# rounds skip the checks of DCO sign-offs and of commit signatures, since the agent's commits
-# carry neither.
+# CI that still fails after the fifth fix fails the run. The run has no deadline: a round waits
+# as long as CI runs, and each fix has a time limit of its own. The rounds skip the checks of DCO
+# sign-offs and of commit signatures, since the agent's commits carry neither.
 #
 # The code worker pushes a branch under m3/ alone, so the flow takes the pull requests of
 # m3-factory's own code tasks: a branch under m3/, in the repository of the pull request.
@@ -21,8 +21,6 @@ inputs:
   agent: string
   # The agent's effort: low, medium, high, xhigh or max for claude; low, medium or high for codex.
   effort: string
-  # When the run ends, every wait and every fix included.
-  deadline: datetime
 
 output: tasks.ci_report
 
@@ -40,7 +38,6 @@ steps:
           pull_request: inputs.pull_request
           agent: inputs.agent
           effort: inputs.effort
-          deadline: inputs.deadline
 
       # Inside the loop: every round so far, this one last.
       ci_passed:
