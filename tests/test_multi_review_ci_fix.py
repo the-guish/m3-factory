@@ -162,8 +162,12 @@ async def cluster(
     monkeypatch.setenv("M3_RUNNER_PACKS", str(PACKS))
     monkeypatch.setenv("M3_RUNNER", "receipt")
     monkeypatch.setenv("MULTI_REVIEW_AGENT", "stand-in-agent")
-    monkeypatch.setenv("MULTI_REVIEW_GITHUB_TOKEN", "the-token")
-    monkeypatch.setenv("MULTI_REVIEW_GITHUB_API_URL", github[1])
+    # The functions worker's token, which every pack's functions share, in a file as Compose
+    # hands it.
+    token = tmp_path / "github-token"
+    token.write_text("the-token\n")
+    monkeypatch.setenv("M3_GITHUB_TOKEN_FILE", str(token))
+    monkeypatch.setenv("M3_GITHUB_API_URL", github[1])
     monkeypatch.setenv("MULTI_REVIEW_CI_POLL_SECONDS", "0.05")
     monkeypatch.setenv("MULTI_REVIEW_CI_QUIET_SECONDS", "1")
     async with LocalCluster(code_location=code, poll_timeout=0.5) as cluster:

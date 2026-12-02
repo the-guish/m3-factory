@@ -19,12 +19,12 @@ passes; each round is a run of ci_fix_round. These handlers are the parts that n
 The checks of DCO sign-offs and of signatures are skipped: the agent's commits carry neither.
 ``SKIPPED`` holds the rule, by the check's name.
 
-The variables:
+GitHub is read with the functions worker's own client and token, of ``m3_worker_basic.github``:
+``M3_GITHUB_TOKEN_FILE``, which every pack's functions share. The token reads the pull request,
+its checks and statuses, and its jobs' logs.
 
-- ``MULTI_REVIEW_GITHUB_TOKEN``: a GitHub token that reads the pull request, its checks and
-  statuses, and its jobs' logs. A fine-grained token takes ``pull_requests: read``,
-  ``checks: read``, ``statuses: read`` and ``actions: read``.
-- ``MULTI_REVIEW_GITHUB_API_URL``: GitHub's API, ``https://api.github.com`` by default.
+The variables of this module:
+
 - ``MULTI_REVIEW_CI_POLL_SECONDS``: the time between two reads of the checks, 30 by default.
 - ``MULTI_REVIEW_CI_QUIET_SECONDS``: how long a head may show no check before its round fails,
   600 by default.
@@ -46,6 +46,8 @@ from typing import Any
 
 import httpx
 
+from m3_worker_basic.github import GitHub, GitHubError
+
 AGENTS = {
     "claude": ("low", "medium", "high", "xhigh", "max"),
     "codex": ("low", "medium", "high"),
@@ -65,8 +67,6 @@ SKIPPED = re.compile(
 PASSING = frozenset({"success", "neutral", "skipped"})
 """The conclusions of a check run that pass. Every other conclusion fails."""
 
-TOKEN = "MULTI_REVIEW_GITHUB_TOKEN"
-API_URL = "MULTI_REVIEW_GITHUB_API_URL"
 POLL = "MULTI_REVIEW_CI_POLL_SECONDS"
 QUIET = "MULTI_REVIEW_CI_QUIET_SECONDS"
 FIX_MINUTES = "MULTI_REVIEW_CI_FIX_MINUTES"
@@ -107,47 +107,6 @@ def plan(pull_request: str, agent: str, effort: str) -> dict[str, Any]:
         "agent": agent,
         "effort": effort,
     }
-
-
-class GitHub:
-    """GitHub's API, with the token of ``MULTI_REVIEW_GITHUB_TOKEN``."""
-
-    def __init__(self) -> None:
-        token = os.environ.get(TOKEN, "").strip()
-        if not token:
-            raise ValueError(f"{TOKEN} holds no GitHub token: the worker reads CI with it")
-        self._client = httpx.AsyncClient(
-            base_url=os.environ.get(API_URL) or "https://api.github.com",
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Accept": "application/vnd.github+json",
-                "X-GitHub-Api-Version": "2022-11-28",
-            },
-            timeout=30,
-            # A job's log redirects to a store of its own. httpx sends the token to GitHub's
-            # origin alone.
-            follow_redirects=True,
-        )
-
-    async def __aenter__(self) -> GitHub:
-        return self
-
-    async def __aexit__(self, *_: object) -> None:
-        await self._client.aclose()
-
-    async def get(self, path: str, **params: str | int) -> Any:
-        response = await self._client.get(path, params=params)
-        if response.status_code != 200:
-            raise RuntimeError(
-                f"GitHub answered {response.status_code} on {path}: {response.text[:300]}"
-            )
-        return response.json()
-
-    async def text(self, path: str) -> str:
-        response = await self._client.get(path)
-        if response.status_code != 200:
-            raise RuntimeError(f"GitHub answered {response.status_code} on {path}")
-        return response.text
 
 
 async def head_of(github: GitHub, plan: dict[str, Any]) -> dict[str, str]:
@@ -261,13 +220,13 @@ async def failure_of(github: GitHub, repository: str, check: dict[str, Any]) -> 
                 }
                 for a in found[:MOST_ANNOTATIONS]
             ]
-        except (RuntimeError, httpx.HTTPError):
+        except (GitHubError, httpx.HTTPError):
             pass
     if check["job"] is not None:
         try:
             log = await github.text(f"/repos/{repository}/actions/jobs/{check['job']}/logs")
             failure["log"] = _tail(log, LOG_CHARS)
-        except (RuntimeError, httpx.HTTPError) as error:
+        except (GitHubError, httpx.HTTPError) as error:
             failure["log"] = f"(the log could not be read: {error})"
     return failure
 

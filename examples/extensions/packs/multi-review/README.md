@@ -222,10 +222,12 @@ output.
   such a run.
 - **A round of a head whose CI has ended reads it at once.** So the next round of a failed fix
   starts with the fix's CI.
-- **The token.** `MULTI_REVIEW_GITHUB_TOKEN`, on the functions worker, reads the pull request, its
-  checks, its statuses and its jobs' logs. A fine-grained token takes `pull_requests: read`,
-  `checks: read`, `statuses: read` and `actions: read`. The code worker pushes with its own
-  credentials, as for any code task. `agent.yaml` passes `.env`'s `GITHUB_TOKEN`.
+- **The token** is the functions worker's, which every pack's functions share:
+  `M3_GITHUB_TOKEN_FILE`, read by `m3_worker_basic.github` (docs/architecture/extensions.md,
+  "The functions worker"). `ci_fix` reads the pull request, its checks, its statuses and its
+  jobs' logs: a fine-grained token takes `pull_requests: read`, `checks: read`,
+  `statuses: read` and `actions: read`. The code worker pushes with its own credentials, as for
+  any code task. `agent.yaml` hands `.env`'s `GITHUB_TOKEN` to the worker, as a file.
 - **The functions worker runs 50 tasks at once**: a round waits as long as CI runs, and holds
   one place of the worker meanwhile. Every pack's functions share those places, and see the
   token too: the worker runs them in one process.
@@ -238,8 +240,8 @@ output.
 
 | variable of the functions worker | default | what |
 |---|---|---|
-| `MULTI_REVIEW_GITHUB_TOKEN` | none | the token of GitHub's API |
-| `MULTI_REVIEW_GITHUB_API_URL` | `https://api.github.com` | GitHub's API |
+| `M3_GITHUB_TOKEN_FILE`, or `M3_GITHUB_TOKEN` | none | the worker's GitHub token, every pack's |
+| `M3_GITHUB_API_URL` | `https://api.github.com` | GitHub's API, every pack's |
 | `MULTI_REVIEW_CI_POLL_SECONDS` | `30` | the time between two reads of the checks |
 | `MULTI_REVIEW_CI_QUIET_SECONDS` | `600` | how long a head may show no check before its round fails |
 | `MULTI_REVIEW_CI_FIX_MINUTES` | `60` | how long a fix's agent works |
