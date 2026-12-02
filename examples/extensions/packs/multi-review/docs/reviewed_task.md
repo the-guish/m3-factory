@@ -4,9 +4,10 @@
 and files are working names. [To confirm](#to-confirm) lists the open decisions.
 
 `reviewed_task` takes a task from its description to a pull request that a person calls ready.
-A code agent implements the task on a branch, and opens a draft pull request. Then CI is fixed,
-two multi reviews run, and the agent fixes what every reviewer agrees on. A person decides the
-rest.
+A code agent implements the task on a branch of its own, under `m3/`, and opens a draft pull
+request into the person's branch. Then CI is fixed, two multi reviews run, and the agent fixes
+what every reviewer agrees on. A person decides the rest, and squashes the pull request into
+their branch.
 
 It reuses `ci_fix` and `multi_review` as sub-flows, as they are today
 ([README](../README.md)).
@@ -16,8 +17,33 @@ It reuses `ci_fix` and `multi_review` as sub-flows, as they are today
 | input | what |
 |---|---|
 | `task` | the task's description, as the agent reads it |
-| `branch` | the branch of the work, under `m3/`, such as `m3/health-check` |
+| `branch` | the person's branch, such as `feature/health-check`. The work starts from it, and the draft pull request goes into it. The flow creates it from `main` when GitHub has none |
 | `repository` | the repository on GitHub, as `owner/name`. A branch names no repository, so the flow needs it ([To confirm](#to-confirm), 4) |
+
+## The branches
+
+The agent works on a branch of its own, `m3/<branch>`, such as `m3/feature/health-check`. The
+code worker pushes to a branch under `m3/` alone, and never to a person's branch.
+
+```mermaid
+flowchart LR
+    main[main] -- "1 · created from main, when missing" --> base[the person's branch<br/>feature/health-check]
+    base -- "2 · the agent's branch starts here" --> work[the agent's branch<br/>m3/feature/health-check]:::agent
+    work -- "the flow's draft pull request" --> base
+    base -- "the person's pull request" --> main
+
+    classDef agent fill:#dbeafe,stroke:#2563eb,color:#0b2545
+```
+
+- **The flow's pull request** goes from the agent's branch into the person's branch. The
+  implementation and every fix are commits of the agent's branch.
+- **After Ready, the person squashes** that pull request into their branch. Then the person
+  opens a pull request from their branch to `main`.
+- **The squash is why.** An agent holds no signing key, so its commits carry no sign-off and no
+  signature that GitHub verifies. The squashed commit is the person's, signed off and signed,
+  so `main` gets commits that pass both checks.
+- `ci_fix` skips those two checks on the flow's pull request, as it does today.
+- The flow merges nothing, and marks no pull request ready.
 
 ## At a glance
 
@@ -26,8 +52,8 @@ the deep review, and both run inside the person's loop.
 
 ```mermaid
 flowchart TD
-    in([task · branch · repository]) --> s1[1 · prepare the branch]
-    s1 --> s2[2 · code agent implements<br/>draft pull request]:::agent
+    in([task · branch · repository]) --> s1[1 · create the branch<br/>if GitHub has none]
+    s1 --> s2[2 · code agent implements<br/>on its own m3/ branch<br/>draft pull request]:::agent
     s2 --> s3
 
     subgraph person["person's loop · max 20"]
@@ -102,9 +128,11 @@ the step that reads its result.
 
 ```mermaid
 flowchart TD
+    prepare --> work_branch
     prepare --> start_from
     prepare --> pull_request
-    start_from --> implement:::agent
+    work_branch --> implement:::agent
+    start_from --> implement
     implement_deadline --> implement
     implement --> pull_request
 
@@ -120,22 +148,26 @@ flowchart TD
     style rounds fill:transparent,stroke:#d97706
 ```
 
-1. **prepare** checks the inputs, and reads the branch on GitHub. It creates the branch from
-   `main` when GitHub has none. It finds the branch's open pull request, when it has one.
-2. **start_from** names where the agent starts: `main` for a new branch, the branch itself for a
-   branch that holds work.
-3. **implement** is a code task, as the console's "+ Code Task" starts one. The agent reads
-   `task`, commits on the branch, and the code worker pushes the branch and opens its draft pull
-   request. **implement_deadline** gives it its time limit.
-4. **pull_request** is the pull request's link: the one `implement` opened, or the one `prepare`
+1. **prepare** checks the inputs, and reads the person's branch on GitHub. It creates the
+   branch from `main` when GitHub has none. It finds the open pull request of the agent's
+   branch, when a run before left one.
+2. **work_branch** names the agent's branch: `m3/<branch>`.
+3. **start_from** names where the agent starts: the person's branch, or the agent's own branch
+   when its pull request is open.
+4. **implement** is a code task, as the console's "+ Code Task" starts one. The agent reads
+   `task`, and commits on its branch. The code worker pushes that branch, and opens its draft
+   pull request into the person's branch. **implement_deadline** gives it its time limit.
+5. **pull_request** is the pull request's link: the one `implement` opened, or the one `prepare`
    found. No pull request fails the run: the agent committed nothing.
-5. **rounds** is the person's loop. Each round is a run of `reviewed_task_round`. **approved**
+6. **rounds** is the person's loop. Each round is a run of `reviewed_task_round`. **approved**
    ends the loop once a person pressed Ready.
-6. **report** writes every round in Markdown: the reviews, the fixes, and what the person
+7. **report** writes every round in Markdown: the reviews, the fixes, and what the person
    decided. It is the run's output.
 
-A run on a branch that holds work carries on from it. So a person starts the flow again after a
-failed run, on the same branch.
+A run carries on from the agent's branch while its pull request is open. So a person starts the
+flow again after a failed run, with the same branch. Any other run starts the agent's branch
+from the person's branch, and the code worker pushes over what `m3/<branch>` held
+([To confirm](#to-confirm), 6).
 
 ### `reviewed_task_round`
 
@@ -332,7 +364,7 @@ Two buttons end the form, Rework and Ready. The person decides on every card fir
 | Ignore | drops the finding. The reviewers of the next rounds are told not to report it again |
 | Defer | as Ignore, in this run. The report and the pull request list it as work for later, with its note |
 | Rework | runs the fixes, then starts the next round at step 3: CI, the quick review, the deep review, and the triage again. With no finding marked Fix, it reviews again as the branch stands |
-| Ready | ends the run with its report. Nothing more changes. A finding still marked Fix is listed as not done |
+| Ready | ends the run with its report. Nothing more changes. A finding still marked Fix is listed as not done. The person then squashes the pull request into their branch ([The branches](#the-branches)) |
 
 - The form is a neorc form, as `examples/review_loop` of neorc has one. neorc's manager holds
   every completion to it: one decision and one note per finding, and a verdict of the two.
@@ -356,8 +388,8 @@ Two buttons end the form, Rework and Ready. The person decides on every card fir
 - **A fix with no commit is stuck too.** The same code would get the same findings.
 - **The person's loop has 20 rounds.** A run that reaches the twentieth without Ready fails.
 - **A failed task fails the run**, as in every neorc flow: a reviewer that fails, CI that still
-  fails after `ci_fix`'s fifth fix. The branch and its pull request stay, and a new run on the
-  branch carries on.
+  fails after `ci_fix`'s fifth fix. The agent's branch and its pull request stay, and a new run
+  with the same branch carries on.
 - **One round of the person runs 15 quick reviews and 3 deep reviews at most.** Each review has
   three reviewers and one consolidation, and a fix follows each review but a clean one.
 
@@ -387,7 +419,7 @@ A fix of each review, a rework, then Ready:
 
 ```
 prepare
-implement                       from main, draft pull request
+implement                       on m3/feature/health-check, from feature/health-check
 ci_fix
 quick review                    one 3/3 finding
 fix G1
@@ -446,6 +478,7 @@ The flow's shape follows what neorc's loops, switches and sub-flows do
 | loop | A round reads nothing of the round before: it would wait on its own round | The rework is the last step of the person's round, after the triage. The ledger is on the pull request |
 | loop | `neorc.loop_count` goes to a task, and not to a sub-flow | The exit task counts. A round does not know its number |
 | loop | No step jumps back | "Back to step 3" is the next round of a loop |
+| reference | It names a whole result, `tasks.prepare`, and never a field of it | A small Python task hands each string on: `work_branch`, `start_from`, `pull_request` |
 | switch | It runs one case, named by a string: a task's result, an input, a sub-flow's or another switch's output | Fix or not, deep review or not, rework or not. A small Python task names each case |
 | switch | A case may hold no step, with `null` as its output | The cases `clean`, `stuck` and `skip` |
 | switch | `on` reads no task with a form | `verdict` reads the triage, and names the case |
@@ -473,7 +506,7 @@ Outside the pack:
 | part | what |
 |---|---|
 | `components/worker-basic/src/m3_worker_basic/github.py` | writes to GitHub's API, beside its reads: the branch, the ledger's comment |
-| the functions worker's GitHub token | `contents: write` for the branch, and `pull_requests: write` for the ledger and a draft. Every pack's functions see the token |
+| the functions worker's GitHub token | `contents: write` to create the person's branch, and `pull_requests: write` for the ledger. Every pack's functions see the token |
 | `examples/extensions/compose.yaml`, `neorc/roles.toml` | `review-triage` in `M3_FACTORY_CONSOLE_MY_QUEUES`, and the console's caller as its responder |
 | `tests/` | the flows on neorc's in-memory cluster, with stand-ins for GitHub and the agents, as `test_multi_review_ci_fix.py` |
 
@@ -500,22 +533,23 @@ Each line holds the proposal of this page, then the other way.
 4. **The inputs.** Proposed: `task`, `branch` and `repository`. The agent is Claude Code on Opus
    5.5 at `high`, for the implementation, the fixes and `ci_fix`, fixed in the flows. Other way:
    `agent` and `effort` as inputs, as `ci_fix` takes them.
-5. **The branch.** It is under `m3/`: the code worker pushes there alone. A branch elsewhere is
-   refused by `prepare`.
-6. **A branch that holds work.** Proposed: the agent carries on from it. A branch with commits
-   and no pull request gets its draft from `prepare`. Other way: `prepare` refuses such a
-   branch.
+5. **The agent's branch.** Proposed: `m3/<branch>`, such as `m3/feature/health-check`, so one
+   person's branch has one pull request of the flow at a time. Other way: a name per run, such
+   as `m3/<branch>-<run>`, and a pull request per run.
+6. **A second run with the same branch.** Proposed: it carries on from the agent's branch while
+   its pull request is open, so a failed run loses no work. After the squash, it starts from the
+   person's branch. Other way: every run starts over from the person's branch, as every code
+   task does.
 7. **The triage's page.** Proposed: neorc's form, which neorc's UI draws and its manager
    checks. A screen of the console, with each reviewer's own finding as `ui/ack.ts` shows them,
    can follow.
 8. **The token.** The functions worker's GitHub token gets write access, which every pack's
-   functions then hold.
+   functions then hold. With it the flow creates a person's branch, when GitHub has none.
 9. **`ci_fix` that fails.** Proposed: it fails the run, as today. Other way: a change to
    `ci_fix`, so that CI that still fails goes to the person too.
-10. **The pull request after Ready.** Proposed: it stays a draft, and a person marks it ready.
-11. **The reviewers read the task.** Proposed: yes, the task's description goes into their
+10. **The reviewers read the task.** Proposed: yes, the task's description goes into their
     instructions, so they judge the change against it.
-12. **The start.** Proposed: neorc's UI, on the flow's page, as for `ci_fix`. A screen of the
+11. **The start.** Proposed: neorc's UI, on the flow's page, as for `ci_fix`. A screen of the
     console can follow.
-13. **The names**: `reviewed_task`, `reviewed_task_round`, `deep_review_round`,
+12. **The names**: `reviewed_task`, `reviewed_task_round`, `deep_review_round`,
     `quick_review_round`, `review_and_fix`, the queue `review-triage`.
