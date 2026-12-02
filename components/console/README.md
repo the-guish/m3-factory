@@ -40,6 +40,7 @@ A code task, as `POST /api/code-tasks` takes it:
 {
   "repository": "acme/web",
   "base_branch": "main",
+  "branch": "m3/healthz",
   "prompt": "Add a health endpoint at /healthz, with a test.",
   "harness": "nvidia.fabric.claude",
   "model_provider": "anthropic",
@@ -52,6 +53,9 @@ A code task, as `POST /api/code-tasks` takes it:
 - Each value but the description comes from the lists. Another repository, a branch of another
   repository, an agent, a model of another agent, an effort the agent lacks or another time limit
   gets `422`, naming its field, before any call.
+- `branch` is the task's branch, under `m3/`, and is trimmed. Another branch, or a name git
+  refuses, gets `422`. The form proposes `m3/`, the description's first words and a random
+  suffix, and follows the description until the person changes it.
 - `reasoning_effort` is optional. Empty, it leaves the harness its default; an agent without
   efforts, as OpenCode, takes none.
 - The description is trimmed, and holds 100,000 characters at most.
@@ -59,8 +63,8 @@ A code task, as `POST /api/code-tasks` takes it:
   `{"$datetime": "..."}`. The deadline is the time limit from the console's clock, in UTC.
 - The run's `runner` is empty: "+ Code Task" runs on the code worker's default runner. A screen
   of an extension starts `m3_code_task` with a runner of the code worker's own.
-- `branch` is `m3/task-<run id>`: the worker names the task's branch after the run.
-  `run_url` is the run's page in neorc's UI.
+- The answer holds the run's id, its status, its deadline and the task's `branch`. `run_url` is
+  the run's page in neorc's UI.
 - A refused token, a flow the manager does not hold, or inputs the manager refuses give `502`,
   since the person can do nothing about them, and the console logs them.
 - An unreachable or failing manager gives `502`, and a slow one `504`, after 10 seconds.

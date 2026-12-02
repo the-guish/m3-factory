@@ -121,7 +121,7 @@ async def test_a_code_task_ends_in_a_draft_pull_request(
             "pull_requests": [
                 {
                     "repository": "the-guish/m3-factory",
-                    "branch": "m3/task-6f1c0d4e",
+                    "branch": "m3/steady-test",
                     "url": "https://github.com/the-guish/m3-factory/pull/1",
                 }
             ],
@@ -129,7 +129,7 @@ async def test_a_code_task_ends_in_a_draft_pull_request(
             "failed": [],
         }
     )
-    pushed = github.read("the-guish/m3-factory", "m3/task-6f1c0d4e", "README.md")
+    pushed = github.read("the-guish/m3-factory", "m3/steady-test", "README.md")
     assert pushed == "m3-factory, steadier"
     [opened] = github.opened
     assert opened["draft"] is True
@@ -154,7 +154,7 @@ async def test_the_agent_starts_in_its_workspace_after_the_two_executables(
     assert sandbox.inputs == [
         f"You work in the folder {workspace}. Each repository below is a folder there, "
         "on a branch of this task.\n\n"
-        "- the-guish/m3-factory: the folder m3-factory, on the branch m3/task-6f1c0d4e, "
+        "- the-guish/m3-factory: the folder m3-factory, on the branch m3/steady-test, "
         "from main\n\n"
         f"The tests passed before you started. {TESTS} runs them, from {workspace}.\n\n"
         "Commit your work on those branches. Do not push: the worker pushes each branch and "
@@ -204,16 +204,16 @@ async def test_a_task_of_two_repositories_gets_a_draft_for_each_one_with_commits
     assert outcome.result["pull_requests"] == [
         {
             "repository": "the-guish/m3-factory",
-            "branch": "m3/task-6f1c0d4e",
+            "branch": "m3/steady-test",
             "url": "https://github.com/the-guish/m3-factory/pull/1",
         },
         {
             "repository": "the-guish/fa1",
-            "branch": "m3/task-6f1c0d4e",
+            "branch": "m3/steady-test",
             "url": "https://github.com/the-guish/fa1/pull/2",
         },
     ]
-    assert github.read("the-guish/fa1", "m3/task-6f1c0d4e", "README.md") == "two"
+    assert github.read("the-guish/fa1", "m3/steady-test", "README.md") == "two"
 
     # A repository that the agent left alone gets no pull request.
     sandbox.agent = commits({"fa1/README.md": "three\n"})
@@ -258,7 +258,7 @@ async def test_a_draft_that_fails_keeps_the_drafts_that_opened(
     ]
     [failure] = found["failed"]
     assert failure["repository"] == "the-guish/fa1"
-    assert failure["branch"] == "m3/task-6f1c0d4e"
+    assert failure["branch"] == "m3/steady-test"
     assert "could not POST" in failure["error"]
 
 
@@ -349,7 +349,7 @@ async def test_a_second_answer_that_is_refused_fails_the_task(
     assert len(sandbox.inputs) == 2
     # The task failed. So the worker pushed no branch, and opened no draft.
     assert github.opened == []
-    assert "m3/task-6f1c0d4e" not in github.branches("the-guish/m3-factory")
+    assert "m3/steady-test" not in github.branches("the-guish/m3-factory")
 
 
 async def test_a_code_tasks_answer_without_a_summary_is_asked_for_one(
@@ -467,7 +467,7 @@ async def test_a_review_task_ends_with_the_review(
     # The agent read the pull request's head, and the worker pushed and opened nothing.
     assert seen == ["0.2\n"]
     assert github.opened == []
-    assert "m3/task-6f1c0d4e" not in github.branches("the-guish/m3-factory")
+    assert "m3/steady-test" not in github.branches("the-guish/m3-factory")
     workspace = Path(sandbox.home) / "workspaces/workspace-1"
     assert sandbox.inputs == [
         "Review the pull request https://github.com/the-guish/m3-factory/pull/7: "
@@ -574,8 +574,8 @@ async def test_two_tasks_at_once_run_in_two_workspaces(
         return result(status="succeeded", output={"response": DONE})
 
     sandbox.agent = waits_for_the_other
-    one = Task(id="1", inputs=code(), deadline=in_an_hour())
-    two = Task(id="2", inputs=code(), deadline=in_an_hour())
+    one = Task(id="1", inputs={**code(), "branch": "m3/one"}, deadline=in_an_hour())
+    two = Task(id="2", inputs={**code(), "branch": "m3/two"}, deadline=in_an_hour())
     outcomes = await asyncio.gather(runner.run(one, in_an_hour()), runner.run(two, in_an_hour()))
     assert [outcome.error for outcome in outcomes] == [None, None]
     assert sorted(workspace_of(config).name for config in sandbox.configs) == [

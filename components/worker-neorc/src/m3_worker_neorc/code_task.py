@@ -31,6 +31,7 @@ def code_task_inputs(
     *,
     repository: str,
     base_branch: str,
+    branch: str,
     prompt: str,
     harness: str,
     reasoning_effort: str,
@@ -43,6 +44,7 @@ def code_task_inputs(
     return {
         "kind": "code",
         "repositories": [{"name": repository, "base_branch": base_branch}],
+        "branch": branch,
         "prompt": prompt,
         "harness": {"adapter_id": harness, "settings": settings},
         "model": {"provider": model_provider, "model": model},
@@ -54,6 +56,7 @@ async def run_code_task(
     run_id: str,
     repository: str,
     base_branch: str,
+    branch: str,
     prompt: str,
     harness: str,
     reasoning_effort: str,
@@ -64,8 +67,9 @@ async def run_code_task(
 ) -> Any:
     """Run the code task, and return its result: its drafts, the agent's response, the usage.
 
-    ``run_id`` is the neorc run's id. It names the task, and so its branch, ``m3/task-<id>``:
-    a task that runs twice, after a lost lease, pushes over the branch of its first run.
+    ``run_id`` is the neorc run's id, and names the task. ``branch`` is the branch of the task's
+    work, under ``m3/``: a task that runs twice, after a lost lease, pushes over the branch of
+    its first run.
 
     ``runner`` names one of the runners this worker offers, such as ``fabric-openshell`` or a
     runner of the image's own; empty is the runner of ``M3_RUNNER`` (``runs.py``).
@@ -75,6 +79,7 @@ async def run_code_task(
     inputs = code_task_inputs(
         repository=repository,
         base_branch=base_branch,
+        branch=branch,
         prompt=prompt,
         harness=harness,
         reasoning_effort=reasoning_effort,

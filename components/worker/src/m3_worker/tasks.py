@@ -22,7 +22,7 @@ from pydantic import (
     ValidationError,
 )
 
-from m3_core import M3Error
+from m3_core import M3Error, TaskBranch
 
 _Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
@@ -108,6 +108,10 @@ class CodeTask(_Agent):
 
     kind: Literal["code"]
     repositories: Annotated[tuple[Repository, ...], Field(min_length=1)]
+    branch: TaskBranch
+    """The branch of the task's work, in each repository, such as ``m3/fix-login``. The worker
+    starts it from the base branch, pushes it by force and opens its draft from it: a task
+    that runs twice pushes over its first run's branch. ``m3_core.branches`` holds its rule."""
     prompt: Annotated[str, StringConstraints(min_length=1)]
 
 

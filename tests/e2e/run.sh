@@ -81,6 +81,7 @@ code_task() {
 }
 
 CODE_TASK='{"repository": "example/web", "base_branch": "release/1.x",
+    "branch": "m3/healthz",
     "prompt": "Add a health endpoint at /healthz, with a test.",
     "harness": "nvidia.fabric.claude", "model_provider": "anthropic",
     "model": "claude-opus-5-5", "reasoning_effort": "high", "time_limit_minutes": 60}'
@@ -158,7 +159,9 @@ console_get /api/code-task/options | grep -q '"example/web"' ||
     fail "the console's lists hold no example/web"
 answer=$(code_task "$(printf '%s' "$CODE_TASK" | sed 's/release\/1.x/develop/')")
 [ "$(status_of "$answer")" = 422 ] || fail "a branch off the list got $answer"
-printf 'GET /api/code-task/options: the catalog; a branch off the list: 422\n'
+answer=$(code_task "$(printf '%s' "$CODE_TASK" | sed 's#m3/healthz#main#')")
+[ "$(status_of "$answer")" = 422 ] || fail "a task's branch outside m3/ got $answer"
+printf 'GET /api/code-task/options: the catalog; a branch off the list, a task branch outside m3/: 422\n'
 
 step 'a person starts a code task through the console, and the worker runs it'
 run=$(start_code_task)

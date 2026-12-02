@@ -45,9 +45,9 @@ person ──► console ──start a run──► neorc's manager ◄── ne
 - The flow `m3_code_task` has one task: a code task, on the queue `m3-code`
   (`components/worker-neorc/flows/m3_code_task.yaml`). `queues.toml` beside it declares the queue
   as a worker queue.
-- The flow's inputs are the code task's, flat: `repository`, `base_branch`, `prompt`, `harness`,
-  `reasoning_effort` (empty for the harness's default), `model_provider`, `model` and `deadline`,
-  a datetime.
+- The flow's inputs are the code task's, flat: `repository`, `base_branch`, `branch`, `prompt`,
+  `harness`, `reasoning_effort` (empty for the harness's default), `model_provider`, `model` and
+  `deadline`, a datetime.
 - m3-factory reaches neorc's manager over HTTP alone, as three callers of neorc. Each caller
   sends a secret of its own. [components/worker-neorc/README.md](../../components/worker-neorc/README.md)
   lists what a neorc deployment holds for m3-factory ("What m3-factory needs of a neorc
@@ -80,8 +80,8 @@ The worker runs each task with NeMo Fabric, in an OpenShell sandbox that the wor
   the task's inputs. A handler that does not fit stops the start.
 - A run's error fails the neorc task, with the error as the task's error. A result becomes the
   task's result, and the run's output.
-- The run's id names the task's branch, `m3/task-<run id>`. A task that neorc runs twice pushes
-  over the branch of its first run.
+- The flow's input `branch` names the task's branch. A task that neorc runs twice pushes over the
+  branch of its first run.
 - A refused secret stops neorc's worker, and ends the task in hand: neorc's rule.
 
 ### The worker alone
@@ -149,6 +149,7 @@ NeMo Fabric does.
 {
   "kind": "code",
   "repositories": [{ "name": "owner/name", "base_branch": "main" }],
+  "branch": "m3/fix-login",
   "prompt": "...",
   "prepare_env_exec": "name/scripts/prepare-env.sh",
   "run_tests_exec": "name/scripts/run-tests.sh",
@@ -172,6 +173,9 @@ NeMo Fabric does.
 
 - `repositories` names the repositories that the agent works on, each from its base branch. A
   task names one repository or several.
+- `branch` names the task's branch in each repository. It is under `m3/`, since the worker
+  pushes it by force, and each part is one that git takes: `m3_core.branches` holds the rule. The
+  task's caller chooses it: the console proposes one from the description.
 - `prepare_env_exec` and `run_tests_exec` hold the path of an executable, from the workspace's
   folder. Both are optional, and the worker runs both there before the agent of a code task.
 - `prepare_env_exec` sets the workspace up. What it makes stays in the workspace, so its author
@@ -189,7 +193,7 @@ NeMo Fabric does.
 
 A code task ends in draft pull requests.
 
-- The agent works on the branch `m3/task-<id>` of each repository, and commits there. The worker
+- The agent works on the task's branch of each repository, and commits there. The worker
   pushes each branch that holds commits, and opens its draft pull request.
 - A draft takes the subject of the branch's last commit as its title. Its description is the
   agent's response.

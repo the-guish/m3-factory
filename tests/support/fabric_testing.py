@@ -361,6 +361,7 @@ def code(adapter_id: str = CLAUDE, provider: str = "anthropic", **chosen: str) -
     return {
         "kind": "code",
         "repositories": [{"name": "the-guish/m3-factory", "base_branch": "main"}],
+        "branch": "m3/steady-test",
         "prompt": "Make the flaky test steady.",
         "harness": {"adapter_id": adapter_id, "settings": chosen},
         "model": {"provider": provider, "model": "a-model"},

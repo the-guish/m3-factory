@@ -21,6 +21,12 @@ def test_a_code_task_names_its_repositories_its_harness_and_its_model() -> None:
     assert (task.model.provider, task.model.model) == ("openai", "a-model")
 
 
+def test_a_code_task_names_its_branch_under_m3() -> None:
+    task = from_inputs({**code(), "branch": "m3/ada/fix-login"})
+    assert isinstance(task, CodeTask)
+    assert task.branch == "m3/ada/fix-login"
+
+
 def test_a_code_task_may_name_several_repositories() -> None:
     both = code()
     both["repositories"].append({"name": "the-guish/fa1", "base_branch": "release/1.x"})
@@ -85,6 +91,8 @@ def test_an_executable_outside_the_workspace_is_refused(path: str) -> None:
             {"repositories": [{"name": "the-guish/m3-factory", "base_branch": "--upload-pack=x"}]},
             "repositories.0.base_branch: String should match pattern",
         ),
+        ({"branch": "main"}, "branch: Value error, a branch under m3/"),
+        ({"branch": "m3/../main"}, "branch: Value error, a branch under m3/"),
     ],
 )
 def test_a_wrong_code_task_is_refused_by_its_field(changed: dict[str, Any], said: str) -> None:
@@ -110,7 +118,7 @@ def test_a_review_of_what_is_no_pull_request_is_refused(link: str) -> None:
 def test_each_missing_field_is_named() -> None:
     with pytest.raises(TaskRefusedError) as refused:
         from_inputs({"kind": "code", "prompt": "Make the flaky test steady."})
-    for field in ("repositories", "harness", "model"):
+    for field in ("repositories", "branch", "harness", "model"):
         assert f"code.{field}: Field required" in str(refused.value)
 
 

@@ -19,8 +19,9 @@ the neorc worker receives it, claims it, and calls the handler with the run's in
 
 | input | holds |
 |---|---|
-| `run_id` | the run's id, from `neorc.flow_run_id`: it names the task and its branch, `m3/task-<run id>` |
+| `run_id` | the run's id, from `neorc.flow_run_id`: it names the task |
 | `repository`, `base_branch` | the repository, as `owner/name`, and the branch the agent starts from |
+| `branch` | the task's branch, under `m3/`: the worker pushes it by force and opens its draft from it |
 | `prompt` | the task's description |
 | `harness` | the id of the harness's Fabric adapter, such as `nvidia.fabric.claude` |
 | `reasoning_effort` | one of the harness's effort values, or empty for its default |
@@ -109,7 +110,8 @@ neorc runs the flow in one process, with the stand-in runner:
 
     M3_RUNNER=receipt uv run neorc run components/worker-neorc/neorc-code \
         --flows-dir components/worker-neorc/flows --flow m3_code_task --inputs '{
-          "repository": "acme/web", "base_branch": "main", "prompt": "Add a health check.",
+          "repository": "acme/web", "base_branch": "main", "branch": "m3/health-check",
+          "prompt": "Add a health check.",
           "harness": "nvidia.fabric.claude", "reasoning_effort": "",
           "model_provider": "anthropic", "model": "claude-opus-5-5",
           "deadline": {"$datetime": "2100-01-01T00:00:00+00:00"}}'

@@ -18,7 +18,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from oneberth_access import Access, Principal, require
-from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError
+from pydantic import AfterValidator, BaseModel, ConfigDict, StringConstraints, ValidationError
 from starlette.responses import Response
 
 from m3_console import github
@@ -30,6 +30,7 @@ from m3_console.guard import allowed_names, host_refusal, read_refusal, write_re
 from m3_console.neorc import NeorcError, NeorcManager
 from m3_console.settings import Settings
 from m3_console.ui import STATIC, mount_extensions, mount_ui
+from m3_core import task_branch
 
 CODE_TASK_FLOW = "m3_code_task"
 """The neorc flow of a code task: components/worker-neorc/flows/m3_code_task.yaml."""
@@ -87,6 +88,9 @@ class NewCodeTask(BaseModel):
 
     repository: _Text
     base_branch: _Text
+    branch: Annotated[str, StringConstraints(strip_whitespace=True), AfterValidator(task_branch)]
+    """The branch of the task's work, under ``m3/``. The form proposes one from the
+    description."""
     prompt: Annotated[
         str,
         StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_PROMPT_CHARACTERS),
@@ -338,6 +342,7 @@ def create_app(
         inputs = {
             "repository": task.repository,
             "base_branch": task.base_branch,
+            "branch": task.branch,
             "prompt": task.prompt,
             "harness": task.harness,
             "reasoning_effort": task.reasoning_effort,
@@ -360,8 +365,7 @@ def create_app(
                 "flow": run.flow,
                 "status": run.status,
                 "deadline": deadline.isoformat().replace("+00:00", "Z"),
-                # The worker names the task's branch after the run.
-                "branch": f"m3/task-{run.id}",
+                "branch": task.branch,
                 "run_url": f"{base}/ui/#/runs/{run.id}" if base else None,
             },
             status_code=201,

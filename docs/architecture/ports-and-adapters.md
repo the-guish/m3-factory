@@ -58,7 +58,7 @@ The image `m3-worker-neorc` holds a code location with one module:
 from m3_worker_neorc import run_code_task
 
 
-async def code_task(run_id, repository, base_branch, prompt, harness,
+async def code_task(run_id, repository, base_branch, branch, prompt, harness,
                     reasoning_effort, model_provider, model, deadline):
     return await run_code_task(run_id=run_id, repository=repository, ...)
 ```
@@ -69,8 +69,8 @@ async def code_task(run_id, repository, base_branch, prompt, harness,
   calls `m3_worker_neorc` inside its body.
 - `run_code_task` builds the inputs of a code task from the flow's flat inputs, and hands the task
   to the `Runner`. An error of the run raises, and fails the neorc task with the error.
-- The run's id names the task, and so its branch, `m3/task-<run id>`. A task that neorc runs
-  twice, after a lost lease, pushes over the branch of its first run.
+- The run's id names the task. The flow's input `branch` names its branch, under `m3/`. A task
+  that neorc runs twice, after a lost lease, pushes over the branch of its first run.
 - `M3_RUNNER` names the runner, as for the worker's own loop. The process makes one runner at its
   first task, and keeps it: the runner keeps the worker's sandbox between two tasks.
 - A handler may name a runner of its own instead ("A runner of your own", below). The process then
