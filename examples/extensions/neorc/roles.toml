@@ -46,11 +46,7 @@ permissions = [
 ]
 applications = ["m3-console"]
 
-# The workers of the packs, each on its own queue alone.
-[roles.worker-sec-triage-functions]
-permissions = ["neorc/queues/sec-triage-functions:work"]
-applications = ["worker-sec-triage-functions"]
-
-[roles.worker-multi-review-functions]
-permissions = ["neorc/queues/multi-review-functions:work"]
-applications = ["worker-multi-review-functions"]
+# The functions worker, with every pack's functions/, on the queue of their tasks alone.
+[roles.m3-functions]
+permissions = ["neorc/queues/m3-functions:work"]
+applications = ["m3-functions"]

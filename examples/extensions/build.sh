@@ -15,11 +15,15 @@
 # 3. The code worker: the deployment's own, with code-worker/build.sh, as m3-code-worker-own; then
 #    every pack's runners/ on top of it, with m3-factory's components/worker-neorc/extensions,
 #    as <prefix>m3-code-worker:<tag>: the one code worker of the deployment.
-# 4. The console, with the screens of every pack's ui/, as <prefix>m3-console-extensions:<tag>.
-# 5. Each worker of the packs, with its own packs/<pack>/workers/<queue>/build.sh, as
-#    <prefix>m3-ext-<queue>:<tag>.
+# 4. The functions worker: every pack's functions/, its Python tasks, on m3-worker-basic, with
+#    m3-factory's components/worker-basic/extensions, as <prefix>m3-functions-worker:<tag>: the
+#    one worker of every pack's Python tasks.
+# 5. The console, with the screens of every pack's ui/, as <prefix>m3-console-extensions:<tag>.
+# 6. A pack's worker of its own, for tasks in another language, when the pack has one: its own
+#    packs/<pack>/workers/<queue>/build.sh, as <prefix>m3-ext-<queue>:<tag>.
 #
-# It prints the images of the packs last: the ones a deployment pushes and runs.
+# Each shared image names the folders of the packs it takes. It prints the images of the packs
+# last: the ones a deployment pushes and runs.
 #
 # Variables:
 #
@@ -44,6 +48,17 @@ build() {
     docker build --quiet ${M3_BUILD_ARGS:-} "$@" >/dev/null
 }
 
+# The folders of the packs that a shared image took: packs/<pack>/<folder>, for each pack.
+from_packs() {
+    found=no
+    for folder in "$packs"/*/"$1"; do
+        [ -d "$folder" ] || continue
+        printf '   %s\n' "${folder#"$here"/}"
+        found=yes
+    done
+    [ "$found" = yes ] || printf '   no pack has a %s/ folder\n' "$1"
+}
+
 build 'm3-factory: m3-worker' -f "$m3/components/worker/Dockerfile" -t m3-worker "$m3"
 build 'm3-factory: m3-worker-neorc' -f "$m3/components/worker-neorc/Dockerfile" \
     -t m3-worker-neorc "$m3"
@@ -58,17 +73,26 @@ code_worker="${prefix}m3-code-worker:$tag"
 build "the code worker, with the packs' runners: $code_worker" \
     -f "$m3/components/worker-neorc/extensions/Dockerfile" --build-arg BASE=m3-code-worker-own \
     --build-context "extensions=$packs" -t "$code_worker" "$m3/components/worker-neorc/extensions"
+from_packs runners
+
+functions_worker="${prefix}m3-functions-worker:$tag"
+build "the functions worker, with the packs' functions: $functions_worker" \
+    -f "$m3/components/worker-basic/extensions/Dockerfile" --build-arg BASE=m3-worker-basic \
+    --build-context "extensions=$packs" -t "$functions_worker" \
+    "$m3/components/worker-basic/extensions"
+from_packs functions
 
 console="${prefix}m3-console-extensions:$tag"
 build "the console, with the packs' screens: $console" -f "$m3/components/console/Dockerfile" \
     --build-context "extensions=$packs" -t "$console" "$m3"
-built="$code_worker $console"
+from_packs ui
+built="$code_worker $functions_worker $console"
 
 for script in "$packs"/*/workers/*/build.sh; do
     [ -f "$script" ] || continue
     queue=$(basename "$(dirname "$script")")
     image="${prefix}m3-ext-$queue:$tag"
-    printf '== the worker of %s: %s\n' "$queue" "$image"
+    printf "== the pack's own worker of %s: %s\n" "$queue" "$image"
     IMAGE=$image sh "$script"
     built="$built $image"
 done

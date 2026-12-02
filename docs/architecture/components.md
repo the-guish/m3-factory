@@ -6,7 +6,7 @@ neorc. A component in Python uses Python 3.12 and `uv`.
 | component | folder | language | role |
 |---|---|---|---|
 | worker | `components/worker/`, `components/worker-neorc/` | Python | runs a task with NeMo Fabric, in an OpenShell sandbox that it keeps; the neorc worker runs it as a neorc task |
-| basic worker | `components/worker-basic/` | Python | neorc's worker without an agent: the base image of the extensions' workers ([extensions.md](extensions.md)) |
+| basic worker | `components/worker-basic/` | Python | neorc's worker without an agent: the base of the functions worker, which runs every extension pack's Python tasks ([extensions.md](extensions.md)) |
 | sandbox | `components/sandbox/` | a Dockerfile alone | the image of a worker's OpenShell sandbox, with the three harnesses |
 | tools | `components/tools/` | Python, FastAPI and MCP | serves operations to the agent, as MCP tools and as an HTTP API |
 | reverse proxy | `components/cred-proxy/`, `components/cred-authz/` | Envoy with Lua; Python for `cred-authz` | adds the credentials to the agent's requests |
@@ -592,14 +592,15 @@ is no local environment. `examples/extensions/build.sh` builds its images, and
 | `neorc-scheduler` | neorc's scheduler |
 | `flows-upload` | once, as `m3-ci`: declares the queues and uploads m3-factory's flows and the packs' |
 | `worker` | the code worker, with the `receipt` runner and the packs' runners |
-| `ext-<queue>` | each worker of the packs |
+| `functions-worker` | the functions worker, with every pack's functions, on `m3-functions` |
 | `console` | the console, with sign-in, the packs' screens and `catalog.toml`, at `http://127.0.0.1:8081` |
 | `shell` | oneberth's shell, over the console and neorc's UI, at `http://127.0.0.1:8000` |
 
 - neorc's processes and m3-factory's share the manager's address and a secret each. The manager
   alone mounts its database.
 - `examples/extensions/neorc/` holds the manager's `oneberth.toml` and `roles.toml`. The callers
-  are neorc's scheduler, `m3-ci`, `m3-worker`, `m3-console`, and one per worker of the packs.
+  are neorc's scheduler, `m3-ci`, `m3-worker`, `m3-console` and `m3-functions`, the functions
+  worker's.
 - `examples/extensions/test.env` holds the secrets, for the tests on one host alone. Compose hands
   the workers and the console each its own secret as a file, under `/run/secrets/`.
 - The identity provider of `oneberth.toml` is the Keycloak of the tests. Its realm, in

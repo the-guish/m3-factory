@@ -14,7 +14,8 @@
 # | http://127.0.0.1:8081    | the console, with sec-triage's screen on its rail     |
 # | http://127.0.0.1:8420    | neorc's manager and its UI; sign in as ada, password ada |
 #
-# A worker of your own is a service like ext-sec-triage-functions: its image, its queue, and its caller's
+# Every pack's Python tasks run on one worker, functions-worker. A pack's worker of its own, for
+# tasks in another language, is a service ext-<queue>: its image, its queue, and its caller's
 # secret, which neorc/oneberth.toml and neorc/roles.toml name. test.env holds the secrets, for
 # the tests alone. `docker compose down --volumes` forgets neorc's database.
 
@@ -49,8 +50,7 @@ services:
       NEORC_CALLER_M3_CI_SECRET: ${NEORC_CALLER_M3_CI_SECRET:?pass --env-file test.env}
       NEORC_CALLER_M3_WORKER_SECRET: ${NEORC_CALLER_M3_WORKER_SECRET:?pass --env-file test.env}
       NEORC_CALLER_M3_CONSOLE_SECRET: ${NEORC_CALLER_M3_CONSOLE_SECRET:?pass --env-file test.env}
-      NEORC_CALLER_WORKER_SEC_TRIAGE_FUNCTIONS_SECRET: ${NEORC_CALLER_WORKER_SEC_TRIAGE_FUNCTIONS_SECRET:?pass --env-file test.env}
-      NEORC_CALLER_WORKER_MULTI_REVIEW_FUNCTIONS_SECRET: ${NEORC_CALLER_WORKER_MULTI_REVIEW_FUNCTIONS_SECRET:?pass --env-file test.env}
+      NEORC_CALLER_M3_FUNCTIONS_SECRET: ${NEORC_CALLER_M3_FUNCTIONS_SECRET:?pass --env-file test.env}
     volumes:
       - neorc-manager:/data
       - ./neorc:/etc/neorc:ro
@@ -143,38 +143,22 @@ services:
     secrets:
       - neorc-worker
 
-  # sec-triage's worker without an agent: the executables of
-  # packs/sec-triage/workers/sec-triage-functions/, which route the triage and write the report.
-  ext-sec-triage-functions:
+  # The functions worker, without an agent: every pack's Python tasks, from its functions/, on the
+  # queue m3-functions. sec-triage's route the triage and write the report; multi-review's plan
+  # the reviewers, collect their reviews and write the report, and read CI on GitHub for ci_fix.
+  # The image runs 50 tasks at once: a round of ci_fix holds one as long as CI runs.
+  functions-worker:
     <<: *built
-    image: ${M3_IMAGE_PREFIX:-}m3-ext-sec-triage-functions:${M3_IMAGE_TAG:-latest}
+    image: ${M3_IMAGE_PREFIX:-}m3-functions-worker:${M3_IMAGE_TAG:-latest}
     depends_on:
       flows-upload:
         condition: service_completed_successfully
     environment:
       <<: *neorc-client
-      M3_NEORC_QUEUE: sec-triage-functions
-      M3_NEORC_TOKEN_FILE: /run/secrets/worker-sec-triage-functions
+      M3_NEORC_QUEUE: m3-functions
+      M3_NEORC_TOKEN_FILE: /run/secrets/neorc-functions
     secrets:
-      - worker-sec-triage-functions
-
-  # multi-review's worker without an agent: the executables of
-  # packs/multi-review/workers/multi-review-functions/, which plan the reviewers, collect their
-  # reviews and write the report, and the handlers of ci_fix, which read CI on GitHub. A round of
-  # ci_fix waits for CI as long as CI runs, so the worker runs several tasks at once.
-  ext-multi-review-functions:
-    <<: *built
-    image: ${M3_IMAGE_PREFIX:-}m3-ext-multi-review-functions:${M3_IMAGE_TAG:-latest}
-    command: ["m3-worker-basic", "--concurrency", "8"]
-    depends_on:
-      flows-upload:
-        condition: service_completed_successfully
-    environment:
-      <<: *neorc-client
-      M3_NEORC_QUEUE: multi-review-functions
-      M3_NEORC_TOKEN_FILE: /run/secrets/worker-multi-review-functions
-    secrets:
-      - worker-multi-review-functions
+      - neorc-functions
 
   # The console, with every pack's screens compiled in.
   console:
@@ -221,16 +205,14 @@ services:
     ports:
       - "127.0.0.1:${M3_SHELL_PORT:-8000}:8000"
 
-# Each secret of m3-factory's processes and of the packs' workers, as a file under /run/secrets/.
+# Each secret of m3-factory's processes, as a file under /run/secrets/.
 secrets:
   neorc-worker:
     environment: NEORC_CALLER_M3_WORKER_SECRET
   neorc-console:
     environment: NEORC_CALLER_M3_CONSOLE_SECRET
-  worker-sec-triage-functions:
-    environment: NEORC_CALLER_WORKER_SEC_TRIAGE_FUNCTIONS_SECRET
-  worker-multi-review-functions:
-    environment: NEORC_CALLER_WORKER_MULTI_REVIEW_FUNCTIONS_SECRET
+  neorc-functions:
+    environment: NEORC_CALLER_M3_FUNCTIONS_SECRET
 
 volumes:
   neorc-manager:

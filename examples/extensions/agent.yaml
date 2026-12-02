@@ -14,7 +14,7 @@
 # as a provider, and the sandbox holds placeholders. The gateway swaps a placeholder for its token
 # on the way to GitHub or Anthropic alone: the agent and the code worker never see a token. Two
 # readers of GitHub hold GITHUB_TOKEN itself: the console, which lists the repositories, and
-# multi-review's worker, which reads CI for the flow ci_fix.
+# the functions worker, whose packs' functions read GitHub, such as multi-review's ci_fix.
 
 services:
   worker:
@@ -37,10 +37,13 @@ services:
       # "+ Code Task" lists the repositories that the token pushes to, in place of catalog.toml's.
       M3_FACTORY_CONSOLE_GITHUB_TOKEN: ${GITHUB_TOKEN:?pass --env-file .env, with GITHUB_TOKEN}
 
-  # multi-review's ci_fix reads the pull request's checks, statuses and jobs' logs with the token.
-  ext-multi-review-functions:
+  # Every pack's functions read GitHub with the token, through m3_worker_basic.github: such as
+  # multi-review's ci_fix, which reads a pull request's checks, statuses and jobs' logs.
+  functions-worker:
     environment:
-      MULTI_REVIEW_GITHUB_TOKEN: ${GITHUB_TOKEN:?pass --env-file .env, with GITHUB_TOKEN}
+      M3_GITHUB_TOKEN_FILE: /run/secrets/github-token
+    secrets:
+      - github-token
 
   # The gateway's keys, made once in its volume: they sign the token of each sandbox.
   openshell-keys:
@@ -92,6 +95,11 @@ services:
     volumes:
       - ./openshell/github.yaml:/etc/m3/openshell/github.yaml:ro
       - ./openshell/claude.yaml:/etc/m3/openshell/claude.yaml:ro
+
+# The token of .env, as a file of the functions worker.
+secrets:
+  github-token:
+    environment: GITHUB_TOKEN
 
 volumes:
   openshell:

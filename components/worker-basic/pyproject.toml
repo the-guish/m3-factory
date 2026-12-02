@@ -14,6 +14,8 @@ dependencies = [
     # the commit of neorc that uv builds.
     "neorc[http]",
     "neorc-core",
+    # The packs' functions read GitHub's API with m3_worker_basic.github.
+    "httpx>=0.28",
 ]
 
 [project.scripts]
