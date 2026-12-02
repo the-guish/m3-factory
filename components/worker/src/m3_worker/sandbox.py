@@ -142,7 +142,14 @@ class OpenShellSandbox(Sandbox):
         self._name = ""
         self._id = ""
         self._starting = asyncio.Lock()
-        self._detaching: set[asyncio.Task[None]] = set()
+        # Fabric keeps one record of the sandbox for all of its attachments. It refuses a start
+        # while another start or a release is in flight, and a release while any runtime of the
+        # sandbox has not stopped. The runs take turns to start, and their agents work at the
+        # same time. The attachments are released with the sandbox, once its runs have stopped.
+        self._lifecycle = asyncio.Lock()
+        self._attachments: dict[tuple[str, str], EnvironmentHandle] = {}
+        """The attachment for each sandbox id and workspace folder, which every run there shares."""
+        self._stopping: set[asyncio.Task[None]] = set()
         access = settings.openshell
         self._workspace = access.workspace or str(settings.connection.get("workspace") or "default")
 
@@ -262,22 +269,14 @@ class OpenShellSandbox(Sandbox):
     ) -> RunResult:
         """One runtime in the config's workspace, and one invocation, or two with ``again``.
 
-        Fabric binds a prepared environment to one workspace folder. So each run attaches to
-        the worker's sandbox anew, with the folder of its own workspace.
+        Fabric binds an environment to one workspace folder. So the sandbox is attached once
+        for each workspace's folder, and the runs in that folder start their runtimes there.
         """
-        assert config.environment is not None
-        config.environment.connection["sandbox_id"] = self._id
-        config.environment.settings.update(self._environment_settings(self._name))
-        reference = EnvironmentReference.from_mapping(
-            {
-                "provider": "openshell",
-                "resource": {"sandbox_name": self._name, "sandbox_id": self._id},
-            }
-        )
-        attached = await self._fabric.attach_environment(config, reference)
+        attached = await self._attachment(config)
         runtime: Runtime | None = None
         try:
-            runtime = await self._fabric.start_runtime_in(config, attached)
+            async with self._lifecycle:
+                runtime = await self._fabric.start_runtime_in(config, attached)
             result = await self._invoke(runtime, text)
             more = None if again is None else again(result)
             if more is not None:
@@ -285,11 +284,33 @@ class OpenShellSandbox(Sandbox):
                 result = await self._invoke(runtime, more)
             return result
         finally:
-            # The runtime stops and the run detaches even when the run is cancelled meanwhile.
-            detaching = asyncio.create_task(self._detach(runtime, attached))
-            self._detaching.add(detaching)
-            detaching.add_done_callback(self._detaching.discard)
-            await asyncio.shield(detaching)
+            if runtime is not None:
+                # The runtime stops even when the run is cancelled meanwhile.
+                stopping = asyncio.create_task(self._stop(runtime))
+                self._stopping.add(stopping)
+                stopping.add_done_callback(self._stopping.discard)
+                await asyncio.shield(stopping)
+
+    async def _attachment(self, config: FabricConfig) -> EnvironmentHandle:
+        """The sandbox's attachment for the config's workspace, attached on its first run."""
+        assert config.environment is not None
+        config.environment.connection["sandbox_id"] = self._id
+        config.environment.settings.update(self._environment_settings(self._name))
+        # The sandbox's id is part of the key: an attach that ends once the sandbox is made again
+        # serves no run of the new one.
+        key = (self._id, str(config.environment.workspace))
+        attached = self._attachments.get(key)
+        if attached is None:
+            # A workspace holds one task at a time: no other run attaches its folder meanwhile.
+            reference = EnvironmentReference.from_mapping(
+                {
+                    "provider": "openshell",
+                    "resource": {"sandbox_name": self._name, "sandbox_id": self._id},
+                }
+            )
+            attached = await self._fabric.attach_environment(config, reference)
+            self._attachments[key] = attached
+        return attached
 
     async def _invoke(self, runtime: Runtime, text: str) -> RunResult:
         """One invocation of the runtime. A cancellation stops the runtime first."""
@@ -305,15 +326,6 @@ class OpenShellSandbox(Sandbox):
                 invocation.exception()
             raise
 
-    async def _detach(self, runtime: Runtime | None, attached: EnvironmentHandle) -> None:
-        """Stop the runtime, then leave the sandbox as it is. A failure of one step is logged."""
-        if runtime is not None:
-            await self._stop(runtime)
-        try:
-            await self._fabric.release_environment(attached)
-        except Exception as error:
-            _log.warning("the run did not detach from the sandbox: %s", error)
-
     async def _stop(self, runtime: Runtime) -> None:
         """Stop the runtime. A runtime that is stopped already takes a second stop."""
         try:
@@ -322,6 +334,8 @@ class OpenShellSandbox(Sandbox):
             _log.warning("the runtime did not stop: %s", error)
 
     async def close(self) -> None:
+        # The runtimes of runs that were cancelled finish stopping before the sandbox ends.
+        await asyncio.gather(*self._stopping)
         await self._end()
         if self._token is not None:
             await self._token.close()
@@ -332,13 +346,21 @@ class OpenShellSandbox(Sandbox):
         """End the sandbox, its token and its token's provider. Each step is tried."""
         owned, self._owned = self._owned, None
         name, self._name = self._name, ""
-        if owned is not None:
-            try:
-                await self._fabric.release_environment(owned)
-            except Exception as error:
-                _log.warning(
-                    "the sandbox %s was not ended, and may be left behind: %s", name, error
-                )
+        attachments, self._attachments = self._attachments, {}
+        async with self._lifecycle:
+            # A detach changes nothing in the sandbox. Fabric refuses it while a runtime is there.
+            for attached in attachments.values():
+                try:
+                    await self._fabric.release_environment(attached)
+                except Exception as error:
+                    _log.warning("the sandbox %s was not detached: %s", name, error)
+            if owned is not None:
+                try:
+                    await self._fabric.release_environment(owned)
+                except Exception as error:
+                    _log.warning(
+                        "the sandbox %s was not ended, and may be left behind: %s", name, error
+                    )
         if self._token is None:
             return
         await self._token.revoke()
