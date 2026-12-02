@@ -1,11 +1,13 @@
 # The queues of multi-review's flows. `neorc flows upload` declares the queues before the flows.
 #
-# - multi-review-functions is a worker queue, served by the pack's worker of the same name
-#   (workers/multi-review-functions/). The agents' tasks run on the code worker's queue, m3-code.
+# - m3-functions is the worker queue of every pack's Python tasks, which the functions worker
+#   serves: the functions of functions/. Each pack that uses it declares it, so a pack uploads
+#   alone; a queue declared twice stays as it is. The agents' tasks run on the code worker's
+#   queue, m3-code.
 # - review-ack is an external queue, of review_with_report: no worker serves it, and
 #   a person completes its tasks in neorc's UI, on the queue's page. Its pending tasks are the
 #   reports nobody has acknowledged yet.
-[queues.multi-review-functions]
+[queues.m3-functions]
 kind = "worker"
 
 [queues.review-ack]

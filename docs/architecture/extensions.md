@@ -1,7 +1,7 @@
 # Extensions
 
-A deployment extends m3-factory with packs of its own: workers that run other tasks, the flows
-that schedule them, and screens of the console that start them. A pack is a folder, and the
+A deployment extends m3-factory with packs of its own: runners of agents and Python functions
+that run other tasks, the flows that schedule them, and screens of the console that start them. A pack is a folder, and the
 deployment's images hold it. It is the deployment's own code: it runs with the rights of the
 worker and of the console it is built into.
 
@@ -23,11 +23,8 @@ extensions/
       runners/                  the pack's runners, for the code worker
         runners.toml            lists them: name = "module:attribute"
         sec_triage.py
-      workers/
-        sec-triage-functions/   a worker without an agent, on the queue sec-triage-functions
-          Dockerfile            FROM m3-worker-basic
-          build.sh
-          executables/          its tasks, in any language
+      functions/                the pack's Python tasks, for the functions worker
+        sec_triage_functions.py
       flows/
         queues.toml             declares the pack's queues
         *.yaml                  the pack's neorc flows
@@ -37,57 +34,80 @@ extensions/
     another-pack/
 ```
 
-- **A worker serves the queue of its folder's name.** `workers/sec-triage-functions/` serves
-  `sec-triage-functions`.
-  A queue has one pack's worker alone, and the pack's `flows/queues.toml` declares it.
-- **A pack holds all of its own**: its runners, workers, flows and screens. `build.sh` loops over
-  `packs/`: a pack's runners need no change to `code-worker/`, so a host with many packs holds
-  the same `code-worker/` as one with a single pack.
+- **A pack holds all of its own**: its runners, functions, flows and screens. `build.sh` gathers
+  each kind from every pack into one image: a pack needs no change to `code-worker/` or to the
+  build, so a host with many packs holds the same `code-worker/` as one with a single pack.
 - **There is one code worker**, and it replaces m3-factory's. `code-worker/` is the deployment's
   own, with what every pack and every instance shares, and the build adds each pack's
   `runners/` on top of it. The packs' flows and screens start code tasks on those runners.
+- **There is one functions worker**, for every pack's Python tasks, on the queue `m3-functions`.
+  The build copies each pack's `functions/` into it.
 - Every part is optional. A pack of flows alone runs on the workers of other packs, or on
   m3-factory's own.
 
 ## Workers
 
-A worker is an image, built from its folder with its `Dockerfile`. It starts from one of two
-images of m3-factory.
+A deployment's packs share two workers, each built from an image of m3-factory with every pack's
+folder of its kind.
 
-| base image | holds | a task of it is |
-|---|---|---|
-| `m3-worker-basic` | neorc's worker alone: no Fabric, no OpenShell | an executable of `executables/`, or a Python handler |
-| `m3-worker-neorc` | neorc's worker, with m3-factory's runners and the code task | a code task of `m3_code_task`, on the runner it names |
+| worker | queue | base image | takes from each pack | a task of it is |
+|---|---|---|---|---|
+| the code worker | `m3-code` | `m3-worker-neorc` | `runners/` | a code task or a review task, on the runner it names |
+| the functions worker | `m3-functions` | `m3-worker-basic` | `functions/` | a Python function, `module:function` |
 
 Both start `neorc worker start` with the image's code location, `/app/neorc-code`, on the queue
 of `M3_NEORC_QUEUE`, with the secret of the file of `M3_NEORC_TOKEN_FILE`.
 
-### A worker without an agent
+### The functions worker
 
-```dockerfile
-FROM m3-worker-basic
-COPY executables/ /app/neorc-code/executables/
-```
-
-A flow names an executable by its path, `executables/pick-reviewer`. neorc's worker writes the
-task's inputs to its standard input as one JSON object, and reads its result from its standard
-output as one JSON value. An exit code other than 0 fails the task, and standard error says why
-(neorc's `docs/specs/workers-and-manager.md`, "Executables").
+A pack's tasks that need no agent are Python functions, in modules of the pack's `functions/`.
+A flow names one by its module and its name:
 
 ```yaml
 steps:
   pick_reviewer:
-    queue: sec-triage-functions
-    handler: executables/pick-reviewer
+    queue: m3-functions
+    handler: sec_triage_functions:pick_reviewer
     params:
       triage: tasks.triage
 ```
 
-- The image has Python 3.12. An executable in another language installs its runtime in the
-  `Dockerfile`.
-- An executable runs with the worker's environment, which holds the worker's neorc secret. It
-  is the deployment's own code, as the worker is.
-- A Python handler goes in `/app/neorc-code/` as a module, as for a coding worker.
+neorc's worker calls the function with the task's inputs, by name. Its return value is the
+task's result, and an exception fails the task with its message (neorc's
+`docs/specs/workers-and-manager.md`, "Handlers"). An `async` function waits without holding the
+worker's other tasks, as multi-review's `ci_fix` does while CI runs.
+
+m3-factory's `components/worker-basic/extensions/Dockerfile` builds the worker `FROM`
+`m3-worker-basic`, with the folder of packs as the build context `extensions`. It copies each
+module of every pack's `functions/` to the root of the code location:
+
+    docker build -f components/worker-basic/extensions/Dockerfile \
+        --build-arg BASE=m3-worker-basic --build-context extensions=extensions/packs \
+        -t m3-functions-worker components/worker-basic/extensions
+
+- **A pack names its modules after itself**: `sec_triage_functions`, `multi_review_ci`. A module
+  is a `.py` file or a package's folder. A module that two packs hold stops the build, and so
+  does a name that is no Python identifier (`m3_worker_basic.packs`).
+- **The build imports each module.** A module that does not import fails the build, rather than
+  a task.
+- **Each pack that uses the queue declares it**, in its `flows/queues.toml`, as a worker queue.
+  A pack then uploads alone, and a queue declared twice stays as it is.
+- **The worker runs every pack's code in one process**, with one environment. A pack's setting,
+  such as multi-review's `MULTI_REVIEW_GITHUB_TOKEN`, is in reach of every pack's functions.
+- **A function's dependencies are the worker's.** `m3-worker-basic` holds neorc's worker and its
+  `httpx`. A package that a pack needs goes in an image of the deployment's own, which `BASE`
+  names, as `code-worker/` does for the code worker.
+- `--concurrency` of `m3-worker-basic` sets how many tasks run at once. A long wait holds one
+  place: `examples/extensions` runs 8.
+
+### A pack's own worker
+
+A task in another language, or one that needs system packages of its own, runs on a worker of
+its pack's: `workers/<queue>/`, with its `Dockerfile` and `build.sh`, `FROM m3-worker-basic`.
+The worker serves the queue of its folder's name, which the pack's `flows/queues.toml` declares.
+Its tasks are executables of `executables/`: neorc's worker writes the task's inputs to an
+executable's standard input as one JSON object, and reads its result from its standard output
+(neorc's `docs/specs/workers-and-manager.md`, "Executables"). The example's packs have none.
 
 ### The code worker
 
@@ -180,10 +200,10 @@ pydantic model of its answer, whose JSON Schema it sends, and its model:
 | `sec-review` | a review for security alone: a verdict, and findings with file, line, severity and fix | Claude Opus 5.5, medium effort |
 | `sec-review-deep` | the same review | Claude Fable 5.2, extra-high effort |
 
-The flow `sec_triage` chains them: `triage` on `sec-triage`; `pick_reviewer`, an executable of the
-pack, which turns the triage into a runner's name, `sec-review-deep` for a pull request that
-touches security and `sec-review` for any other; `review`, which takes that name as its runner;
-and `report`, an executable that writes the report in Markdown, the run's output. A step's
+The flow `sec_triage` chains them: `triage` on `sec-triage`; `pick_reviewer`, a function of the
+pack's `functions/`, which turns the triage into a runner's name, `sec-review-deep` for a pull
+request that touches security and `sec-review` for any other; `review`, which takes that name as
+its runner; and `report`, a function that writes the report in Markdown, the run's output. A step's
 result is the next step's parameter: the flow needs no switch.
 
 The runners ask the agent that `SEC_TRIAGE_AGENT` names: `fabric-openshell` in a deployment, or
@@ -321,13 +341,14 @@ extensions/
   code-worker/
     build.sh                    builds the deployment's own code worker
     Dockerfile
-  packs/<pack>/workers/<queue>/
+  packs/<pack>/workers/<queue>/ a pack's own worker, when it has one
     build.sh                    builds this worker's image, under the name IMAGE gives it
     Dockerfile
 ```
 
-`examples/extensions/build.sh` and each worker's `build.sh` there are samples: copy them beside
-your packs, and adapt them. The packs' `build.sh` builds, in order:
+`examples/extensions/build.sh` is a sample: copy it beside your packs, and adapt it. It builds
+one image of each shared kind from every pack's folder of that kind, and prints the folders it
+took. It builds, in order:
 
 1. m3-factory's base images, from the checkout in `M3_FACTORY_DIR`: `m3-worker`,
    `m3-worker-neorc` and `m3-worker-basic`.
@@ -336,11 +357,20 @@ your packs, and adapt them. The packs' `build.sh` builds, in order:
 3. The code worker: the deployment's own, by running `code-worker/build.sh` with
    `IMAGE=m3-code-worker-own`; then every pack's `runners/` on top of it, with
    `components/worker-neorc/extensions/Dockerfile`, as `<prefix>m3-code-worker:<tag>`.
-4. The console, with every pack's `ui/`, as `<prefix>m3-console-extensions:<tag>`.
-5. Each worker of the packs, by running its own `build.sh` with
+4. The functions worker: every pack's `functions/` on `m3-worker-basic`, with
+   `components/worker-basic/extensions/Dockerfile`, as `<prefix>m3-functions-worker:<tag>`.
+5. The console, with every pack's `ui/`, as `<prefix>m3-console-extensions:<tag>`.
+6. A pack's own worker, when it has one, by running its own `build.sh` with
    `IMAGE=<prefix>m3-ext-<queue>:<tag>`.
 
-It lists the deployment's images last: the code worker's, the console's and each pack worker's.
+| image | takes |
+|---|---|
+| `m3-code-worker` | `packs/*/runners/` |
+| `m3-functions-worker` | `packs/*/functions/` |
+| `m3-console-extensions` | `packs/*/ui/` |
+
+It lists the deployment's images last: the code worker's, the functions worker's, the
+console's and each pack's own worker's.
 
 | variable | does |
 |---|---|
@@ -349,7 +379,7 @@ It lists the deployment's images last: the code worker's, the console's and each
 | `M3_IMAGE_TAG` | each image's tag, `latest` by default |
 | `M3_BUILD_ARGS` | more arguments for `docker build`, such as `--platform linux/amd64` |
 
-- **A worker's `build.sh` is the pack's own.** It builds the image any way it likes, with build
+- **A pack's own worker's `build.sh` is the pack's own.** It builds the image any way it likes, with build
   arguments, secrets or more contexts, as long as it tags the image that `IMAGE` names. The
   sample runs `docker build` on the worker's folder.
 - **`build.sh` builds, and pushes nothing.** A deployment's own pipeline logs in to its registry
@@ -362,8 +392,8 @@ It lists the deployment's images last: the code worker's, the console's and each
 
 `examples/extensions/compose.yaml` runs m3-factory with the folder's packs on one host, alone:
 neorc's manager and scheduler, Keycloak, the upload of every flow, the code worker with every
-pack's runners, a worker per queue of the packs, the console with the packs' screens, and
-oneberth's shell. **It
+pack's runners, the functions worker with every pack's functions, the console with the packs'
+screens, and oneberth's shell. **It
 builds nothing**: it runs the images that `build.sh` built, under the names of the same
 `M3_IMAGE_PREFIX` and `M3_IMAGE_TAG`, and pulls none of them.
 
@@ -375,14 +405,16 @@ The folder holds all it runs, and is the Compose project of the tests too:
 
 | file | holds |
 |---|---|
-| `compose.yaml` | the services; `worker`, the code worker, and `ext-<queue>` for each worker of the packs |
-| `neorc/oneberth.toml`, `neorc/roles.toml` | neorc's callers and roles: m3-factory's, and `worker-<queue>` for each worker, whose role works its queue alone |
+| `compose.yaml` | the services; `worker`, the code worker; `functions-worker`, the functions worker; and `ext-<queue>` for a pack's own worker |
+| `neorc/oneberth.toml`, `neorc/roles.toml` | neorc's callers and roles: m3-factory's, with `m3-functions`, whose role works `m3-functions` alone; and `worker-<queue>` for a pack's own worker |
 | `test.env` | the secrets of every caller, for the tests alone |
 | `keycloak/realm.json`, `catalog.toml`, `shell.toml` | Keycloak's realm, the lists of "+ Code Task", the shell's rail |
 
-A worker of your own takes four lines in three files: its service in `compose.yaml`, its caller in
-`oneberth.toml`, its role in `roles.toml`, and its secret in `test.env`.
-`tests/test_extensions_example.py` checks that they agree with the folders of `workers/`.
+A pack's function needs no change there: the functions worker takes it. A pack's own worker
+takes four lines in three files: its service in `compose.yaml`, its caller in `oneberth.toml`,
+its role in `roles.toml`, and its secret in `test.env`. `tests/test_extensions_example.py`
+checks that they agree with the folders of `workers/`, and that every task on `m3-functions` is
+a function of a pack's `functions/`.
 
 The code worker there has the stand-in runner `receipt` as its default, and sec-triage's runners
 ask the stand-in agent. `examples/extensions/agent.yaml`, on top of the Compose file, names the
@@ -397,7 +429,8 @@ A deployment runs the packs' images that `build.sh` built and its pipeline pushe
 | on one host | in a deployment |
 |---|---|
 | `worker`, on `m3-code-worker` | the code worker, on the same image, in place of m3-factory's |
-| `ext-<queue>`, on `m3-ext-<queue>` | a worker process per queue, on the same image, with `M3_NEORC_QUEUE`, `NEORC_MANAGER_ADDRESS` and `M3_NEORC_TOKEN_FILE` |
+| `functions-worker`, on `m3-functions-worker` | the functions worker, on the same image, with `M3_NEORC_QUEUE=m3-functions`, `NEORC_MANAGER_ADDRESS` and `M3_NEORC_TOKEN_FILE` |
+| `ext-<queue>`, on `m3-ext-<queue>` | a pack's own worker, on the same image, with the same variables |
 | `console`, on `m3-console-extensions` | the console, on the same image |
 | a caller and a role per worker, in `neorc/oneberth.toml` and `neorc/roles.toml` | the same, in the neorc deployment's |
 | `flows-upload` | `neorc flows upload packs/<pack>/flows` for each pack, in CI, as `m3-ci` |

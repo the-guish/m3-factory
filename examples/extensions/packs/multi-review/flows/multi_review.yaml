@@ -11,8 +11,9 @@
 #
 # review and consolidate run on the code worker (queue m3-code), with m3-factory's handler of
 # review tasks, on the pack's runners (runners/multi_review.py). A brief goes to its runner as
-# `prompt`, one string of JSON. plan, collect and report are executables of the pack's worker,
-# multi-review-functions.
+# `prompt`, one string of JSON. plan, collect and report are Python functions of the pack's
+# functions/ (multi_review_functions.py), which the functions worker runs on the queue
+# m3-functions.
 #
 # It has no screen of its own: other flows call it as a sub-flow, such as review_with_report of
 # this pack, whose screen starts the runs.
@@ -34,8 +35,8 @@ output: tasks.report
 
 steps:
   plan:
-    queue: multi-review-functions
-    handler: executables/plan
+    queue: m3-functions
+    handler: multi_review_functions:plan
     params:
       reviewers: inputs.reviewers
       instructions: inputs.instructions
@@ -57,8 +58,8 @@ steps:
           runner: multi-review
 
   collect:
-    queue: multi-review-functions
-    handler: executables/collect
+    queue: m3-functions
+    handler: multi_review_functions:collect
     params:
       reviews: tasks.review
 
@@ -74,8 +75,8 @@ steps:
       runner: multi-review-consolidate
 
   report:
-    queue: multi-review-functions
-    handler: executables/report
+    queue: m3-functions
+    handler: multi_review_functions:report
     params:
       pull_request: inputs.pull_request
       reviews: tasks.review

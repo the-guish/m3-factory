@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
 import sys
 import threading
 from collections.abc import AsyncIterator, Iterator
@@ -31,15 +30,14 @@ ROOT = Path(__file__).parents[1]
 EXAMPLE = ROOT / "examples" / "extensions"
 PACKS = EXAMPLE / "packs"
 PACK = PACKS / "multi-review"
-FUNCTIONS = PACK / "workers" / "multi-review-functions"
-HANDLERS = FUNCTIONS / "handlers"
 CODE_WORKER = EXAMPLE / "code-worker"
 REPOSITORY = "example/web"
 PULL_REQUEST = f"https://github.com/{REPOSITORY}/pull/7"
 BRANCH = "m3/fix-login"
 
-sys.path.insert(0, str(HANDLERS))
+sys.path.insert(0, str(PACK / "functions"))
 import multi_review_ci  # noqa: E402
+from packs_testing import code_location, forget_modules  # noqa: E402
 
 
 def _sha(n: int) -> str:
@@ -157,11 +155,7 @@ def _image_env() -> dict[str, str]:
 async def cluster(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, github: tuple[StandInGitHub, str]
 ) -> AsyncIterator[LocalCluster]:
-    code = tmp_path / "neorc-code"
-    shutil.copytree(ROOT / "components" / "worker-neorc" / "neorc-code", code)
-    shutil.copytree(FUNCTIONS / "executables", code / "executables")
-    # As the worker's Dockerfile copies them: the handlers go in the code location itself.
-    shutil.copytree(HANDLERS, code, dirs_exist_ok=True)
+    code = code_location(tmp_path)
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.syspath_prepend(str(CODE_WORKER / "runners"))
     monkeypatch.setenv("M3_RUNNERS", _image_env()["M3_RUNNERS"])
@@ -172,9 +166,6 @@ async def cluster(
     monkeypatch.setenv("MULTI_REVIEW_GITHUB_API_URL", github[1])
     monkeypatch.setenv("MULTI_REVIEW_CI_POLL_SECONDS", "0.05")
     monkeypatch.setenv("MULTI_REVIEW_CI_QUIET_SECONDS", "1")
-    # neorc imports a handler's module once a process: each test's code location is new.
-    for module in ("m3_tasks", "multi_review_ci"):
-        monkeypatch.delitem(sys.modules, module, raising=False)
     async with LocalCluster(code_location=code, poll_timeout=0.5) as cluster:
         await cluster.upload(ROOT / "components" / "worker-neorc" / "flows")
         await cluster.upload(PACK / "flows")
@@ -182,8 +173,7 @@ async def cluster(
         yield cluster
     await close_runner()
     use_runner(None, "stand-in-agent")
-    for module in ("m3_tasks", "multi_review_ci"):
-        sys.modules.pop(module, None)
+    forget_modules()
 
 
 class Fixer(Runner):

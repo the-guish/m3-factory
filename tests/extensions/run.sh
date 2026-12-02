@@ -1,16 +1,16 @@
 #!/bin/sh
 # The journey of the extensions' packs through the images: examples/extensions, with its packs
 # sec-triage and multi-review. Its build.sh builds every image, as a deployment would, and its
-# compose.yaml runs them: the code worker with the packs' runners, the packs' workers, the upload
-# of every flow, and the console with the packs' screens. The runners ask the stand-in agent. Then, through the
-# console's API:
+# compose.yaml runs them: the code worker with the packs' runners, the functions worker with the
+# packs' functions, the upload of every flow, and the console with the packs' screens. The
+# runners ask the stand-in agent. Then, through the console's API:
 #
 # - a pull request that touches security is triaged, and reviewed by sec-review-deep, on Fable;
 # - any other is reviewed by sec-review, on Opus;
 # - three reviewers review a pull request in parallel, and their findings merge into groups,
 #   graded by majority vote; the report then waits on an external queue until it is acknowledged;
 # - the one code worker runs the three reviews at once: their tasks overlap;
-# - the run's output is the report, which the pack's worker wrote;
+# - the run's output is the report, which the pack's function wrote on the functions worker;
 # - a run that the caller starts for a person is that person's at neorc, and in My Runs;
 # - My Queue lists the report that waits on review-ack, on multi-review's screen ack, and the
 #   console completes it for a person, once;
@@ -205,17 +205,17 @@ step "start neorc, upload every pack's flows, start the workers and the console"
 compose up --detach --wait --scale keycloak=0
 printf 'the services are up, and the uploads of the flows ended\n'
 
-step "the manager holds sec_triage, on the code worker's queue and the pack's"
+step "the manager holds sec_triage, on the code worker's queue and the functions worker's"
 answer=$(curl --silent --show-error "$manager/neorc/flows/sec_triage" \
     --header "Authorization: Bearer $scheduler" --write-out '\n%{http_code}')
 [ "$(status_of "$answer")" = 200 ] || fail "GET /neorc/flows/sec_triage answered $answer"
-for queue in m3-code sec-triage-functions; do
+for queue in m3-code m3-functions; do
     case $(body_of "$answer") in
     *"\"$queue\""*) ;;
     *) fail "the flow sec_triage names no queue $queue: $answer" ;;
     esac
 done
-printf 'the flow sec_triage, on the queues m3-code and sec-triage-functions\n'
+printf 'the flow sec_triage, on the queues m3-code and m3-functions\n'
 
 step "the console lists sec-triage's screen, and serves its module"
 screens=$(curl --silent --show-error --fail --header "Authorization: Bearer $caller" \
@@ -273,7 +273,7 @@ printf 'the run %s succeeded: touches nothing, reviewed by claude-opus-5-5 at me
 step "the console reads neorc's queues and the run's tasks, over HTTP"
 queues=$(curl --silent --show-error --fail --header "Authorization: Bearer $caller" \
     "$console/api/queues")
-for queue in m3-code sec-triage-functions; do
+for queue in m3-code m3-functions; do
     case $queues in
     *"\"name\":\"$queue\""*) ;;
     *) fail "GET /api/queues lists no queue $queue: $queues" ;;
@@ -293,7 +293,7 @@ for expected in "\"run_id\":\"$run\"" '"status":"succeeded"' \
     *) fail "GET /api/tasks/$task holds no $expected: $answer" ;;
     esac
 done
-printf 'GET /api/queues: m3-code, sec-triage-functions; GET /api/tasks/%s: succeeded, with its inputs\n' \
+printf 'GET /api/queues: m3-code, m3-functions; GET /api/tasks/%s: succeeded, with its inputs\n' \
     "$task"
 
 step "a person's run is theirs at neorc, and in My Runs"

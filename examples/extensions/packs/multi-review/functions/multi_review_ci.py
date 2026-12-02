@@ -1,4 +1,4 @@
-"""The tasks of the flows ci_fix and ci_fix_round on multi-review-functions: CI, read on GitHub.
+"""The Python tasks of the flows ci_fix and ci_fix_round, on m3-functions: CI, read on GitHub.
 
 ci_fix waits for CI on a pull request, has a code agent fix what fails, and loops until CI
 passes; each round is a run of ci_fix_round. These handlers are the parts that need no agent:

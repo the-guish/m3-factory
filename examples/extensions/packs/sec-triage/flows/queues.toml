@@ -1,5 +1,8 @@
-# The queues of sec-triage's flows. sec-triage-functions is a worker queue, served by the pack's
-# worker of the same name (workers/sec-triage-functions/). The agent's tasks run on the code
-# worker's queue, m3-code. `neorc flows upload` declares the queues before the flows.
-[queues.sec-triage-functions]
+# The queues of sec-triage's flows. `neorc flows upload` declares the queues before the flows.
+#
+# m3-functions is the worker queue of every pack's Python tasks, which the functions worker
+# serves: pick_reviewer and report, of functions/. Each pack that uses it declares it, so a pack
+# uploads alone; a queue declared twice stays as it is. The agent's tasks run on the code
+# worker's queue, m3-code.
+[queues.m3-functions]
 kind = "worker"

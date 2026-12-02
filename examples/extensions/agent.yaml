@@ -14,7 +14,7 @@
 # as a provider, and the sandbox holds placeholders. The gateway swaps a placeholder for its token
 # on the way to GitHub or Anthropic alone: the agent and the code worker never see a token. Two
 # readers of GitHub hold GITHUB_TOKEN itself: the console, which lists the repositories, and
-# multi-review's worker, which reads CI for the flow ci_fix.
+# the functions worker, which reads CI for multi-review's flow ci_fix.
 
 services:
   worker:
@@ -38,7 +38,7 @@ services:
       M3_FACTORY_CONSOLE_GITHUB_TOKEN: ${GITHUB_TOKEN:?pass --env-file .env, with GITHUB_TOKEN}
 
   # multi-review's ci_fix reads the pull request's checks, statuses and jobs' logs with the token.
-  ext-multi-review-functions:
+  functions-worker:
     environment:
       MULTI_REVIEW_GITHUB_TOKEN: ${GITHUB_TOKEN:?pass --env-file .env, with GITHUB_TOKEN}
 

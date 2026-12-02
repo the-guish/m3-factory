@@ -41,7 +41,7 @@ steps:
 
       # Inside the loop: every round so far, this one last.
       ci_passed:
-        queue: multi-review-functions
+        queue: m3-functions
         handler: multi_review_ci:passed
         params:
           rounds: flows.round
@@ -49,7 +49,7 @@ steps:
 
   # After the loop: every round, in order.
   ci_report:
-    queue: multi-review-functions
+    queue: m3-functions
     handler: multi_review_ci:report
     params:
       rounds: flows.round
