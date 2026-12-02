@@ -172,8 +172,9 @@ services:
       M3_FACTORY_CONSOLE_SHELL_URL: http://127.0.0.1:8000
       # People sign in at the Keycloak of the tests, with console/oneberth.toml.
       M3_FACTORY_CONSOLE_ACCESS_FILE: /etc/m3/console/oneberth.toml
-      # My Queue lists the reports that wait for a person's acknowledgement.
-      M3_FACTORY_CONSOLE_MY_QUEUES: review-ack
+      # My Queue lists the reports that wait for a person's acknowledgement, and the pull
+      # requests of full_cycle_code_review that wait for a person's triage.
+      M3_FACTORY_CONSOLE_MY_QUEUES: review-ack,review-triage
       M3_CONSOLE_SESSION_SECRET: ${M3_CONSOLE_SESSION_SECRET:?pass --env-file test.env}
       M3_CONSOLE_CLIENT_SECRET: ${M3_CONSOLE_CLIENT_SECRET:?pass --env-file test.env}
       M3_CONSOLE_CALLER_M3_TESTS_SECRET: ${M3_CONSOLE_CALLER_M3_TESTS_SECRET:?pass --env-file test.env}

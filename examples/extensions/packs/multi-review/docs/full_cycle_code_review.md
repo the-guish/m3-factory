@@ -1,17 +1,16 @@
 # full_cycle_code_review
 
-**A proposal, to refine and confirm. Nothing here is built yet.** The flow's name is settled.
-The names of its sub-flows, steps and files are working names. [To confirm](#to-confirm) lists
-the open decisions.
-
 `full_cycle_code_review` takes a task from its description to a pull request that a person
 calls ready. A code agent implements the task on a branch of its own, under `m3/`, and opens a
 draft pull request into the person's branch. Then CI is fixed, two multi reviews run, and the
 agent fixes what every reviewer agrees on. A person decides the rest, and squashes the pull
 request into their branch.
 
-It reuses `ci_fix` and `multi_review` as sub-flows, as they are today
-([README](../README.md)).
+It reuses `ci_fix` and `multi_review` as sub-flows, as they are ([README](../README.md)).
+[The decisions](#the-decisions) lists the choices that the flow is built on, each with the other
+way.
+
+Start a run in neorc's UI, on the flow's page.
 
 ## The inputs
 
@@ -19,7 +18,7 @@ It reuses `ci_fix` and `multi_review` as sub-flows, as they are today
 |---|---|
 | `task` | the task's description, as the agent reads it |
 | `branch` | the person's branch, such as `feature/health-check`. The work starts from it, and the draft pull request goes into it. The flow creates it from `main` when GitHub has none |
-| `repository` | the repository on GitHub, as `owner/name`. A branch names no repository, so the flow needs it ([To confirm](#to-confirm), 4) |
+| `repository` | the repository on GitHub, as `owner/name`. A branch names no repository, so the flow needs it ([The decisions](#the-decisions), 4) |
 
 ## The branches
 
@@ -168,7 +167,7 @@ flowchart TD
 A run carries on from the agent's branch while its pull request is open. So a person starts the
 flow again after a failed run, with the same branch. Any other run starts the agent's branch
 from the person's branch, and the code worker pushes over what `m3/<branch>` held
-([To confirm](#to-confirm), 6).
+([The decisions](#the-decisions), 6).
 
 ### `full_cycle_code_review_round`
 
@@ -212,8 +211,8 @@ flowchart TD
 ```
 
 1. **ledger** reads what people decided in the rounds before: the findings they ignored and
-   deferred. It becomes the reviewers' instructions: do not report these again
-   ([The ledger](#the-ledger)).
+   deferred. With the task's description, it becomes the reviewers' instructions: do not report
+   these again ([The ledger](#the-ledger)).
 2. **deep** is the deep loop. Each round is a run of `deep_review_round`. **deep_settled** ends
    it once a round is clean, or stuck, or the third.
 3. **triage_brief** lists what is left for the person: the unsettled findings of the last deep
@@ -347,7 +346,7 @@ request, how the reviews ended, and one card per finding:
 
 | on a card | what |
 |---|---|
-| the finding | its key, how many reviewers found it, such as `2/3`, its severity, title and description |
+| the finding | its key, how many reviewers found it, such as `2/3`, its severity, title, place and description |
 | Fix, Ignore, Defer | three buttons, one pressed at a time |
 | notes | free text, which may stay empty |
 
@@ -385,7 +384,7 @@ Two buttons end the form, Rework and Ready. The person decides on every card fir
   round with a 3/3 finding, and the deep loop after its third, end there. The deep review does
   not run after a stuck quick loop. The triage shows the 3/3 findings that stay, beside the
   unsettled ones, and says that no review read the last fix. Rework starts the loops again, with
-  all their rounds ([To confirm](#to-confirm), 1).
+  all their rounds ([The decisions](#the-decisions), 1).
 - **A fix with no commit is stuck too.** The same code would get the same findings.
 - **The person's loop has 20 rounds.** A run that reaches the twentieth without Ready fails.
 - **A failed task fails the run**, as in every neorc flow: a reviewer that fails, CI that still
@@ -406,15 +405,20 @@ decisions are kept on the pull request, in one comment that the flow writes and 
 - **record** writes it after each triage: the ignored and deferred findings, each with its
   title, its place and the person's note.
 - **ledger** reads it at the start of each round, and hands it to every reviewer as
-  `multi_review`'s `instructions`.
+  `multi_review`'s `instructions`, after the task's description.
 - People read it on the pull request: what was decided, and what is deferred.
+- The ledger keeps the last decision of a finding, by its title.
 - A reviewer may still report a decided finding. The instructions ask, and nothing checks.
+- The ledger is the pull request's first comment that starts with the flow's marker. Whoever
+  may comment may write one, so the reviewers read it as they read the pull request itself.
+- A ledger that the flow cannot read fails the round. A lost decision would let a fix go
+  against a person.
 
 ## Three runs
 
-A skeleton of the five flows ran on neorc's in-memory cluster, at neorc's commit `d567c9c`. Its
-handlers are stand-ins: no agent and no GitHub. The lines below are what ran, in order, with
-what each review found. The skeleton is not in the repository.
+`tests/test_multi_review_full_cycle.py` runs the flow on neorc's in-memory cluster, with a
+stand-in for GitHub and one scripted agent for the implementer, the reviewers and the fixes. The
+lines below are three of its runs: what ran, in order, with what each review found.
 
 A fix of each review, a rework, then Ready:
 
@@ -456,15 +460,16 @@ The deep loop is stuck after three rounds:
 
 ```
 ci_fix, quick review, deep review, fix G1    three times
-triage                          cards G1 3/3 and G2 1/3, stuck: Defer, Defer, then Ready
-report
+triage                          cards G1 3/3 and G2 1/3, stuck: Defer, Fix, then Ready
+report                          lists G2 as marked Fix, and not done
 ```
 
-The same skeleton showed the two facts that shape the flow. A loop whose exit condition never
-says true fails its run: `still not done after max_cycles`. A sub-flow in a loop that takes a
-task of the loop fails too: `input 'word' is not a string: ['x']`. And neorc's manager refused
-each wrong completion of the triage: a decision missing, a decision off the three, a verdict
-off the two, no notes.
+The tests also show that neorc's manager refuses each wrong completion of the triage: a
+decision missing, a decision off the three, a verdict off the two, no notes.
+
+Two facts of neorc shape the flow, as a skeleton of it showed before it was built. A loop whose
+exit condition never says true fails its run: `still not done after max_cycles`. A sub-flow in a
+loop that takes a task of the loop fails too: `input 'word' is not a string: ['x']`.
 
 ## What neorc gives
 
@@ -489,7 +494,7 @@ The flow's shape follows what neorc's loops, switches and sub-flows do
 | sub-flow | It runs the latest version. A new version of a flow cancels its runs, and the runs that call it | An upload of `multi_review` or `ci_fix` cancels the runs of `full_cycle_code_review` |
 | external queue | Its task waits for a person. A form draws a card per item, with choices, a text field and buttons, and the manager checks the result | The triage |
 
-## What it adds
+## Where it is
 
 In the pack:
 
@@ -498,9 +503,8 @@ In the pack:
 | `flows/full_cycle_code_review.yaml`, `full_cycle_code_review_round.yaml`, `deep_review_round.yaml`, `quick_review_round.yaml`, `review_and_fix.yaml` | the five flows |
 | `flows/triage.form.json` | the form of the triage |
 | `flows/queues.toml` | the external queue `review-triage` |
-| `functions/multi_review_full_cycle.py` | the Python tasks: the branch, the 3/3 split, the briefs, the exit conditions, the ledger, the report |
+| `functions/multi_review_full_cycle.py` | the Python tasks: the branches, the 3/3 split, the briefs, the exit conditions, the ledger, the report |
 | `runners/multi_review_fix.py` | the runner `multi-review-fix`, beside `multi-review-ci-fix`: a code agent fixes findings on the pull request's branch |
-| `README.md` | the flow, once it is built |
 
 Outside the pack:
 
@@ -509,7 +513,7 @@ Outside the pack:
 | `components/worker-basic/src/m3_worker_basic/github.py` | writes to GitHub's API, beside its reads: the branch, the ledger's comment |
 | the functions worker's GitHub token | `contents: write` to create the person's branch, and `pull_requests: write` for the ledger. Every pack's functions see the token |
 | `examples/extensions/compose.yaml`, `neorc/roles.toml` | `review-triage` in `M3_FACTORY_CONSOLE_MY_QUEUES`, and the console's caller as its responder |
-| `tests/` | the flows on neorc's in-memory cluster, with stand-ins for GitHub and the agents, as `test_multi_review_ci_fix.py` |
+| `tests/test_multi_review_full_cycle.py` | the flows on neorc's in-memory cluster, with stand-ins for GitHub and the agents |
 
 The time limits, as variables of the functions worker:
 
@@ -519,38 +523,41 @@ The time limits, as variables of the functions worker:
 | `MULTI_REVIEW_REVIEW_MINUTES` | `60` | one multi review: its reviewers and its consolidation |
 | `MULTI_REVIEW_FIX_MINUTES` | `60` | how long the agent fixes a review's findings |
 
-## To confirm
+The flow takes the real agent, as `ci_fix` does: the stand-in agent of `examples/extensions`
+answers no code task.
 
-Each line holds the proposal of this page, then the other way.
+## The decisions
 
-1. **A loop at its cap.** Proposed: the loop ends as stuck, and the person gets its 3/3
-   findings. The person breaks the tie: Ignore, or Fix with a note. Other way: the run fails, as
-   neorc's `max_cycles` does and as `ci_fix` does, and a person starts it again on the branch.
-2. **The ledger.** Proposed: Ignore and Defer hold in the next rounds, kept in a comment of the
-   pull request. Other way: no memory, and the person may decide a finding twice.
-3. **Ready with a finding marked Fix.** Proposed: Ready ends the run, and the report lists the
-   finding as not done. Other way: the agent fixes it, CI runs, and the run ends with no review
-   of that fix.
-4. **The inputs.** Proposed: `task`, `branch` and `repository`. The agent is Claude Code on Opus
-   5.5 at `high`, for the implementation, the fixes and `ci_fix`, fixed in the flows. Other way:
+The flow is built on these choices. Each line holds what the flow does, then the other way.
+
+1. **A loop at its cap.** The loop ends as stuck, and the person gets its 3/3 findings. The
+   person breaks the tie: Ignore, or Fix with a note. Other way: the run fails, as neorc's
+   `max_cycles` does and as `ci_fix` does, and a person starts it again on the branch.
+2. **The ledger.** Ignore and Defer hold in the next rounds, kept in a comment of the pull
+   request. Other way: no memory, and the person may decide a finding twice.
+3. **Ready with a finding marked Fix.** Ready ends the run, and the report lists the finding as
+   not done. Other way: the agent fixes it, CI runs, and the run ends with no review of that
+   fix.
+4. **The inputs.** `task`, `branch` and `repository`. The agent is Claude Code on Opus 5.5 at
+   `high`, for the implementation, the fixes and `ci_fix`, fixed in the flows. Other way:
    `agent` and `effort` as inputs, as `ci_fix` takes them.
-5. **The agent's branch.** Proposed: `m3/<branch>`, such as `m3/feature/health-check`, so one
-   person's branch has one pull request of the flow at a time. Other way: a name per run, such
-   as `m3/<branch>-<run>`, and a pull request per run.
-6. **A second run with the same branch.** Proposed: it carries on from the agent's branch while
-   its pull request is open, so a failed run loses no work. After the squash, it starts from the
+5. **The agent's branch.** `m3/<branch>`, such as `m3/feature/health-check`, so one person's
+   branch has one pull request of the flow at a time. Other way: a name per run, such as
+   `m3/<branch>-<run>`, and a pull request per run.
+6. **A second run with the same branch.** It carries on from the agent's branch while its pull
+   request is open, so a failed run loses no work. After the squash, it starts from the
    person's branch. Other way: every run starts over from the person's branch, as every code
    task does.
-7. **The triage's page.** Proposed: neorc's form, which neorc's UI draws and its manager
-   checks. A screen of the console, with each reviewer's own finding as `ui/ack.ts` shows them,
-   can follow.
-8. **The token.** The functions worker's GitHub token gets write access, which every pack's
+7. **The triage's page.** neorc's form, which neorc's UI draws and its manager checks. A
+   screen of the console, with each reviewer's own finding as `ui/ack.ts` shows them, can
+   follow.
+8. **The token.** The functions worker's GitHub token has write access, which every pack's
    functions then hold. With it the flow creates a person's branch, when GitHub has none.
-9. **`ci_fix` that fails.** Proposed: it fails the run, as today. Other way: a change to
-   `ci_fix`, so that CI that still fails goes to the person too.
-10. **The reviewers read the task.** Proposed: yes, the task's description goes into their
-    instructions, so they judge the change against it.
-11. **The start.** Proposed: neorc's UI, on the flow's page, as for `ci_fix`. A screen of the
-    console can follow.
-12. **The other names**: `full_cycle_code_review_round`, `deep_review_round`,
-    `quick_review_round`, `review_and_fix`, the queue `review-triage`.
+9. **`ci_fix` that fails.** It fails the run, as before. Other way: a change to `ci_fix`, so
+   that CI that still fails goes to the person too.
+10. **The reviewers read the task.** The task's description goes into their instructions, so
+    they judge the change against it.
+11. **The start.** neorc's UI, on the flow's page, as for `ci_fix`. A screen of the console can
+    follow.
+12. **The names** of the sub-flows and of the queue: `full_cycle_code_review_round`,
+    `deep_review_round`, `quick_review_round`, `review_and_fix`, `review-triage`.

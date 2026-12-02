@@ -1,0 +1,43 @@
+# One round of the quick loop of deep_review_round: CI, then the quick review.
+#
+# 1. ci: the sub-flow ci_fix, of this pack, as it is. It waits for CI on the pull request's
+#    head, and has the agent fix what fails.
+# 2. ci_passed: the pull request's link, once CI passed. The review reads it, and so runs after
+#    CI: a step follows another by reading its result.
+# 3. review: review_and_fix with 2 Sonnet and 1 Opus at high. Its outcome is the round's, and
+#    the sub-flow's output.
+#
+# Every fix of full_cycle_code_review comes back here first. So each one gets its CI: the
+# implementation's, a review's, and the person's rework.
+name: quick_review_round
+version: 1.0.0
+
+inputs:
+  pull_request: string
+  # The reviewers' instructions: the task, and the decisions that hold.
+  instructions: string
+
+output: flows.review
+
+steps:
+  ci:
+    flow: ci_fix
+    params:
+      pull_request: inputs.pull_request
+    fixed_params:
+      agent: claude
+      effort: high
+
+  ci_passed:
+    queue: m3-functions
+    handler: multi_review_full_cycle:ci_passed
+    params:
+      ci: flows.ci
+
+  review:
+    flow: review_and_fix
+    params:
+      pull_request: tasks.ci_passed
+      instructions: inputs.instructions
+    fixed_params:
+      reviewers: '[{"model": "sonnet", "effort": "high"}, {"model": "sonnet", "effort": "high"}, {"model": "opus", "effort": "high"}]'

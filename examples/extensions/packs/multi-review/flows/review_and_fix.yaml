@@ -1,0 +1,106 @@
+# One multi review of a pull request, and the fix of what every reviewer found. The quick review
+# and the deep review of full_cycle_code_review both run it, each with its own reviewers.
+#
+# 1. review_deadline: the review's time limit, MULTI_REVIEW_REVIEW_MINUTES from then.
+# 2. review: the sub-flow multi_review, of this pack, as it is: the reviewers in parallel, then
+#    the consolidation.
+# 3. agreed: the merged findings, split: the unanimous ones, which every reviewer's findings
+#    link to, 3/3 with three reviewers, and the unsettled ones.
+# 4. agreed_verdict: fix or clean, the case of the switch.
+# 5. fix, a switch on the verdict. On fix: fix_brief holds the unanimous findings alone;
+#    fix_deadline gives the fix MULTI_REVIEW_FIX_MINUTES from then; fix_review has the code
+#    agent fix them on the pull request's branch, and the code worker pushes; fix_pushed waits
+#    until the pull request's head holds the fix. On clean: nothing.
+# 6. outcome: clean, fixed, or stuck when the agent committed no fix, with the unanimous
+#    findings and the unsettled ones. The sub-flow's output.
+#
+# The fix's agent reads the unanimous findings alone, and never an unsettled one. The next
+# review of the pull request is the check of the fix.
+name: review_and_fix
+version: 1.0.0
+
+inputs:
+  pull_request: string
+  # The reviewers, as multi_review takes them: a JSON list of rows of model and effort.
+  reviewers: string
+  # The instructions of every reviewer; empty for none.
+  instructions: string
+
+output: tasks.outcome
+
+steps:
+  review_deadline:
+    queue: m3-functions
+    handler: multi_review_full_cycle:review_deadline
+    params:
+      pull_request: inputs.pull_request
+
+  review:
+    flow: multi_review
+    params:
+      pull_request: inputs.pull_request
+      reviewers: inputs.reviewers
+      instructions: inputs.instructions
+      deadline: tasks.review_deadline
+
+  agreed:
+    queue: m3-functions
+    handler: multi_review_full_cycle:agreed
+    params:
+      review: flows.review
+
+  agreed_verdict:
+    queue: m3-functions
+    handler: multi_review_full_cycle:agreed_verdict
+    params:
+      agreed: tasks.agreed
+
+  fix:
+    switch:
+      on: tasks.agreed_verdict
+      cases:
+        fix:
+          steps:
+            fix_brief:
+              queue: m3-functions
+              handler: multi_review_full_cycle:fix_brief
+              params:
+                pull_request: inputs.pull_request
+                agreed: tasks.agreed
+
+            fix_deadline:
+              queue: m3-functions
+              handler: multi_review_full_cycle:fix_deadline
+              params:
+                brief: tasks.fix_brief
+
+            # A review task's handler, as ci_fix's fix: the runner reads the brief, and runs a
+            # code task on the pull request's branch.
+            fix_review:
+              queue: m3-code
+              handler: m3_tasks:review_task
+              params:
+                run_id: neorc.flow_run_id
+                pull_request: inputs.pull_request
+                deadline: tasks.fix_deadline
+                prompt: tasks.fix_brief
+              fixed_params:
+                runner: multi-review-fix
+
+            fix_pushed:
+              queue: m3-functions
+              handler: multi_review_full_cycle:pushed
+              params:
+                brief: tasks.fix_brief
+                fix: tasks.fix_review
+          output: tasks.fix_pushed
+        clean:
+          steps: {}
+          output: null
+
+  outcome:
+    queue: m3-functions
+    handler: multi_review_full_cycle:outcome
+    params:
+      agreed: tasks.agreed
+      fix: switches.fix

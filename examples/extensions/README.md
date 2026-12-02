@@ -17,7 +17,7 @@ effort, when it does not. The run ends with a report of the findings, in Markdow
 | `packs/sec-triage/functions/` | sec-triage's Python tasks, for the functions worker: `pick_reviewer` turns the triage into the reviewer's runner, and `report` writes the report |
 | `packs/sec-triage/flows/` | `sec_triage`: triage, pick_reviewer, review and report; and `queues.toml` |
 | `packs/sec-triage/ui/` | the screen "Security triage", which takes a pull request's link |
-| `packs/multi-review/` | several reviewers of a pull request in parallel, and their findings merged by majority vote; `review_with_report` then waits for a person to acknowledge the report, on an external queue; `ci_fix` has a code agent fix a pull request's CI until it passes: its [README](packs/multi-review/README.md) |
+| `packs/multi-review/` | several reviewers of a pull request in parallel, and their findings merged by majority vote; `review_with_report` then waits for a person to acknowledge the report, on an external queue; `ci_fix` has a code agent fix a pull request's CI until it passes; `full_cycle_code_review` takes a task to a pull request that a person calls ready, through CI, two reviews and their fixes: its [README](packs/multi-review/README.md) |
 | `agent.yaml`, `openshell/`, `make-sandbox.sh` | the real agent: Claude Code in an OpenShell sandbox |
 | `neorc/` | neorc's image for this host, and its manager's settings |
 | `test.env` | the fixed secrets of the tests |

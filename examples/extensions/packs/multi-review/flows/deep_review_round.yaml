@@ -1,0 +1,76 @@
+# One round of the deep loop of full_cycle_code_review_round: the quick loop, then the deep
+# review.
+#
+# 1. quick, the quick loop, of the sub-flow quick_review_round, of this pack. A round fixes CI,
+#    runs the quick review, and fixes what every reviewer found. The loop ends once a round is
+#    clean, or stuck, or the fifth.
+# 2. quick_gate: clean or stuck, the case of the switch.
+# 3. deep, a switch on the gate. On clean: the deep review, review_and_fix with 2 Opus and 1
+#    Fable at xhigh. On stuck: nothing, and the round goes to the person.
+# 4. deep_outcome: the round: clean, fixed or stuck, with its last review. The sub-flow's
+#    output.
+#
+# A fixed round sends the deep loop around again. So a fix of the deep review goes through CI and
+# the quick review before the deep review reads it.
+name: deep_review_round
+version: 1.0.0
+
+inputs:
+  pull_request: string
+  # The reviewers' instructions: the task, and the decisions that hold.
+  instructions: string
+
+output: tasks.deep_outcome
+
+steps:
+  quick:
+    loop:
+      max_cycles: 5
+      exit_condition: quick_settled
+    steps:
+      quick_round:
+        flow: quick_review_round
+        params:
+          pull_request: inputs.pull_request
+          instructions: inputs.instructions
+
+      quick_settled:
+        queue: m3-functions
+        handler: multi_review_full_cycle:settled
+        params:
+          rounds: flows.quick_round
+          count: neorc.loop_count
+        fixed_params:
+          # The loop's max_cycles.
+          most: 5
+
+  quick_gate:
+    queue: m3-functions
+    handler: multi_review_full_cycle:gate
+    params:
+      rounds: flows.quick_round
+
+  deep:
+    switch:
+      on: tasks.quick_gate
+      cases:
+        clean:
+          steps:
+            deep_review:
+              flow: review_and_fix
+              params:
+                pull_request: inputs.pull_request
+                instructions: inputs.instructions
+              fixed_params:
+                reviewers: '[{"model": "opus", "effort": "xhigh"}, {"model": "opus", "effort": "xhigh"}, {"model": "fable", "effort": "xhigh"}]'
+          output: flows.deep_review
+        stuck:
+          steps: {}
+          output: null
+
+  deep_outcome:
+    queue: m3-functions
+    handler: multi_review_full_cycle:deep_outcome
+    params:
+      quick: flows.quick_round
+      deep: switches.deep
