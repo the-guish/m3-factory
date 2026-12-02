@@ -1,10 +1,11 @@
 """A stand-in for Cursor's CLI, ``cursor-agent``, in print mode with ``stream-json``.
 
 It prints the lines that CLI 2026.11.22 prints (``m3_fabric_cursor.stream``), keeps a chat as the
-CLI does, under ``~/.cursor/chats/<the workspace's MD5>/<chat>``, and appends its command line
-and its key to the file that ``STAND_IN_LOG`` names. The prompt picks what it does:
+CLI does, under ``~/.cursor/chats/<the workspace's MD5>/<chat>``. It appends its command line, its
+token, whether it has a key, and its credential store to the file that ``STAND_IN_LOG`` names.
+The prompt picks what it does:
 
-- ``fail``: says why on its standard error, with its key, and ends with 1 and no result;
+- ``fail``: says why on its standard error, with its token, and ends with 1 and no result;
 - ``hang``: starts a command that outlives it, names its chat, and never answers;
 - anything else: a few words, a tool call, then its answer, ``{"summary": "<the prompt>"}``.
 """
@@ -29,11 +30,18 @@ def main(argv: list[str]) -> int:
     workspace = argv[argv.index("--workspace") + 1]
     resumed = next((a.split("=", 1)[1] for a in argv if a.startswith("--resume=")), None)
     prompt = argv[-1]
-    key = os.environ.get("CURSOR_API_KEY", "")
+    token = os.environ.get("CURSOR_AUTH_TOKEN", "")
+    seen = {
+        "argv": argv,
+        "token": token,
+        "key": "CURSOR_API_KEY" in os.environ,
+        "store": os.environ.get("AGENT_CLI_CREDENTIAL_STORE"),
+        "cwd": os.getcwd(),
+    }
     with Path(os.environ["STAND_IN_LOG"]).open("a") as log:
-        log.write(json.dumps({"argv": argv, "key": key, "cwd": os.getcwd()}) + "\n")
+        log.write(json.dumps(seen) + "\n")
     if prompt == "fail":
-        print(f"\x1b[31mError: the key {key} is not valid\x1b[0m", file=sys.stderr)
+        print(f"\x1b[31mError: the token {token} is not valid\x1b[0m", file=sys.stderr)
         return 1
     chat = resumed or str(uuid.uuid4())
     digest = hashlib.md5(workspace.encode()).hexdigest()

@@ -33,7 +33,7 @@
       "api_key_env": {
         "type": "string",
         "minLength": 1,
-        "description": "The variable that holds the Cursor API key. CURSOR_API_KEY by default."
+        "description": "The variable that holds a Cursor session's token, CURSOR_AUTH_TOKEN by default. The adapter hands the CLI no API key."
       },
       "settings": {
         "type": "object",

@@ -79,9 +79,13 @@ The same worker and sandbox run Cursor's CLI, on m3-factory's Fabric adapter `m3
 
     CURSOR_API_KEY=...            a Cursor API key, from Cursor's dashboard
 
-- `make-sandbox.sh` reads `.env`. With the key, it adds the harness `m3.cursor` and the provider
-  `m3-cursor` to `worker/settings.toml`. Run it again after adding or removing the key.
-- `openshell-setup` imports `openshell/cursor.yaml`, and makes the provider `m3-cursor` of the key.
+- `make-sandbox.sh` reads whether `.env` holds the key. With the key, it adds the harness
+  `m3.cursor` and the provider `m3-cursor` to `worker/settings.toml`. Run it again after adding or
+  removing the key.
+- `openshell-setup` imports the profile `openshell/cursor.yaml`.
+- `cursor-token-keeper` alone holds the key. It trades the key for a Cursor session's token, makes
+  the provider `m3-cursor` of the token, and gives the gateway a new token before the last one
+  ends. The worker waits for its first token.
 - "+ Code Task" offers Cursor, with the models of `catalog.toml`. A model's name is one that
   `cursor-agent models` lists, and Cursor runs it only when the key's plan includes it.
 - The CLI runs with `--force`, as Claude Code runs with `bypassPermissions`: every command and
@@ -96,10 +100,11 @@ Only OpenShell's gateway holds the tokens. The worker and the agent hold placeho
 - The sandbox gets both providers. Its `GITHUB_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` hold
   placeholders.
 - The gateway swaps a placeholder for its token on a request to its service alone: GitHub's
-  token for `github.com` and `api.github.com`, Claude's for `api.anthropic.com`, Cursor's for
-  `api2.cursor.sh` and `api3.cursor.sh`. A placeholder sent elsewhere gets a 403.
-- Cursor's CLI sends its key once, to exchange it for a session's token. The key stays with the
-  gateway, and the session's token is in the sandbox.
+  token for `github.com` and `api.github.com`, Claude's for `api.anthropic.com`, Cursor's session
+  token for `api2.cursor.sh` and `api3.cursor.sh`. A placeholder sent elsewhere gets a 403.
+- The Cursor API key never enters the sandbox, nor its placeholder. Cursor answers a trade of the
+  key with a real token in the response's body, so `cursor-token-keeper` makes the trade, outside
+  the sandbox. The sandbox's `CURSOR_AUTH_TOKEN` holds a placeholder of the session's token.
 - git sends `x-access-token:<placeholder>` in Basic, and the gateway swaps it inside. The
   worker's API calls send it as a Bearer.
 - The sandbox's `fabric-agent-ctl` writes the Claude placeholder in Claude Code's credentials

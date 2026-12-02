@@ -342,7 +342,7 @@ base_url = "https://cred-proxy:8443/openai/v1"
 settings = {{ force = true }}
 
 [harnesses."{CURSOR}".models.cursor]
-api_key_env = "CURSOR_API_KEY"
+api_key_env = "CURSOR_AUTH_TOKEN"
 """
 
 

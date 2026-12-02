@@ -1,23 +1,23 @@
-# The provider profile of a Cursor API key. The sandbox holds a placeholder in CURSOR_API_KEY.
-# Cursor's CLI sends the key once, in the Bearer header of its exchange for a session's token, to
-# api2.cursor.sh, and the gateway swaps the placeholder there alone. The key stays with the
-# gateway. The session's token that Cursor answers with is in the sandbox, as the CLI's own.
+# The provider profile of a Cursor session's token. The sandbox holds a placeholder in
+# CURSOR_AUTH_TOKEN, and the gateway swaps it in the Bearer header of a request to Cursor alone.
 #
-# setup.sh imports this profile, and makes the provider m3-cursor of the key in .env, when .env
-# holds one.
+# The Cursor API key never enters the sandbox. The service cursor-token-keeper holds the key,
+# exchanges it for a session's token, and gives the gateway each new token before the last one
+# ends. The sandbox has no key to exchange, and its placeholder of the token stays the same.
+#
+# setup.sh imports this profile, and makes the provider m3-cursor when .env holds a key.
 id: m3-cursor
 display_name: m3-factory Cursor
-description: The Cursor API key of m3-factory's sandbox, for Cursor's CLI
+description: The Cursor session's token of m3-factory's sandbox, for Cursor's CLI
 category: inference
 credentials:
-  - name: api_key
-    description: A Cursor API key, from Cursor's dashboard
-    env_vars: [CURSOR_API_KEY]
+  - name: session_token
+    description: A Cursor session's token, which cursor-token-keeper renews
+    env_vars: [CURSOR_AUTH_TOKEN]
     required: true
     auth_style: bearer
     header_name: authorization
 endpoints:
-  # The exchange of the key, and the agent's own calls.
   - host: api2.cursor.sh
     port: 443
     protocol: rest

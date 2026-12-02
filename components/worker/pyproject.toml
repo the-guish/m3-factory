@@ -26,6 +26,8 @@ dependencies = [
 
 [project.scripts]
 m3-worker = "m3_worker.__main__:main"
+# Cursor's token keeper: it holds the Cursor API key outside every sandbox (cursor_token.py).
+m3-cursor-token-keeper = "m3_worker.cursor_token:main"
 
 # The worker ships no adapter of a queue: m3-factory's tasks come through neorc
 # (components/worker-neorc/). A package of your own registers a queue's adapters under

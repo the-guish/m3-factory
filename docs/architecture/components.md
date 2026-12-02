@@ -398,9 +398,15 @@ image has no service of its own.
   hands a harness its model's route as it starts.
 - A harness sends the token's placeholder as its own key. Claude Code sends it in `x-api-key`,
   and Codex and OpenCode send a bearer.
-- Cursor's CLI sends its key as a bearer once, to exchange it for a session's token at
-  `api2.cursor.sh`, and then sends that token. `cred-proxy` has no route to Cursor yet: Cursor runs
-  where the gateway's provider holds the key, as in the Compose project of the tests.
+- Cursor's CLI gets a session's token, never a Cursor API key. The CLI trades a key for a token,
+  and Cursor answers with the token in the response's body, where no placeholder is swapped. A
+  key in the sandbox would bring a real token into it.
+- Cursor's token keeper, `m3-cursor-token-keeper` of `m3-worker`, holds the key outside every
+  sandbox. It trades the key for a token, gives the token to the gateway as the credential of the
+  provider `m3-cursor`, and replaces it before its JWT's `exp`. The sandbox holds the token's
+  placeholder, which stays the same across tokens.
+- `cred-proxy` has no route to Cursor yet: Cursor runs where the gateway's provider holds the
+  token, as in the Compose project of the tests.
 - The trust bundle of the private CA comes with a deployment. An image for a deployment starts
   from this one, and adds the bundle.
 

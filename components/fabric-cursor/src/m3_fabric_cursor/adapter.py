@@ -6,6 +6,11 @@ invocation resumes the chat with ``--resume``. The CLI keeps its chats under its
 ``~/.cursor/chats/<the workspace's MD5>/<chat>``. The runtime deletes its own chats as it stops:
 a workspace outlives the runtime, and nothing resumes a chat of an earlier runtime.
 
+The CLI gets a session's token, never an API key. The CLI trades a key for a token, and Cursor
+answers with the token in the response's body, where no gateway swaps a placeholder. So the key
+stays outside the sandbox, with m3-factory's token keeper, and the sandbox holds a placeholder of
+the token alone (components/worker/, ``cursor_token.py``).
+
 Fabric's lifecycle host starts the module as a program: ``python -m m3_fabric_cursor.adapter``.
 """
 
@@ -32,8 +37,12 @@ from m3_fabric_cursor.stream import Turn
 
 CLI = "cursor-agent"
 """Cursor's CLI, as ``PATH`` finds it."""
+TOKEN_VARIABLE = "CURSOR_AUTH_TOKEN"
+"""Where the CLI reads a session's token, and the model's ``api_key_env`` by default."""
 KEY_VARIABLE = "CURSOR_API_KEY"
-"""Where the CLI reads its key, and the model's ``api_key_env`` by default."""
+"""Where the CLI reads an API key. The CLI gets none: with one, it would trade it for a token."""
+CREDENTIAL_STORE = {"AGENT_CLI_CREDENTIAL_STORE": "memory"}
+"""The CLI keeps its credentials in its memory alone, and writes none in its home."""
 STOP_SECONDS = 5.0
 """How long a CLI that is stopped gets to end before it is killed."""
 EXIT_SECONDS = 15.0
@@ -91,7 +100,7 @@ class CursorRuntime:
         self._workspace: Path | None = None
         self._model = ""
         self._force = False
-        self._key = ""
+        self._token = ""
         self._environment: dict[str, str] = {}
         self._runtime_id: str | None = None
         self._chat: str | None = None
@@ -106,13 +115,13 @@ class CursorRuntime:
         if not isinstance(force, bool):
             raise _refused("invalid_settings", "force is true or false", "harness.settings.force")
         model = _model(config)
-        variable = model.api_key_env or KEY_VARIABLE
+        variable = model.api_key_env or TOKEN_VARIABLE
         environment = dict(context.environment.env)
-        key = environment.get(variable) or os.environ.get(variable)
-        if not key:
+        token = environment.get(variable) or os.environ.get(variable)
+        if not token:
             raise lifecycle.LifecycleError(
-                "cursor_missing_api_key",
-                f"Cursor's API key variable {variable} is not set",
+                "cursor_missing_token",
+                f"Cursor's token variable {variable} is not set",
                 metadata={"field": "models.api_key_env"},
             )
         workspace = context.environment.workspace
@@ -123,7 +132,7 @@ class CursorRuntime:
         self._workspace = Path(workspace)
         self._model = model.model
         self._force = force
-        self._key = key
+        self._token = token
         self._environment = environment
         self._runtime_id = context.runtime_id
 
@@ -143,9 +152,11 @@ class CursorRuntime:
         environment = {
             **os.environ,
             **self._environment,
-            KEY_VARIABLE: self._key,
+            **CREDENTIAL_STORE,
+            TOKEN_VARIABLE: self._token,
             "NO_COLOR": "1",
         }
+        environment.pop(KEY_VARIABLE, None)
         try:
             process = await asyncio.create_subprocess_exec(
                 *line,
@@ -181,7 +192,7 @@ class CursorRuntime:
         failure = turn.failure()
         if failure is not None:
             heard = ANSI.sub("", " ".join(text for text in said if text))
-            heard = heard.replace(self._key, "[the key]")
+            heard = heard.replace(self._token, "[the token]")
             message = f"{failure} (exit code {process.returncode})"
             return _failed("cli_failed", f"{message}: {heard}" if heard else message)
         self._chat = turn.chat
@@ -202,7 +213,7 @@ class CursorRuntime:
         self._chats = set()
         self._chat = None
         self._workspace = None
-        self._key = ""
+        self._token = ""
         self._environment = {}
         self._runtime_id = None
 

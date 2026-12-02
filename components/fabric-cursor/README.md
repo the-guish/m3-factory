@@ -27,9 +27,26 @@ cursor-agent --print --output-format stream-json --trust [--force] \
 - The usage is the result's: input, output and cached input tokens.
 - A run past Fabric's deadline ends the CLI and every command that it started, and fails with
   `cursor_timeout`. A run that the CLI fails ends with `cursor_cli_failed`, and the CLI's last
-  words on its standard error, without the key.
+  words on its standard error, without the token.
 - The runtime deletes its chats as it stops, from `~/.cursor/chats/`. A workspace outlives its
   runtime, and nothing resumes a chat of an earlier one.
+
+## The token, and no key
+
+The CLI gets a session's token in `CURSOR_AUTH_TOKEN`, and never a Cursor API key.
+
+- The CLI trades a key for a token, and Cursor answers with the token in the response's body. A
+  key in the sandbox, even a gateway's placeholder of one, would bring a real token into it.
+- So m3-factory's token keeper holds the key, outside every sandbox
+  (`components/worker/src/m3_worker/cursor_token.py`). It trades the key, and gives the gateway
+  each new token. The sandbox holds the token's placeholder, which the gateway swaps on its way to
+  Cursor.
+- The adapter takes `CURSOR_API_KEY` out of the CLI's environment. With a key, the CLI would trade
+  it for a fresh token as it thinks its own is about to end.
+- The CLI keeps its credentials in memory, with `AGENT_CLI_CREDENTIAL_STORE=memory`, a variable of
+  CLI 2026.11.22: it writes no token in its home.
+- A placeholder is no JWT, so the CLI takes it for a token about to end. Without a key it keeps
+  sending it, and the gateway swaps the token of the moment.
 
 ## Settings and model
 
@@ -38,7 +55,7 @@ cursor-agent --print --output-format stream-json --trust [--force] \
 | `harness.settings.force` | `true` runs every command and tool, as the CLI's `--force`. Without it, the CLI rejects shell commands. `false` by default |
 | `models.default.provider` | `cursor`, alone: the CLI reaches Cursor alone |
 | `models.default.model` | a name that `cursor-agent models` lists, such as `auto`. The name holds the effort, and the adapter takes no `reasoning_effort` |
-| `models.default.api_key_env` | the variable with the Cursor API key, `CURSOR_API_KEY` by default. The adapter hands it to the CLI as `CURSOR_API_KEY` |
+| `models.default.api_key_env` | the variable with a Cursor session's token, `CURSOR_AUTH_TOKEN` by default. The adapter hands it to the CLI as `CURSOR_AUTH_TOKEN` |
 
 The descriptor, `cursor.fabric-adapter.json`, holds the closed schemas of both. Fabric refuses a
 task whose settings they refuse, before the worker takes a workspace for it.

@@ -13,7 +13,8 @@
 #     M3_GATEWAY_PORT     the gateway's port, 17670 by default, as in agent.yaml
 #
 # With a CURSOR_API_KEY in .env, the settings add Cursor's harness, m3.cursor, and the gateway's
-# provider m3-cursor, which openshell-setup makes of that key.
+# provider m3-cursor, which cursor-token-keeper makes of a session's token. The script reads
+# whether .env holds a key, and writes no key.
 set -eu
 
 cd "$(dirname "$0")"
@@ -72,12 +73,12 @@ if [ "$cursor" = yes ]; then
     cat >>worker/settings.toml <<'TOML'
 
 # Cursor's CLI runs every command and tool, as Claude Code does with bypassPermissions. It reads
-# the placeholder of the key, which the gateway swaps on its way to Cursor.
+# the placeholder of a session's token, which the gateway swaps on its way to Cursor.
 [harnesses."m3.cursor"]
 settings = { force = true }
 
 [harnesses."m3.cursor".models.cursor]
-api_key_env = "CURSOR_API_KEY"
+api_key_env = "CURSOR_AUTH_TOKEN"
 TOML
     printf 'The settings add Cursor, for the CURSOR_API_KEY of .env.\n'
 fi

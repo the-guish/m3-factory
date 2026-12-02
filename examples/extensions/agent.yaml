@@ -11,13 +11,15 @@
 #     CLAUDE_CODE_OAUTH_TOKEN=...   a Claude subscription, from `claude setup-token`
 #     CURSOR_API_KEY=...            optional: a Cursor API key, from Cursor's dashboard
 #
-# Only the gateway holds them. openshell-setup gives each to the gateway as a provider, and the
-# sandbox holds placeholders. The gateway swaps a placeholder for its token on the way to
-# GitHub, Anthropic or Cursor alone: the agent and the worker never see a token.
+# No sandbox holds them. openshell-setup gives the two tokens to the gateway as providers, and the
+# sandbox holds placeholders. The gateway swaps a placeholder for its token on the way to GitHub
+# or Anthropic alone: the agent and the worker never see a token.
 #
 # With CURSOR_API_KEY, the same worker and sandbox run Cursor's CLI too, on Fabric's adapter
-# m3.cursor (components/fabric-cursor/). make-sandbox.sh reads .env for it: run it again after
-# adding or removing the key.
+# m3.cursor (components/fabric-cursor/). cursor-token-keeper alone holds the key. It trades the key
+# for a Cursor session's token, gives the token to the gateway, and gives it a new one before
+# the last one ends. The sandbox holds the token's placeholder, and no key to trade.
+# make-sandbox.sh reads .env for it: run it again after adding or removing the key.
 
 services:
   worker:
@@ -25,6 +27,9 @@ services:
       # The worker makes its sandbox at its first task: the gateway holds the providers by then.
       openshell-setup:
         condition: service_completed_successfully
+      # The gateway holds a token of Cursor, or Cursor is off.
+      cursor-token-keeper:
+        condition: service_healthy
     environment:
       M3_RUNNER: fabric-openshell
       SEC_TRIAGE_AGENT: fabric-openshell
@@ -74,7 +79,7 @@ services:
       # of the host's loopback. So the port is the same on both sides.
       - "127.0.0.1:17670:17670"
 
-  # Imports the two provider profiles, and makes the providers of the tokens of .env.
+  # Imports the three provider profiles, and makes the providers of GitHub's and Claude's tokens.
   openshell-setup:
     image: m3-openshell-cli
     build:
@@ -87,11 +92,30 @@ services:
       M3_PROFILES: /etc/m3/openshell
       GITHUB_TOKEN: ${GITHUB_TOKEN:?pass --env-file .env, with GITHUB_TOKEN}
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?pass --env-file .env, with CLAUDE_CODE_OAUTH_TOKEN}
-      CURSOR_API_KEY: ${CURSOR_API_KEY:-}
     volumes:
       - ./openshell/github.yaml:/etc/m3/openshell/github.yaml:ro
       - ./openshell/claude.yaml:/etc/m3/openshell/claude.yaml:ro
       - ./openshell/cursor.yaml:/etc/m3/openshell/cursor.yaml:ro
+
+  # Cursor's token keeper (components/worker/, cursor_token.py), from the code worker's image. It
+  # holds the Cursor API key, outside every sandbox, and makes the provider m3-cursor of a
+  # session's token, which it renews. Without a key, it does nothing.
+  cursor-token-keeper:
+    image: ${M3_IMAGE_PREFIX:-}m3-code-worker:${M3_IMAGE_TAG:-latest}
+    pull_policy: never
+    command: ["m3-cursor-token-keeper"]
+    depends_on:
+      # The gateway holds the profile m3-cursor by then.
+      openshell-setup:
+        condition: service_completed_successfully
+    environment:
+      M3_GATEWAY_URL: http://openshell-gateway:17670
+      M3_CURSOR_READY_FILE: /tmp/m3-cursor-ready
+      CURSOR_API_KEY: ${CURSOR_API_KEY:-}
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/m3-cursor-ready"]
+      interval: 2s
+      retries: 30
 
 volumes:
   openshell:
