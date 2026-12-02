@@ -65,6 +65,8 @@ async def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncItera
     code = tmp_path / "neorc-code"
     shutil.copytree(ROOT / "components" / "worker-neorc" / "neorc-code", code)
     shutil.copytree(EXECUTABLES, code / "executables")
+    # The handlers of the flow ci_fix, which the pack's upload brings too.
+    shutil.copytree(EXECUTABLES.parent / "handlers", code, dirs_exist_ok=True)
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.syspath_prepend(str(CODE_WORKER / "runners"))
     monkeypatch.setenv("M3_RUNNERS", _image_env()["M3_RUNNERS"])
@@ -72,14 +74,16 @@ async def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncItera
     monkeypatch.setenv("M3_RUNNER", "receipt")
     monkeypatch.setenv("MULTI_REVIEW_AGENT", "stand-in-agent")
     # neorc imports the handler's module once a process: each test's code location is new.
-    monkeypatch.delitem(sys.modules, "m3_tasks", raising=False)
+    for module in ("m3_tasks", "multi_review_ci"):
+        monkeypatch.delitem(sys.modules, module, raising=False)
     async with LocalCluster(code_location=code, poll_timeout=0.5) as cluster:
         await cluster.upload(ROOT / "components" / "worker-neorc" / "flows")
         await cluster.upload(PACK / "flows")
         await cluster.start()
         yield cluster
     await close_runner()
-    sys.modules.pop("m3_tasks", None)
+    for module in ("m3_tasks", "multi_review_ci"):
+        sys.modules.pop(module, None)
 
 
 async def test_three_reviewers_and_one_consolidation_grade_by_majority(

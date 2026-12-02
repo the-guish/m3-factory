@@ -65,9 +65,10 @@ files = [
     "examples/extensions/code-worker/runners",
     "examples/extensions/packs/sec-triage/runners",
     "examples/extensions/packs/multi-review/runners",
+    "examples/extensions/packs/multi-review/workers/multi-review-functions/handlers",
     "tests",
 ]
-mypy_path = "tests/support:examples/extensions/packs/multi-review/runners"
+mypy_path = "tests/support:examples/extensions/packs/multi-review/runners:examples/extensions/packs/multi-review/workers/multi-review-functions/handlers"
 # The adapter loader takes a port, and a port is an abstract class.
 disable_error_code = ["type-abstract"]
 
