@@ -368,7 +368,7 @@ class FabricOpenShellRunner(Runner):
     async def _run(self, task: CodeTask | ReviewTask, deadline: datetime, job: str) -> Outcome:
         workspace = await self._workspaces.reserve()
         code_task = isinstance(task, CodeTask)
-        branch = f"m3/task-{job}" if code_task else ""
+        branch = task.branch if isinstance(task, CodeTask) else ""
         try:
             if isinstance(task, CodeTask):
                 for repository in task.repositories:

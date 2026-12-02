@@ -28,6 +28,7 @@ DEADLINE = datetime(2100, 1, 1, tzinfo=UTC)
 INPUTS: dict[str, JsonValue] = {
     "repository": "acme/web",
     "base_branch": "release/1.x",
+    "branch": "m3/healthz",
     "prompt": "Add a health endpoint at /healthz, with a test.",
     "harness": "nvidia.fabric.claude",
     "reasoning_effort": "high",
@@ -93,6 +94,7 @@ async def test_the_task_reaches_the_runner_as_a_code_task(cluster: LocalCluster)
     assert task.inputs == {
         "kind": "code",
         "repositories": [{"name": "acme/web", "base_branch": "release/1.x"}],
+        "branch": "m3/healthz",
         "prompt": "Add a health endpoint at /healthz, with a test.",
         "harness": {"adapter_id": "nvidia.fabric.claude", "settings": {"reasoning_effort": "high"}},
         "model": {"provider": "anthropic", "model": "claude-opus-5-5"},
@@ -149,6 +151,7 @@ def test_an_empty_effort_leaves_the_harness_its_default() -> None:
     inputs = code_task_inputs(
         repository="acme/web",
         base_branch="main",
+        branch="m3/fix-it",
         prompt="Fix it.",
         harness="nvidia.fabric.opencode",
         reasoning_effort=" ",
@@ -166,6 +169,7 @@ def test_the_inputs_are_a_code_task_the_runner_reads() -> None:
         code_task_inputs(
             repository="acme/web",
             base_branch="main",
+            branch="m3/fix-it",
             prompt="Fix it.",
             harness="nvidia.fabric.claude",
             reasoning_effort="high",
@@ -175,6 +179,7 @@ def test_the_inputs_are_a_code_task_the_runner_reads() -> None:
     )
 
     assert isinstance(task, CodeTask)
+    assert task.branch == "m3/fix-it"
     assert task.harness.settings.reasoning_effort == "high"
 
 

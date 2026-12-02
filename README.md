@@ -26,7 +26,8 @@ A program calls the console's API with a caller's secret, such as the tests' `m3
     secret=$(sed -n 's/^M3_CONSOLE_CALLER_M3_TESTS_SECRET=//p' examples/extensions/test.env)
     curl -X POST http://127.0.0.1:8081/api/code-tasks \
         -H "Authorization: Bearer $secret" -H 'Content-Type: application/json' \
-        -d '{"repository": "example/web", "base_branch": "main", "prompt": "Add a health check.",
+        -d '{"repository": "example/web", "base_branch": "main", "branch": "m3/health-check",
+             "prompt": "Add a health check.",
              "harness": "nvidia.fabric.claude", "model_provider": "anthropic",
              "model": "claude-opus-5-5", "reasoning_effort": "high", "time_limit_minutes": 60}'
 

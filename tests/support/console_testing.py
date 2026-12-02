@@ -52,6 +52,7 @@ def code_task(**changes: object) -> dict[str, Any]:
     body: dict[str, Any] = {
         "repository": "acme/web",
         "base_branch": "release/1.x",
+        "branch": "m3/healthz",
         "prompt": "Add a health endpoint at /healthz, with a test.",
         "harness": "nvidia.fabric.claude",
         "model_provider": "anthropic",
