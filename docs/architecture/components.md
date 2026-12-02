@@ -460,6 +460,9 @@ image has no service of its own.
 
 - The image holds Fabric's runtime server, the three harnesses with their Fabric adapters, git and
   curl. Its command is `fabric-agent-ctl serve`, which starts a harness for each run.
+- Claude Code's adapter comes from a fork of Fabric's release, at one commit, whose adapter
+  resumes sessions ("A harness's session"). The worker's catalog of descriptors is the same
+  commit's, from the root `pyproject.toml`: the two change together.
 - The image names no address of `cred-proxy`. The worker's settings hold each route, and Fabric
   hands a harness its model's route as it starts.
 - A harness sends the token's placeholder as its own key. Claude Code sends it in `x-api-key`,

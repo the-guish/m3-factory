@@ -14,7 +14,8 @@ dependencies = [
     "jsonschema>=4.23",
     "m3-core",
     # NeMo Fabric's SDK, and the descriptors of its adapters. Their version is the version of the
-    # OpenShell provider that the worker's Dockerfile builds.
+    # OpenShell provider that the worker's Dockerfile builds. The catalog comes from a fork's
+    # commit of that version, whose Claude adapter resumes sessions (the root pyproject.toml).
     "nemo-fabric-adapter-catalog==0.7.0",
     "nemo-fabric-runtime==0.7.0",
     # OpenShell's SDK, for the worker's own commands in its sandbox. Its version is the

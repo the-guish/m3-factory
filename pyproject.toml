@@ -26,6 +26,10 @@ tracklink = { workspace = true }
 # oneberth-access: that sits in neorc's manager extra.
 neorc = { git = "https://github.com/open-shipyard/neorc", rev = "e7776f70d87844cd3372fcad5a6fa4454e4f7793", subdirectory = "python/neorc" }
 neorc-core = { git = "https://github.com/open-shipyard/neorc", rev = "e7776f70d87844cd3372fcad5a6fa4454e4f7793", subdirectory = "python/neorc-core" }
+# The descriptors of Fabric's adapters, from a fork of NeMo Fabric 0.7.0 whose Claude adapter
+# resumes sessions: its descriptor declares session_resume and takes runtime.keep_state. The
+# sandbox's image installs that adapter from the same commit (components/sandbox/Dockerfile).
+nemo-fabric-adapter-catalog = { git = "https://github.com/the-guish/nemo-fabric", rev = "6c0a735a6b153363759ee4e5d9484f4c3cb020b6", subdirectory = "sdk/python/nemo-fabric-adapter-catalog" }
 # The console signs people in with oneberth-access, at the commit that neorc's lock pins.
 oneberth-access = { git = "https://github.com/open-shipyard/oneberth", rev = "952ee920e9c9adfbb3e1007ed7cb3e5b31766240", subdirectory = "python/oneberth-access" }
 

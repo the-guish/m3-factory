@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -791,7 +791,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.28" },
     { name = "jsonschema", specifier = ">=4.23" },
     { name = "m3-core", editable = "components/core" },
-    { name = "nemo-fabric-adapter-catalog", specifier = "==0.7.0" },
+    { name = "nemo-fabric-adapter-catalog", git = "https://github.com/the-guish/nemo-fabric?subdirectory=sdk%2Fpython%2Fnemo-fabric-adapter-catalog&rev=6c0a735a6b153363759ee4e5d9484f4c3cb020b6" },
     { name = "nemo-fabric-runtime", specifier = "==0.7.0" },
     { name = "openshell", specifier = "==0.1.2" },
 ]
@@ -898,10 +898,7 @@ wheels = [
 [[package]]
 name = "nemo-fabric-adapter-catalog"
 version = "0.7.0"
-source = { registry = "https://pypi.org/simple" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/be/d1/df052f89cb97936a5512fe22df16cb40e5881a550bbba5de144c4a28a3df/nemo_fabric_adapter_catalog-0.7.0-py3-none-any.whl", hash = "sha256:df2c6c4bcb8fb3cef966f6a824c98120c5cd915589d6ae96b879e71c90d2d8e3", size = 26048, upload-time = "2026-11-20T18:01:18.138Z" },
-]
+source = { git = "https://github.com/the-guish/nemo-fabric?subdirectory=sdk%2Fpython%2Fnemo-fabric-adapter-catalog&rev=6c0a735a6b153363759ee4e5d9484f4c3cb020b6#6c0a735a6b153363759ee4e5d9484f4c3cb020b6" }
 
 [[package]]
 name = "nemo-fabric-evidence"

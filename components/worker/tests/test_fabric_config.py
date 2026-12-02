@@ -195,6 +195,13 @@ def test_an_effort_the_harness_lacks_is_refused(
 # The state that a harness keeps, for the sessions that later tasks resume.
 
 
+def test_the_catalogs_claude_adapter_resumes_sessions() -> None:
+    # The catalog of the fork's commit, as the sandbox's image installs its adapter.
+    assert keeps_sessions(CLAUDE)
+    assert not keeps_sessions(CODEX)
+    assert not keeps_sessions(OPENCODE)
+
+
 def test_a_config_keeps_no_state_unless_asked(tmp_path: Path) -> None:
     made = config(tmp_path, CLAUDE, "anthropic")
     assert not keeps_state(made)

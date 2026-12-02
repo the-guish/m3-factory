@@ -6,8 +6,14 @@
 #
 # FABRIC_VERSION is the version of nemo-fabric-runtime in components/worker/pyproject.toml: the
 # worker's SDK and the sandbox's runtime server are one release.
+#
+# Claude Code's adapter comes from a fork of that release, whose adapter resumes sessions, at
+# CLAUDE_ADAPTER_COMMIT. The worker's catalog of descriptors is the same commit's (the root
+# pyproject.toml): change both together.
 
 ARG FABRIC_VERSION=0.7.0
+ARG CLAUDE_ADAPTER_REPOSITORY=https://github.com/the-guish/nemo-fabric
+ARG CLAUDE_ADAPTER_COMMIT=6c0a735a6b153363759ee4e5d9484f4c3cb020b6
 
 # Fabric's OpenCode adapter, with the OpenCode packages that it pins. npm's default layout: the
 # adapter does not run from a nested one.
@@ -25,6 +31,8 @@ RUN npm install --omit=dev --no-audit --no-fund \
 
 FROM python:3.12-slim-bookworm
 ARG FABRIC_VERSION
+ARG CLAUDE_ADAPTER_REPOSITORY
+ARG CLAUDE_ADAPTER_COMMIT
 # git and curl serve the worker's own commands. iproute2 and nftables serve OpenShell's
 # supervisor, as in Fabric's own image for OpenShell.
 RUN apt-get update \
@@ -40,12 +48,15 @@ COPY --from=ghcr.io/astral-sh/uv:0.11.32 /uv /usr/local/bin/uv
 # Fabric's OpenCode adapter runs on Bun, 1.4.2 or later.
 COPY --from=oven/bun:1.4.2 /usr/local/bin/bun /usr/local/bin/bun
 # The runtime server, fabric-agent-ctl, and the adapters of Claude Code and Codex. Each adapter's
-# `harness` extra brings the harness's SDK at the version that the adapter pins.
+# `harness` extra brings the harness's SDK at the version that the adapter pins. Claude Code's
+# comes from the fork's commit, with git; its version is still FABRIC_VERSION, and the packages
+# that it needs, the adapters' contract and common code, come from PyPI.
 RUN uv venv /opt/fabric \
     && uv pip install --no-cache --python /opt/fabric/bin/python \
         "nemo-fabric-runtime==${FABRIC_VERSION}" \
-        "nemo-fabric-adapters-claude[harness]==${FABRIC_VERSION}" \
-        "nemo-fabric-adapters-codex[harness]==${FABRIC_VERSION}"
+        "nemo-fabric-adapters-claude[harness] @ git+${CLAUDE_ADAPTER_REPOSITORY}@${CLAUDE_ADAPTER_COMMIT}#subdirectory=adapters/python/claude" \
+        "nemo-fabric-adapters-codex[harness]==${FABRIC_VERSION}" \
+    && test "$(/opt/fabric/bin/python -c 'from importlib.metadata import version; print(version("nemo-fabric-adapters-claude"))')" = "${FABRIC_VERSION}"
 # The worker's settings name this folder in sandbox.task_discovery_paths:
 # /opt/opencode/node_modules/nemo-fabric-adapters-opencode
 COPY --from=opencode /opt/opencode /opt/opencode
