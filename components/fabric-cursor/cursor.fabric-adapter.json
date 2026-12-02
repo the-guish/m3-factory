@@ -1,0 +1,58 @@
+{
+  "contract_version": "fabric.adapter/v1alpha2",
+  "adapter_id": "m3.cursor",
+  "adapter_kind": "python",
+  "runner": {
+    "module": "m3_fabric_cursor.adapter"
+  },
+  "settings_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "force": {
+        "type": "boolean",
+        "default": false,
+        "description": "Run every command and tool without asking, as the CLI's --force does. Without it, the CLI rejects shell commands in print mode."
+      }
+    },
+    "additionalProperties": false
+  },
+  "model_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "provider": {
+        "const": "cursor",
+        "description": "Cursor runs the model: the CLI reaches Cursor alone."
+      },
+      "model": {
+        "type": "string",
+        "minLength": 1,
+        "description": "A model that `cursor-agent models` lists, such as auto."
+      },
+      "api_key_env": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The variable that holds the Cursor API key. CURSOR_API_KEY by default."
+      },
+      "settings": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    "required": ["provider", "model"],
+    "additionalProperties": false
+  },
+  "requirements": {},
+  "config": {
+    "accepts": ["models"]
+  },
+  "capabilities": {
+    "service": false,
+    "streaming": false,
+    "updates": false,
+    "cancellation": false
+  },
+  "telemetry": {}
+}

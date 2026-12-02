@@ -27,6 +27,7 @@ from m3_worker.settings import Settings
 CLAUDE = "nvidia.fabric.claude"
 CODEX = "nvidia.fabric.codex"
 OPENCODE = "nvidia.fabric.opencode"
+CURSOR = "m3.cursor"
 
 POLICY = "version: 1\nnetwork_policies: {}\n"
 
@@ -290,7 +291,7 @@ class LocalSandbox(Sandbox):
 
 
 def settings_text(github: GitHub | None = None, repositories: Sequence[str] = ()) -> str:
-    """The text of a settings file with the three harnesses."""
+    """The text of a settings file with the four harnesses."""
     named = list(repositories) or ["the-guish/m3-factory", "the-guish/fa1"]
     url = "https://cred-proxy:8443/git/github.com" if github is None else github.url
     api_url = "https://cred-proxy:8443/github-api" if github is None else github.api_url
@@ -336,13 +337,19 @@ base_url = "https://cred-proxy:8443/openai/v1"
 [harnesses."{OPENCODE}".models.openai]
 api_key_env = "TASK_TOKEN"
 base_url = "https://cred-proxy:8443/openai/v1"
+
+[harnesses."{CURSOR}"]
+settings = {{ force = true }}
+
+[harnesses."{CURSOR}".models.cursor]
+api_key_env = "CURSOR_API_KEY"
 """
 
 
 def settings_file(
     folder: Path, github: GitHub | None = None, repositories: Sequence[str] = ()
 ) -> Path:
-    """A settings file with the three harnesses, and the sandbox's policy next to it."""
+    """A settings file with the four harnesses, and the sandbox's policy next to it."""
     (folder / "sandbox-policy.yaml").write_text(POLICY)
     (folder / "worker-token").write_text("the-worker-token\n")
     file = folder / "fabric-openshell.toml"

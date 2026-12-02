@@ -1,4 +1,4 @@
-# The image of a worker's sandbox: NeMo Fabric's runtime server, and the three harnesses with
+# The image of a worker's sandbox: NeMo Fabric's runtime server, and the four harnesses with
 # their Fabric adapters. It names no cloud, and holds no address of cred-proxy.
 # Build it from the repository's root:
 #
@@ -23,6 +23,30 @@ RUN npm install --omit=dev --no-audit --no-fund \
         "nemo-fabric-adapters-opencode@${FABRIC_VERSION}" \
         @opencode/core@2.0.23 @opencode/sdk@2.0.23
 
+# Cursor's CLI, at one version, checked against the sum of its package. Cursor publishes one
+# package per platform, at the address that its install script reads (https://cursor.com/install).
+FROM debian:bookworm-slim AS cursor
+ARG CURSOR_CLI_VERSION=2026.11.22-e9042b2
+ARG CURSOR_CLI_SHA256_AMD64=7663b1c5d1b56e095ef8e23bef38d66df6cfd665c4873470214e0e411f0f97b3
+ARG CURSOR_CLI_SHA256_ARM64=7b7dd0020fb9a2a9e1e7e3f39e2f9f512d1dd9577174ecda8aa82ac31dbc9565
+ARG TARGETARCH
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/*
+RUN <<'EOF'
+set -eu
+case "$TARGETARCH" in
+    amd64) platform=x64 wanted=$CURSOR_CLI_SHA256_AMD64 ;;
+    arm64) platform=arm64 wanted=$CURSOR_CLI_SHA256_ARM64 ;;
+    *) echo "Cursor publishes no CLI for $TARGETARCH" >&2; exit 1 ;;
+esac
+url=https://downloads.cursor.com/lab/$CURSOR_CLI_VERSION/linux/$platform/agent-cli-package.tar.gz
+curl -fsSL --retry 3 -o /tmp/package.tar.gz "$url"
+echo "$wanted  /tmp/package.tar.gz" | sha256sum --check --quiet
+mkdir /opt/cursor
+tar -xzf /tmp/package.tar.gz -C /opt/cursor --no-same-owner
+EOF
+
 FROM python:3.12-slim-bookworm
 ARG FABRIC_VERSION
 # git and curl serve the worker's own commands. iproute2 and nftables serve OpenShell's
@@ -46,6 +70,14 @@ RUN uv venv /opt/fabric \
         "nemo-fabric-runtime==${FABRIC_VERSION}" \
         "nemo-fabric-adapters-claude[harness]==${FABRIC_VERSION}" \
         "nemo-fabric-adapters-codex[harness]==${FABRIC_VERSION}"
+# m3-factory's own adapter of Cursor's CLI, from components/fabric-cursor/. Its package puts the
+# descriptor under /opt/fabric/share/nemo-fabric, where Fabric's discovery finds it.
+RUN --mount=type=bind,source=components/fabric-cursor,target=/tmp/fabric-cursor,rw \
+    uv pip install --no-cache --python /opt/fabric/bin/python /tmp/fabric-cursor
+# Cursor's CLI, a Node.js program of its own. The adapter runs it as cursor-agent, from PATH. It
+# keeps its chats under ~/.cursor of the user sandbox.
+COPY --from=cursor /opt/cursor /opt/cursor
+RUN ln -s /opt/cursor/dist-package/cursor-agent /usr/local/bin/cursor-agent
 # The worker's settings name this folder in sandbox.task_discovery_paths:
 # /opt/opencode/node_modules/nemo-fabric-adapters-opencode
 COPY --from=opencode /opt/opencode /opt/opencode

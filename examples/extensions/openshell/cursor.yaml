@@ -1,0 +1,33 @@
+# The provider profile of a Cursor API key. The sandbox holds a placeholder in CURSOR_API_KEY.
+# Cursor's CLI sends the key once, in the Bearer header of its exchange for a session's token, to
+# api2.cursor.sh, and the gateway swaps the placeholder there alone. The key stays with the
+# gateway. The session's token that Cursor answers with is in the sandbox, as the CLI's own.
+#
+# setup.sh imports this profile, and makes the provider m3-cursor of the key in .env, when .env
+# holds one.
+id: m3-cursor
+display_name: m3-factory Cursor
+description: The Cursor API key of m3-factory's sandbox, for Cursor's CLI
+category: inference
+credentials:
+  - name: api_key
+    description: A Cursor API key, from Cursor's dashboard
+    env_vars: [CURSOR_API_KEY]
+    required: true
+    auth_style: bearer
+    header_name: authorization
+endpoints:
+  # The exchange of the key, and the agent's own calls.
+  - host: api2.cursor.sh
+    port: 443
+    protocol: rest
+    access: read-write
+    enforcement: enforce
+  - host: api3.cursor.sh
+    port: 443
+    protocol: rest
+    access: read-write
+    enforcement: enforce
+# Cursor's CLI, as components/sandbox/Dockerfile installs it: its launcher runs this Node.js.
+binaries:
+  - /opt/cursor/dist-package/node

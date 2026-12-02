@@ -8,10 +8,16 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from fabric_testing import CLAUDE, CODEX, OPENCODE, POLICY, code, settings, settings_file
+from fabric_testing import CLAUDE, CODEX, CURSOR, OPENCODE, POLICY, code, settings, settings_file
 from nemo_fabric import Fabric, FabricConfig
 
-from m3_worker.fabric import FabricOpenShellRunner, check, fabric_config, write_descriptors
+from m3_worker.fabric import (
+    FabricOpenShellRunner,
+    check,
+    descriptor_of,
+    fabric_config,
+    write_descriptors,
+)
 from m3_worker.settings import SETTINGS_VARIABLE, Settings
 from m3_worker.tasks import TaskRefusedError, from_inputs
 
@@ -93,7 +99,7 @@ def test_a_harness_outside_the_settings_is_refused(tmp_path: Path) -> None:
         config(tmp_path, "nvidia.fabric.hermes", "openai")
     assert str(refused.value) == (
         "harness.adapter_id=nvidia.fabric.hermes: this worker runs no such harness. "
-        "It runs: nvidia.fabric.claude, nvidia.fabric.codex, nvidia.fabric.opencode."
+        "It runs: m3.cursor, nvidia.fabric.claude, nvidia.fabric.codex, nvidia.fabric.opencode."
     )
 
 
@@ -118,6 +124,8 @@ def test_a_provider_outside_the_harness_is_refused(tmp_path: Path) -> None:
         # Codex alone has this value.
         (CODEX, "openai", "ultra"),
         (OPENCODE, "openai", None),
+        # m3-factory's own adapter, from the descriptor that its package installs.
+        (CURSOR, "cursor", None),
     ],
 )
 def test_fabric_plans_the_run_of_each_harness(
@@ -144,6 +152,8 @@ def test_fabric_plans_the_run_of_each_harness(
         (CODEX, "openai", "extreme", "is not one of the values accepted"),
         # Fabric's OpenCode adapter takes no effort.
         (OPENCODE, "openai", "high", "is not declared by the adapter settings schema"),
+        # Nor does Cursor's CLI: a Cursor model's name holds its effort.
+        (CURSOR, "cursor", "high", "is not declared by the adapter settings schema"),
     ],
 )
 def test_an_effort_the_harness_lacks_is_refused(
@@ -278,8 +288,21 @@ def test_a_harness_outside_fabrics_catalog_stops_the_start(tmp_path: Path) -> No
     with pytest.raises(SystemExit) as stopped:
         FabricOpenShellRunner.from_env({SETTINGS_VARIABLE: str(file)})
     assert str(stopped.value) == (
-        "harnesses.nvidia.fabric.goose: Fabric's catalog holds no adapter of this id"
+        "harnesses.nvidia.fabric.goose: neither Fabric's catalog nor an adapter installed here "
+        "holds an adapter of this id"
     )
+
+
+def test_the_descriptor_of_an_adapter_of_m3_factory_is_installed_beside_the_worker(
+    tmp_path: Path,
+) -> None:
+    descriptor = descriptor_of(CURSOR)
+    assert descriptor["runner"] == {"module": "m3_fabric_cursor.adapter"}
+    # Fabric's catalog comes first: the folder of installed descriptors holds none of its own.
+    assert descriptor_of(CLAUDE, tmp_path)["adapter_id"] == CLAUDE
+    (tmp_path / "broken.fabric-adapter.json").write_text("{")
+    with pytest.raises(KeyError):
+        descriptor_of(CURSOR, tmp_path)
 
 
 def test_the_runner_has_a_workspace_for_each_task_that_the_loop_runs_at_once(

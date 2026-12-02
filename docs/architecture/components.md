@@ -7,7 +7,7 @@ neorc. A component in Python uses Python 3.12 and `uv`.
 |---|---|---|---|
 | worker | `components/worker/`, `components/worker-neorc/` | Python | runs a task with NeMo Fabric, in an OpenShell sandbox that it keeps; the neorc worker runs it as a neorc task |
 | basic worker | `components/worker-basic/` | Python | neorc's worker without an agent: the base image of the extensions' workers ([extensions.md](extensions.md)) |
-| sandbox | `components/sandbox/` | a Dockerfile alone | the image of a worker's OpenShell sandbox, with the three harnesses |
+| sandbox | `components/sandbox/`, `components/fabric-cursor/` | a Dockerfile; Python for the adapter of Cursor | the image of a worker's OpenShell sandbox, with the four harnesses |
 | tools | `components/tools/` | Python, FastAPI and MCP | serves operations to the agent, as MCP tools and as an HTTP API |
 | reverse proxy | `components/cred-proxy/`, `components/cred-authz/` | Envoy with Lua; Python for `cred-authz` | adds the credentials to the agent's requests |
 | console | `components/console/` | Python, FastAPI; HTML, CSS and JavaScript | starts code tasks from its lists of values, and shows the queues, workers, tasks, results and logs to people |
@@ -183,12 +183,16 @@ NeMo Fabric does.
 - `run_tests_exec` runs the tests. A code task whose tests fail before its agent starts ends with
   the tests' output as its error.
 - `harness.adapter_id` holds the id of the harness's Fabric adapter. The harnesses are Claude Code
-  (`nvidia.fabric.claude`), Codex (`nvidia.fabric.codex`) and OpenCode (`nvidia.fabric.opencode`).
+  (`nvidia.fabric.claude`), Codex (`nvidia.fabric.codex`), OpenCode (`nvidia.fabric.opencode`)
+  and Cursor (`m3.cursor`).
+- Fabric ships the adapters of the first three. m3-factory ships the adapter of Cursor, in
+  `components/fabric-cursor/`, on Fabric's public adapter contract.
 - `harness.settings.reasoning_effort` holds one of the harness's own effort values. A task without
   it leaves the harness its default.
 - Each harness has its own effort values, and Fabric's descriptor of the adapter lists them. The
   worker keeps no list of its own.
-- Fabric's OpenCode adapter takes no effort. A task that sets one on OpenCode is refused.
+- Fabric's OpenCode adapter takes no effort, nor does `m3.cursor`: a Cursor model's name holds its
+  effort. A task that sets one on either is refused.
 - A task chooses the effort alone among the harness's settings. The worker holds the others.
 
 A code task ends in draft pull requests.
@@ -385,12 +389,18 @@ base_url = "https://cred-proxy.m3.internal:8443/openai/v1"
 The sandbox image is the workload of a worker's OpenShell sandbox. The worker names the image; the
 image has no service of its own.
 
-- The image holds Fabric's runtime server, the three harnesses with their Fabric adapters, git and
+- The image holds Fabric's runtime server, the four harnesses with their Fabric adapters, git and
   curl. Its command is `fabric-agent-ctl serve`, which starts a harness for each run.
+- The adapter `m3.cursor` installs its descriptor under `share/nemo-fabric` of the image's Fabric,
+  where Fabric's discovery finds it. The worker reads it from its own environment, where
+  `m3-worker` installs the same package, as it reads Fabric's own adapters from Fabric's catalog.
 - The image names no address of `cred-proxy`. The worker's settings hold each route, and Fabric
   hands a harness its model's route as it starts.
 - A harness sends the token's placeholder as its own key. Claude Code sends it in `x-api-key`,
   and Codex and OpenCode send a bearer.
+- Cursor's CLI sends its key as a bearer once, to exchange it for a session's token at
+  `api2.cursor.sh`, and then sends that token. `cred-proxy` has no route to Cursor yet: Cursor runs
+  where the gateway's provider holds the key, as in the Compose project of the tests.
 - The trust bundle of the private CA comes with a deployment. An image for a deployment starts
   from this one, and adds the bundle.
 

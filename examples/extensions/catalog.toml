@@ -47,3 +47,20 @@ label = "OpenCode"
 [[agents.models]]
 provider = "openai"
 model = "gpt-5"
+
+# Cursor's CLI, on m3-factory's own adapter (components/fabric-cursor/). Its models are the names
+# that `cursor-agent models` lists, and a name holds its effort: the agent offers none. Cursor runs
+# a model only when the key's plan includes it.
+[[agents]]
+harness = "m3.cursor"
+label = "Cursor"
+
+[[agents.models]]
+provider = "cursor"
+model = "auto"
+label = "Auto (Cursor)"
+
+[[agents.models]]
+provider = "cursor"
+model = "composer-2.5"
+label = "Composer 2.5 (Cursor)"

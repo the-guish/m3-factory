@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import os
+import sysconfig
 import tempfile
 import uuid
 from collections.abc import Coroutine, Mapping
@@ -120,18 +121,45 @@ def fabric_config(
     )
 
 
+def installed_descriptors() -> Path:
+    """Where an adapter's package installs its descriptor, in the worker's own environment."""
+    return Path(sysconfig.get_path("data")) / "share" / "nemo-fabric" / "adapters"
+
+
+def descriptor_of(adapter_id: str, installed: Path | None = None) -> dict[str, Any]:
+    """The descriptor of the adapter of this id. ``KeyError`` for an id that nothing holds.
+
+    Fabric's catalog holds the descriptors of Fabric's own adapters, so the worker's image needs
+    none of them installed. An adapter of m3-factory's own, such as ``m3.cursor``, installs its
+    descriptor in the worker's environment, as Fabric's adapters install theirs in the sandbox.
+    """
+    try:
+        return get_adapter_descriptor(adapter_id)
+    except KeyError:
+        pass
+    folder = installed_descriptors() if installed is None else installed
+    for path in sorted(folder.rglob("*.fabric-adapter.json")):
+        try:
+            descriptor = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(descriptor, dict) and descriptor.get("adapter_id") == adapter_id:
+            return descriptor
+    raise KeyError(adapter_id)
+
+
 def write_descriptors(settings: Settings, folder: Path) -> None:
     """Write the descriptor of each harness's adapter, where Fabric's planning finds it.
 
-    Fabric finds an adapter by its descriptor file. The catalog holds the descriptors of the
-    SDK's own version, so the worker's image needs no adapter installed.
+    Fabric finds an adapter by its descriptor file. The sandbox holds the adapters themselves.
     """
     for adapter_id in settings.harnesses:
         try:
-            descriptor = get_adapter_descriptor(adapter_id)
+            descriptor = descriptor_of(adapter_id)
         except KeyError:
             raise SystemExit(
-                f"harnesses.{adapter_id}: Fabric's catalog holds no adapter of this id"
+                f"harnesses.{adapter_id}: neither Fabric's catalog nor an adapter installed here "
+                "holds an adapter of this id"
             ) from None
         (folder / f"{adapter_id}.fabric-adapter.json").write_text(json.dumps(descriptor))
 
@@ -144,7 +172,7 @@ def check(config: FabricConfig) -> None:
     """
     assert config.harness is not None
     try:
-        inspection = inspect_adapter(config, get_adapter_descriptor(config.harness.adapter_id))
+        inspection = inspect_adapter(config, descriptor_of(config.harness.adapter_id))
     except FabricConfigError as error:
         raise TaskRefusedError(f"the harness refuses the task: {error}") from None
     if inspection.issues:

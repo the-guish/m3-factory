@@ -5,14 +5,19 @@
 #     docker compose -f compose.yaml -f agent.yaml --env-file test.env --env-file .env up
 #
 # M3_REPOSITORIES names the repositories of the pull requests to triage and of the code tasks.
-# .env, which git ignores, holds two tokens:
+# .env, which git ignores, holds two tokens, and a key for Cursor when "+ Code Task" offers it:
 #
 #     GITHUB_TOKEN=...              pushes to the repositories and opens pull requests
 #     CLAUDE_CODE_OAUTH_TOKEN=...   a Claude subscription, from `claude setup-token`
+#     CURSOR_API_KEY=...            optional: a Cursor API key, from Cursor's dashboard
 #
 # Only the gateway holds them. openshell-setup gives each to the gateway as a provider, and the
 # sandbox holds placeholders. The gateway swaps a placeholder for its token on the way to
-# GitHub or Anthropic alone: the agent and the worker never see a token.
+# GitHub, Anthropic or Cursor alone: the agent and the worker never see a token.
+#
+# With CURSOR_API_KEY, the same worker and sandbox run Cursor's CLI too, on Fabric's adapter
+# m3.cursor (components/fabric-cursor/). make-sandbox.sh reads .env for it: run it again after
+# adding or removing the key.
 
 services:
   worker:
@@ -82,9 +87,11 @@ services:
       M3_PROFILES: /etc/m3/openshell
       GITHUB_TOKEN: ${GITHUB_TOKEN:?pass --env-file .env, with GITHUB_TOKEN}
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?pass --env-file .env, with CLAUDE_CODE_OAUTH_TOKEN}
+      CURSOR_API_KEY: ${CURSOR_API_KEY:-}
     volumes:
       - ./openshell/github.yaml:/etc/m3/openshell/github.yaml:ro
       - ./openshell/claude.yaml:/etc/m3/openshell/claude.yaml:ro
+      - ./openshell/cursor.yaml:/etc/m3/openshell/cursor.yaml:ro
 
 volumes:
   openshell:

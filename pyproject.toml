@@ -6,6 +6,7 @@ members = [
     "components/console",
     "components/core",
     "components/cred-authz",
+    "components/fabric-cursor",
     "components/tracklink",
     "components/worker",
     "components/worker-basic",
@@ -16,6 +17,7 @@ members = [
 m3-console = { workspace = true }
 m3-core = { workspace = true }
 m3-cred-authz = { workspace = true }
+m3-fabric-cursor = { workspace = true }
 m3-worker = { workspace = true }
 m3-worker-basic = { workspace = true }
 m3-worker-neorc = { workspace = true }
@@ -34,6 +36,7 @@ dev = [
     "m3-console",
     "m3-core",
     "m3-cred-authz",
+    "m3-fabric-cursor",
     "m3-worker",
     "m3-worker-basic",
     "m3-worker-neorc",
@@ -72,7 +75,8 @@ mypy_path = "tests/support:examples/extensions/packs/multi-review/runners"
 disable_error_code = ["type-abstract"]
 
 [[tool.mypy.overrides]]
-module = ["grpc.*"]
+# Fabric's lifecycle host ships no type marker.
+module = ["grpc.*", "nemo_fabric_adapters.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
@@ -80,6 +84,7 @@ testpaths = [
     "components/console/tests",
     "components/core/tests",
     "components/cred-authz/tests",
+    "components/fabric-cursor/tests",
     "components/tracklink/tests",
     "components/worker/tests",
     "components/worker-basic/tests",

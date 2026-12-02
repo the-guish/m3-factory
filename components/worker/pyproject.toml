@@ -17,6 +17,8 @@ dependencies = [
     # OpenShell provider that the worker's Dockerfile builds.
     "nemo-fabric-adapter-catalog==0.7.0",
     "nemo-fabric-runtime==0.7.0",
+    # m3-factory's own adapters, for their descriptors. The sandbox's image runs them.
+    "m3-fabric-cursor",
     # OpenShell's SDK, for the worker's own commands in its sandbox. Its version is the
     # gateway's, which Fabric's OpenShell provider pins.
     "openshell==0.1.2",

@@ -72,6 +72,21 @@ This folder runs alone, with one Compose file: build every image, then run them.
 - The sandbox outlives a restart of the gateway, with the providers. `openshell-setup` then
   fails with "provider already exists": delete the sandbox, and start again.
 
+### Cursor
+
+The same worker and sandbox run Cursor's CLI, on m3-factory's Fabric adapter `m3.cursor`
+(`components/fabric-cursor/`). Cursor is optional. It takes a key in `.env`:
+
+    CURSOR_API_KEY=...            a Cursor API key, from Cursor's dashboard
+
+- `make-sandbox.sh` reads `.env`. With the key, it adds the harness `m3.cursor` and the provider
+  `m3-cursor` to `worker/settings.toml`. Run it again after adding or removing the key.
+- `openshell-setup` imports `openshell/cursor.yaml`, and makes the provider `m3-cursor` of the key.
+- "+ Code Task" offers Cursor, with the models of `catalog.toml`. A model's name is one that
+  `cursor-agent models` lists, and Cursor runs it only when the key's plan includes it.
+- The CLI runs with `--force`, as Claude Code runs with `bypassPermissions`: every command and
+  tool runs.
+
 ### The tokens
 
 Only OpenShell's gateway holds the tokens. The worker and the agent hold placeholders.
@@ -81,8 +96,10 @@ Only OpenShell's gateway holds the tokens. The worker and the agent hold placeho
 - The sandbox gets both providers. Its `GITHUB_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` hold
   placeholders.
 - The gateway swaps a placeholder for its token on a request to its service alone: GitHub's
-  token for `github.com` and `api.github.com`, Claude's for `api.anthropic.com`. A placeholder
-  sent elsewhere gets a 403.
+  token for `github.com` and `api.github.com`, Claude's for `api.anthropic.com`, Cursor's for
+  `api2.cursor.sh` and `api3.cursor.sh`. A placeholder sent elsewhere gets a 403.
+- Cursor's CLI sends its key once, to exchange it for a session's token. The key stays with the
+  gateway, and the session's token is in the sandbox.
 - git sends `x-access-token:<placeholder>` in Basic, and the gateway swaps it inside. The
   worker's API calls send it as a Bearer.
 - The sandbox's `fabric-agent-ctl` writes the Claude placeholder in Claude Code's credentials

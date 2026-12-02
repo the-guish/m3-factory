@@ -11,6 +11,7 @@ members = [
     "m3-console",
     "m3-core",
     "m3-cred-authz",
+    "m3-fabric-cursor",
     "m3-worker",
     "m3-worker-basic",
     "m3-worker-neorc",
@@ -22,6 +23,7 @@ dev = [
     { name = "m3-console", editable = "components/console" },
     { name = "m3-core", editable = "components/core" },
     { name = "m3-cred-authz", editable = "components/cred-authz" },
+    { name = "m3-fabric-cursor", editable = "components/fabric-cursor" },
     { name = "m3-worker", editable = "components/worker" },
     { name = "m3-worker-basic", editable = "components/worker-basic" },
     { name = "m3-worker-neorc", editable = "components/worker-neorc" },
@@ -774,6 +776,21 @@ requires-dist = [
 ]
 
 [[package]]
+name = "m3-fabric-cursor"
+version = "0.1.0"
+source = { editable = "components/fabric-cursor" }
+dependencies = [
+    { name = "nemo-fabric-adapter-contract" },
+    { name = "nemo-fabric-adapters-common" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "nemo-fabric-adapter-contract", specifier = "==0.7.0" },
+    { name = "nemo-fabric-adapters-common", specifier = "==0.7.0" },
+]
+
+[[package]]
 name = "m3-worker"
 version = "0.1.0"
 source = { editable = "components/worker" }
@@ -781,6 +798,7 @@ dependencies = [
     { name = "httpx" },
     { name = "jsonschema" },
     { name = "m3-core" },
+    { name = "m3-fabric-cursor" },
     { name = "nemo-fabric-adapter-catalog" },
     { name = "nemo-fabric-runtime" },
     { name = "openshell" },
@@ -791,6 +809,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.28" },
     { name = "jsonschema", specifier = ">=4.23" },
     { name = "m3-core", editable = "components/core" },
+    { name = "m3-fabric-cursor", editable = "components/fabric-cursor" },
     { name = "nemo-fabric-adapter-catalog", specifier = "==0.7.0" },
     { name = "nemo-fabric-runtime", specifier = "==0.7.0" },
     { name = "openshell", specifier = "==0.1.2" },
@@ -901,6 +920,28 @@ version = "0.7.0"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/be/d1/df052f89cb97936a5512fe22df16cb40e5881a550bbba5de144c4a28a3df/nemo_fabric_adapter_catalog-0.7.0-py3-none-any.whl", hash = "sha256:df2c6c4bcb8fb3cef966f6a824c98120c5cd915589d6ae96b879e71c90d2d8e3", size = 26048, upload-time = "2026-11-20T18:01:18.138Z" },
+]
+
+[[package]]
+name = "nemo-fabric-adapter-contract"
+version = "0.7.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "nemo-fabric-evidence" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/27/c9/a5bc2fca1b34f70f26616645698ec667bbc206b3736d1930fa1da6002b5c/nemo_fabric_adapter_contract-0.7.0-py3-none-any.whl", hash = "sha256:3c0d74f844a09fc3031425b856bc827fa3f7f3fceebf09bd14610e7d077a5ea6", size = 28970, upload-time = "2026-11-20T18:01:31.345Z" },
+]
+
+[[package]]
+name = "nemo-fabric-adapters-common"
+version = "0.7.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "nemo-fabric-adapter-contract" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/9d/17/d29e2b480aaf1a890e7c1a5cb8b9e166e83b416cb97f8e434ca32d5c6b5e/nemo_fabric_adapters_common-0.7.0-py3-none-any.whl", hash = "sha256:874a5ca1923e98b13ac5495eabc7c17ebe0906b5ca508a80b73a4f0a44e37edf", size = 46151, upload-time = "2026-11-20T18:01:57.684Z" },
 ]
 
 [[package]]
