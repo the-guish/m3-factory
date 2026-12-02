@@ -142,6 +142,15 @@ class OpenShellSandbox(Sandbox):
         self._name = ""
         self._id = ""
         self._starting = asyncio.Lock()
+        # Fabric keeps one record of the sandbox for all of its attachments. It refuses a start
+        # while another start or a release is in flight, and a release while any runtime of the
+        # sandbox has not stopped. The runs take turns to start and to detach, and their agents
+        # work at the same time.
+        self._lifecycle = asyncio.Lock()
+        self._runtimes = 0
+        """The runs' runtimes in the sandbox that have started and have not stopped."""
+        self._attached: list[EnvironmentHandle] = []
+        """The attachments of the runs that ended while another run's runtime was there."""
         self._detaching: set[asyncio.Task[None]] = set()
         access = settings.openshell
         self._workspace = access.workspace or str(settings.connection.get("workspace") or "default")
@@ -277,7 +286,9 @@ class OpenShellSandbox(Sandbox):
         attached = await self._fabric.attach_environment(config, reference)
         runtime: Runtime | None = None
         try:
-            runtime = await self._fabric.start_runtime_in(config, attached)
+            async with self._lifecycle:
+                runtime = await self._fabric.start_runtime_in(config, attached)
+                self._runtimes += 1
             result = await self._invoke(runtime, text)
             more = None if again is None else again(result)
             if more is not None:
@@ -306,13 +317,25 @@ class OpenShellSandbox(Sandbox):
             raise
 
     async def _detach(self, runtime: Runtime | None, attached: EnvironmentHandle) -> None:
-        """Stop the runtime, then leave the sandbox as it is. A failure of one step is logged."""
+        """Stop the runtime, then leave the sandbox as it is. A failure of one step is logged.
+
+        Fabric detaches a run only once no runtime is in the sandbox. So the last run to stop
+        detaches the runs that ended before it. A detach changes nothing in the sandbox.
+        """
         if runtime is not None:
             await self._stop(runtime)
-        try:
-            await self._fabric.release_environment(attached)
-        except Exception as error:
-            _log.warning("the run did not detach from the sandbox: %s", error)
+        async with self._lifecycle:
+            if runtime is not None:
+                self._runtimes -= 1
+            self._attached.append(attached)
+            if self._runtimes:
+                return
+            attachments, self._attached = self._attached, []
+            for attachment in attachments:
+                try:
+                    await self._fabric.release_environment(attachment)
+                except Exception as error:
+                    _log.warning("the run did not detach from the sandbox: %s", error)
 
     async def _stop(self, runtime: Runtime) -> None:
         """Stop the runtime. A runtime that is stopped already takes a second stop."""

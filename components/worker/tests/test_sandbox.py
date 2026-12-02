@@ -15,7 +15,7 @@ import grpc
 import httpx
 import pytest
 from fabric_testing import code, result, settings
-from nemo_fabric import Fabric, FabricConfig, RunResult
+from nemo_fabric import Fabric, FabricConfig, FabricRuntimeError, RunResult
 from openshell import GatewayError, SandboxClient, SandboxError, TlsConfig
 
 from m3_worker import sandbox as sandbox_module
@@ -128,6 +128,18 @@ class Environments:
         self.stopped = asyncio.Event()
         self.waits = False
         """Whether an invocation goes on until the runtime is stopped."""
+        self.together = 0
+        """Set, an invocation goes on until this many invocations work at once."""
+        self.released: list[Any] = []
+        self._starting = False
+        self._live = 0
+        self._working = 0
+        self._all_working = asyncio.Event()
+
+    def _in_use(self, stage: str) -> FabricRuntimeError:
+        return FabricRuntimeError(
+            "environment has an in-progress or uncertain runtime operation", stage=stage
+        )
 
     async def prepare_environment(self, config: FabricConfig) -> Any:
         assert config.environment is not None
@@ -141,15 +153,29 @@ class Environments:
         self._gateway.steps.append("attached")
         return SimpleNamespace(kind="attached")
 
-    async def start_runtime_in(self, config: FabricConfig, environment: Any) -> Environments:
+    async def start_runtime_in(self, config: FabricConfig, environment: Any) -> Started:
+        # As Fabric 0.7.0's own: a start waits on no runtime, only on another start.
         assert environment.kind == "attached"
+        if self._starting:
+            raise self._in_use("start")
+        self._starting = True
+        try:
+            await asyncio.sleep(0.01)
+        finally:
+            self._starting = False
+        self._live += 1
         self._gateway.steps.append("started")
-        return self
+        return Started(self)
 
     async def invoke(self, *, input: str) -> RunResult:
         self.inputs.append(input)
         self._gateway.steps.append("invoked")
         self.invoking.set()
+        if self.together:
+            self._working += 1
+            if self._working == self.together:
+                self._all_working.set()
+            await self._all_working.wait()
         if self.waits:
             # As Fabric's own: a cancellation is answered only once the native call has ended,
             # and a stop from another task ends the call.
@@ -165,16 +191,36 @@ class Environments:
                 raise
         return self.result
 
-    async def stop(self) -> None:
-        if not self.stopped.is_set():
-            self._gateway.steps.append("stopped")
+    def _stop(self) -> None:
+        self._live -= 1
+        self._gateway.steps.append("stopped")
         self.stopped.set()
 
     async def release_environment(self, environment: Any) -> None:
+        # As Fabric 0.7.0's own: the sandbox's every runtime, idle or not, holds its release.
+        if self._starting or self._live:
+            raise self._in_use("environment_release")
+        self.released.append(environment)
         if environment.kind == "owned":
             self._gateway.steps.append(f"no sandbox {environment.name}")
         else:
             self._gateway.steps.append("detached")
+
+
+class Started:
+    """One runtime that the stand-in for Fabric started. A second stop is a no-op."""
+
+    def __init__(self, fabric: Environments) -> None:
+        self._fabric = fabric
+        self._stopped = False
+
+    async def invoke(self, *, input: str) -> RunResult:
+        return await self._fabric.invoke(input=input)
+
+    async def stop(self) -> None:
+        if not self._stopped:
+            self._stopped = True
+            self._fabric._stop()
 
 
 @pytest.fixture
@@ -338,6 +384,36 @@ async def test_an_agent_is_asked_once_more_in_the_runtime_of_its_first_answer(
     # `again` reads the first result alone: the second answer is the run's.
     assert read == ["succeeded"]
     assert gateway.steps == ["attached", "started", "invoked", "invoked", "stopped", "detached"]
+
+
+async def test_runs_at_once_take_turns_to_start_and_detach_once_the_last_ends(
+    tmp_path: Path,
+    setup: Settings,
+    sandbox: OpenShellSandbox,
+    gateway: Gateway,
+    fabric: Environments,
+) -> None:
+    await sandbox.start()
+    configs = [
+        fabric_config(
+            from_inputs(code()),
+            setup,
+            name=f"m3-task-{n}",
+            workspace=f"/sandbox/workspaces/workspace-{n}",
+            timeout_seconds=60.0,
+            descriptors=tmp_path,
+        )
+        for n in (1, 2, 3)
+    ]
+    fabric.together = 3
+    gateway.steps.clear()
+    runs = (sandbox.run_agent(config, "Review the pull request.") for config in configs)
+    ended = await asyncio.wait_for(asyncio.gather(*runs), 5)
+    assert [run.status for run in ended] == ["succeeded"] * 3
+    assert gateway.steps.count("started") == 3
+    # Fabric detaches a run only once no runtime is in the sandbox: the last run detaches all.
+    assert gateway.steps[-3:] == ["detached"] * 3
+    assert len(fabric.released) == 3
 
 
 async def test_the_workers_commands_run_in_the_sandbox(
