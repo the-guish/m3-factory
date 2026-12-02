@@ -10,11 +10,12 @@
 # triage and review run on the code worker (queue m3-code), with m3-factory's handler of review
 # tasks, each on the runner it names: the code worker's runners of sec-triage
 # (code-worker/runners/sec_triage.py). The agent reads the pull request and runs nothing of it:
-# no tests. pick_reviewer and report are executables of the pack's worker, sec-triage-functions.
+# no tests. pick_reviewer and report are Python functions of the pack's functions/
+# (sec_triage_functions.py), which the functions worker runs on the queue m3-functions.
 #
 # The screen "Security triage" starts its runs, with triage_runner "sec-triage".
 name: sec_triage
-version: 1.0.0
+version: 1.0.1
 
 inputs:
   # The link of the pull request, such as https://github.com/example/web/pull/7. The code worker
@@ -38,8 +39,8 @@ steps:
       runner: inputs.triage_runner
 
   pick_reviewer:
-    queue: sec-triage-functions
-    handler: executables/pick-reviewer
+    queue: m3-functions
+    handler: sec_triage_functions:pick_reviewer
     params:
       triage: tasks.triage
 
@@ -54,8 +55,8 @@ steps:
       runner: tasks.pick_reviewer
 
   report:
-    queue: sec-triage-functions
-    handler: executables/report
+    queue: m3-functions
+    handler: sec_triage_functions:report
     params:
       pull_request: inputs.pull_request
       triage: tasks.triage

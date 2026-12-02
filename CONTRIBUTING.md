@@ -69,7 +69,7 @@ The Python packages share one uv workspace, on Python 3.12.
   before it is done.
 - `tests/extensions/run.sh` builds the images with `examples/extensions/build.sh`, runs them with
   `examples/extensions/compose.yaml`, and checks the pack `sec-triage`: its flow through the code
-  worker's runners and the pack's worker, both reviewers, a person's run in My Runs, and its
+  worker's runners and the functions worker, both reviewers, a person's run in My Runs, and its
   screen in Chromium. A change to `components/worker-basic/`, to the extensions' parts of the
   console or to `examples/extensions/` runs it before it is done.
 

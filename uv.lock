@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -801,12 +801,14 @@ name = "m3-worker-basic"
 version = "0.1.0"
 source = { editable = "components/worker-basic" }
 dependencies = [
+    { name = "httpx" },
     { name = "neorc", extra = ["http"] },
     { name = "neorc-core" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "httpx", specifier = ">=0.28" },
     { name = "neorc", extras = ["http"], git = "https://github.com/open-shipyard/neorc?subdirectory=python%2Fneorc&rev=e7776f70d87844cd3372fcad5a6fa4454e4f7793" },
     { name = "neorc-core", git = "https://github.com/open-shipyard/neorc?subdirectory=python%2Fneorc-core&rev=e7776f70d87844cd3372fcad5a6fa4454e4f7793" },
 ]

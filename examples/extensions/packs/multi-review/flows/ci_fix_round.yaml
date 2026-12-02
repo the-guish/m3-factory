@@ -17,13 +17,13 @@
 # starts with the fix's CI. A round has no deadline: it waits as long as CI runs. The fix alone
 # has one, since the code worker ends each code task at its deadline.
 #
-# Every step but fix_ci runs on the pack's worker, multi-review-functions, as Python handlers
-# (workers/multi-review-functions/handlers/), with a GitHub token of their own. fix_ci runs
+# Every step but fix_ci is a Python function of the pack's functions/ (multi_review_ci.py),
+# which the functions worker runs on the queue m3-functions, with a GitHub token. fix_ci runs
 # m3-factory's handler of review tasks on the code worker's queue, m3-code, with the pack's
 # runner multi-review-ci-fix: the runner turns the brief into a code task on the pull request's
 # branch.
 name: ci_fix_round
-version: 1.0.0
+version: 1.0.1
 
 inputs:
   pull_request: string
@@ -34,7 +34,7 @@ output: tasks.ci_round
 
 steps:
   ci_plan:
-    queue: multi-review-functions
+    queue: m3-functions
     handler: multi_review_ci:plan
     params:
       pull_request: inputs.pull_request
@@ -42,13 +42,13 @@ steps:
       effort: inputs.effort
 
   ci:
-    queue: multi-review-functions
+    queue: m3-functions
     handler: multi_review_ci:wait_ci
     params:
       plan: tasks.ci_plan
 
   ci_verdict:
-    queue: multi-review-functions
+    queue: m3-functions
     handler: multi_review_ci:verdict
     params:
       ci: tasks.ci
@@ -60,7 +60,7 @@ steps:
         failed:
           steps:
             fix_brief:
-              queue: multi-review-functions
+              queue: m3-functions
               handler: multi_review_ci:brief
               params:
                 plan: tasks.ci_plan
@@ -68,7 +68,7 @@ steps:
 
             # The fix's time limit, counted once the brief is ready: CI may have run for hours.
             fix_deadline:
-              queue: multi-review-functions
+              queue: m3-functions
               handler: multi_review_ci:fix_deadline
               params:
                 brief: tasks.fix_brief
@@ -87,7 +87,7 @@ steps:
                 runner: multi-review-ci-fix
 
             fix_pushed:
-              queue: multi-review-functions
+              queue: m3-functions
               handler: multi_review_ci:pushed
               params:
                 plan: tasks.ci_plan
@@ -95,7 +95,7 @@ steps:
                 fix: tasks.fix_ci
 
             fix_checked:
-              queue: multi-review-functions
+              queue: m3-functions
               handler: multi_review_ci:wait_fixed
               params:
                 plan: tasks.ci_plan
@@ -106,7 +106,7 @@ steps:
           output: null
 
   ci_round:
-    queue: multi-review-functions
+    queue: m3-functions
     handler: multi_review_ci:round_of
     params:
       ci: tasks.ci
