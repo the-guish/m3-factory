@@ -116,7 +116,11 @@ class Gateway:
 
 
 class Environments:
-    """Stands in for Fabric: keeps the sandboxes it made and the runs it attached."""
+    """Stands in for Fabric 0.7.0: keeps the sandboxes it made and the runs it attached.
+
+    Like Fabric's own, it refuses a start while another start is in flight, and a release
+    while a runtime of the sandbox has not stopped.
+    """
 
     def __init__(self, gateway: Gateway) -> None:
         self._gateway = gateway
@@ -125,12 +129,17 @@ class Environments:
         self.inputs: list[str] = []
         self.result = result(status="succeeded", output={"response": "Done."})
         self.invoking = asyncio.Event()
-        self.stopped = asyncio.Event()
         self.waits = False
-        """Whether an invocation goes on until the runtime is stopped."""
+        """Whether an invocation goes on until its runtime is stopped."""
         self.together = 0
         """Set, an invocation goes on until this many invocations work at once."""
-        self.released: list[Any] = []
+        self.gates: dict[str, asyncio.Event] = {}
+        """An invocation of one of these texts goes on until its event is set."""
+        self.held: asyncio.Event | None = None
+        """Set, a start goes on until this event is set."""
+        self.starts_failing = 0
+        """The next starts that fail."""
+        self.stops_fail = False
         self._starting = False
         self._live = 0
         self._working = 0
@@ -149,37 +158,51 @@ class Environments:
         return SimpleNamespace(kind="owned", name=name, connection={"sandbox_id": f"id-of-{name}"})
 
     async def attach_environment(self, config: FabricConfig, reference: Any) -> Any:
+        assert config.environment is not None
         self.attached.append((config, reference.to_mapping()))
         self._gateway.steps.append("attached")
-        return SimpleNamespace(kind="attached")
+        return SimpleNamespace(kind="attached", workspace=config.environment.workspace)
 
     async def start_runtime_in(self, config: FabricConfig, environment: Any) -> Started:
-        # As Fabric 0.7.0's own: a start waits on no runtime, only on another start.
+        assert config.environment is not None
         assert environment.kind == "attached"
+        assert environment.workspace == config.environment.workspace
         if self._starting:
             raise self._in_use("start")
         self._starting = True
         try:
             await asyncio.sleep(0.01)
+            if self.held is not None:
+                await self.held.wait()
         finally:
             self._starting = False
+        if self.starts_failing:
+            self.starts_failing -= 1
+            self._gateway.steps.append("not started")
+            raise FabricRuntimeError("the harness did not start", stage="start")
         self._live += 1
         self._gateway.steps.append("started")
         return Started(self)
 
-    async def invoke(self, *, input: str) -> RunResult:
-        self.inputs.append(input)
+    async def _invoke(self, runtime: Started, text: str) -> RunResult:
+        self.inputs.append(text)
         self._gateway.steps.append("invoked")
         self.invoking.set()
         if self.together:
+            together = self._all_working
             self._working += 1
             if self._working == self.together:
-                self._all_working.set()
-            await self._all_working.wait()
+                # The next invocations make a batch of their own.
+                self._working = 0
+                self._all_working = asyncio.Event()
+                together.set()
+            await together.wait()
+        if text in self.gates:
+            await self.gates[text].wait()
         if self.waits:
             # As Fabric's own: a cancellation is answered only once the native call has ended,
             # and a stop from another task ends the call.
-            native = asyncio.ensure_future(self.stopped.wait())
+            native = asyncio.ensure_future(runtime.stopped.wait())
             try:
                 await asyncio.shield(native)
             except asyncio.CancelledError:
@@ -191,20 +214,20 @@ class Environments:
                 raise
         return self.result
 
-    def _stop(self) -> None:
+    def _stop(self, runtime: Started) -> None:
+        if self.stops_fail:
+            raise FabricRuntimeError("the harness did not stop", stage="stop")
         self._live -= 1
         self._gateway.steps.append("stopped")
-        self.stopped.set()
+        runtime.stopped.set()
 
     async def release_environment(self, environment: Any) -> None:
-        # As Fabric 0.7.0's own: the sandbox's every runtime, idle or not, holds its release.
         if self._starting or self._live:
             raise self._in_use("environment_release")
-        self.released.append(environment)
         if environment.kind == "owned":
             self._gateway.steps.append(f"no sandbox {environment.name}")
         else:
-            self._gateway.steps.append("detached")
+            self._gateway.steps.append(f"detached {environment.workspace}")
 
 
 class Started:
@@ -212,15 +235,14 @@ class Started:
 
     def __init__(self, fabric: Environments) -> None:
         self._fabric = fabric
-        self._stopped = False
+        self.stopped = asyncio.Event()
 
     async def invoke(self, *, input: str) -> RunResult:
-        return await self._fabric.invoke(input=input)
+        return await self._fabric._invoke(self, input)
 
     async def stop(self) -> None:
-        if not self._stopped:
-            self._stopped = True
-            self._fabric._stop()
+        if not self.stopped.is_set():
+            self._fabric._stop(self)
 
 
 @pytest.fixture
@@ -352,8 +374,8 @@ async def test_a_run_attaches_to_the_sandbox_with_its_workspaces_folder(
     # The run's config names the sandbox as the worker made it, so Fabric finds it the same.
     assert attached.environment.settings["sandbox_name"] == name
     assert attached.environment.settings["providers"] == ["m3-cred-proxy", name]
-    # The runtime stops and the run detaches. The sandbox stays.
-    assert gateway.steps == ["attached", "started", "invoked", "stopped", "detached"]
+    # The runtime stops. The sandbox and its attachment stay, for the workspace's next run.
+    assert gateway.steps == ["attached", "started", "invoked", "stopped"]
 
 
 async def test_an_agent_is_asked_once_more_in_the_runtime_of_its_first_answer(
@@ -383,10 +405,22 @@ async def test_an_agent_is_asked_once_more_in_the_runtime_of_its_first_answer(
     assert fabric.inputs == ["Make the flaky test steady.", "Answer again."]
     # `again` reads the first result alone: the second answer is the run's.
     assert read == ["succeeded"]
-    assert gateway.steps == ["attached", "started", "invoked", "invoked", "stopped", "detached"]
+    assert gateway.steps == ["attached", "started", "invoked", "invoked", "stopped"]
 
 
-async def test_runs_at_once_take_turns_to_start_and_detach_once_the_last_ends(
+def in_workspace(tmp_path: Path, setup: Settings, n: int) -> FabricConfig:
+    """The config of a run in the workspace of this number."""
+    return fabric_config(
+        from_inputs(code()),
+        setup,
+        name=f"m3-task-{n}",
+        workspace=f"/sandbox/workspaces/workspace-{n}",
+        timeout_seconds=60.0,
+        descriptors=tmp_path,
+    )
+
+
+async def test_runs_at_once_take_turns_to_start_and_work_together(
     tmp_path: Path,
     setup: Settings,
     sandbox: OpenShellSandbox,
@@ -394,26 +428,106 @@ async def test_runs_at_once_take_turns_to_start_and_detach_once_the_last_ends(
     fabric: Environments,
 ) -> None:
     await sandbox.start()
-    configs = [
-        fabric_config(
-            from_inputs(code()),
-            setup,
-            name=f"m3-task-{n}",
-            workspace=f"/sandbox/workspaces/workspace-{n}",
-            timeout_seconds=60.0,
-            descriptors=tmp_path,
-        )
-        for n in (1, 2, 3)
-    ]
+    name = fabric.prepared[0].environment.settings["sandbox_name"]  # type: ignore[union-attr]
+    configs = [in_workspace(tmp_path, setup, n) for n in (1, 2, 3)]
     fabric.together = 3
     gateway.steps.clear()
-    runs = (sandbox.run_agent(config, "Review the pull request.") for config in configs)
-    ended = await asyncio.wait_for(asyncio.gather(*runs), 5)
-    assert [run.status for run in ended] == ["succeeded"] * 3
-    assert gateway.steps.count("started") == 3
-    # Fabric detaches a run only once no runtime is in the sandbox: the last run detaches all.
-    assert gateway.steps[-3:] == ["detached"] * 3
-    assert len(fabric.released) == 3
+    for _ in range(2):
+        runs = (sandbox.run_agent(config, "Review the pull request.") for config in configs)
+        ended = await asyncio.wait_for(asyncio.gather(*runs), 5)
+        assert [run.status for run in ended] == ["succeeded"] * 3
+    assert gateway.steps.count("started") == 6
+    assert gateway.steps.count("stopped") == 6
+    # Each workspace is attached once, and detached with the sandbox, once no runtime is there.
+    assert gateway.steps.count("attached") == 3
+    gateway.steps.clear()
+    await sandbox.close()
+    assert gateway.steps[:4] == [
+        "detached /sandbox/workspaces/workspace-1",
+        "detached /sandbox/workspaces/workspace-2",
+        "detached /sandbox/workspaces/workspace-3",
+        f"no sandbox {name}",
+    ]
+
+
+async def test_a_run_that_ends_waits_on_no_other_runs_start(
+    tmp_path: Path, setup: Settings, sandbox: OpenShellSandbox, fabric: Environments
+) -> None:
+    await sandbox.start()
+    fabric.gates["Answer later."] = asyncio.Event()
+    first = asyncio.create_task(
+        sandbox.run_agent(in_workspace(tmp_path, setup, 1), "Answer later.")
+    )
+    await fabric.invoking.wait()
+    # A second run starts its runtime, and the start goes on meanwhile.
+    fabric.held = asyncio.Event()
+    second = asyncio.create_task(sandbox.run_agent(in_workspace(tmp_path, setup, 2), "Go on."))
+    await asyncio.sleep(0.05)
+    fabric.gates["Answer later."].set()
+    ended = await asyncio.wait_for(first, 5)
+    assert ended.status == "succeeded"
+    assert not second.done()
+    fabric.held.set()
+    assert (await asyncio.wait_for(second, 5)).status == "succeeded"
+
+
+async def test_a_workspace_keeps_its_attachment_through_a_start_that_fails(
+    tmp_path: Path,
+    setup: Settings,
+    sandbox: OpenShellSandbox,
+    gateway: Gateway,
+    fabric: Environments,
+) -> None:
+    await sandbox.start()
+    config = in_workspace(tmp_path, setup, 1)
+    fabric.starts_failing = 1
+    gateway.steps.clear()
+    with pytest.raises(FabricRuntimeError, match="the harness did not start"):
+        await sandbox.run_agent(config, "Make the flaky test steady.")
+    ended = await sandbox.run_agent(config, "Make the flaky test steady.")
+    assert ended.status == "succeeded"
+    assert gateway.steps == ["attached", "not started", "started", "invoked", "stopped"]
+
+
+async def test_a_runtime_that_does_not_stop_keeps_the_run_and_the_sandbox_from_ending(
+    tmp_path: Path,
+    setup: Settings,
+    sandbox: OpenShellSandbox,
+    gateway: Gateway,
+    fabric: Environments,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    await sandbox.start()
+    fabric.stops_fail = True
+    ended = await sandbox.run_agent(in_workspace(tmp_path, setup, 1), "Make the flaky test steady.")
+    # The run has its answer. Fabric holds the runtime, and refuses to detach the sandbox.
+    assert ended.status == "succeeded"
+    assert "the runtime did not stop" in caplog.text
+    gateway.steps.clear()
+    await sandbox.close()
+    assert not any(step.startswith(("detached", "no sandbox")) for step in gateway.steps)
+    assert "was not detached" in caplog.text
+    assert "may be left behind" in caplog.text
+
+
+async def test_a_sandbox_made_again_is_attached_anew(
+    tmp_path: Path,
+    setup: Settings,
+    sandbox: OpenShellSandbox,
+    gateway: Gateway,
+    fabric: Environments,
+) -> None:
+    await sandbox.start()
+    config = in_workspace(tmp_path, setup, 1)
+    await sandbox.run_agent(config, "Make the flaky test steady.")
+    gateway.gone = True
+    await sandbox.start()
+    name = fabric.prepared[-1].environment.settings["sandbox_name"]  # type: ignore[union-attr]
+    gateway.steps.clear()
+    await sandbox.run_agent(config, "Make the flaky test steady.")
+    assert gateway.steps == ["attached", "started", "invoked", "stopped"]
+    [(_, reference)] = fabric.attached[1:]
+    assert reference["resource"]["sandbox_name"] == name
 
 
 async def test_the_workers_commands_run_in_the_sandbox(
@@ -535,7 +649,7 @@ async def test_a_cancelled_run_stops_its_agent_while_the_agent_works(
     # The invocation ends by the stop, well before its two hours.
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(run, 5)
-    assert gateway.steps == ["attached", "started", "invoked", "stopped", "detached"]
+    assert gateway.steps == ["attached", "started", "invoked", "stopped"]
 
 
 @pytest.mark.parametrize(
