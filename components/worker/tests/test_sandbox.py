@@ -15,7 +15,8 @@ import grpc
 import httpx
 import pytest
 from fabric_testing import code, result, settings
-from nemo_fabric import Fabric, FabricConfig, RunResult
+from fabric_testing import session_ref as session_ref_of
+from nemo_fabric import Fabric, FabricConfig, RunResult, SessionRef
 from openshell import GatewayError, SandboxClient, SandboxError, TlsConfig
 
 from m3_worker import sandbox as sandbox_module
@@ -124,6 +125,9 @@ class Environments:
         self.attached: list[tuple[FabricConfig, Any]] = []
         self.inputs: list[str] = []
         self.result = result(status="succeeded", output={"response": "Done."})
+        self.resumed: list[SessionRef | None] = []
+        self.session_ref: SessionRef | None = None
+        """The session that the runtime confirmed, as Fabric's ``Runtime.session_ref``."""
         self.invoking = asyncio.Event()
         self.stopped = asyncio.Event()
         self.waits = False
@@ -141,9 +145,15 @@ class Environments:
         self._gateway.steps.append("attached")
         return SimpleNamespace(kind="attached")
 
-    async def start_runtime_in(self, config: FabricConfig, environment: Any) -> Environments:
+    async def start_runtime_in(
+        self, config: FabricConfig, environment: Any, *, session_ref: SessionRef | None = None
+    ) -> Environments:
         assert environment.kind == "attached"
         self._gateway.steps.append("started")
+        self.resumed.append(session_ref)
+        # A runtime that keeps its state confirms its session: the resumed one, or a new one.
+        if config.runtime.extra_fields.get("keep_state") is True:
+            self.session_ref = session_ref or SessionRef.from_mapping(session_ref_of("new"))
         return self
 
     async def invoke(self, *, input: str) -> RunResult:
@@ -292,7 +302,9 @@ async def test_a_run_attaches_to_the_sandbox_with_its_workspaces_folder(
     )
     gateway.steps.clear()
     ended = await sandbox.run_agent(config, "Make the flaky test steady.")
-    assert ended.status == "succeeded"
+    assert ended.result.status == "succeeded"
+    # A config that keeps no state confirms no session.
+    assert ended.session is None
     assert fabric.inputs == ["Make the flaky test steady."]
     [(attached, reference)] = fabric.attached
     assert attached.environment is not None

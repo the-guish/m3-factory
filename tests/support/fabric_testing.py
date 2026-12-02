@@ -19,9 +19,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from nemo_fabric import FabricConfig, RunResult
+import pytest
+from nemo_fabric import FabricConfig, RunResult, SessionRef
+from nemo_fabric_adapter_catalog import get_adapter_descriptor
 
-from m3_worker.sandbox import Again, Completed, Sandbox
+from m3_worker.sandbox import Again, Completed, Ran, Sandbox
 from m3_worker.settings import Settings
 
 CLAUDE = "nvidia.fabric.claude"
@@ -60,6 +62,55 @@ def result(**fields: Any) -> RunResult:
             **fields,
         }
     )
+
+
+def resumable(adapter_id: str) -> dict[str, Any]:
+    """The catalog's descriptor of the adapter, as an adapter that resumes sessions has it: it
+    declares ``session_resume``, and takes ``runtime.keep_state``."""
+    descriptor = without_sessions(adapter_id)
+    descriptor["capabilities"]["session_resume"] = True
+    descriptor["config"]["accepts"].append("runtime.keep_state")
+    return descriptor
+
+
+def without_sessions(adapter_id: str) -> dict[str, Any]:
+    """The catalog's descriptor of the adapter, as an adapter that resumes no session has it."""
+    descriptor = get_adapter_descriptor(adapter_id)
+    descriptor["capabilities"] = {
+        name: value
+        for name, value in descriptor.get("capabilities", {}).items()
+        if name != "session_resume"
+    }
+    accepts = descriptor["config"]["accepts"]
+    descriptor["config"]["accepts"] = [field for field in accepts if field != "runtime.keep_state"]
+    return descriptor
+
+
+def use_catalog(monkeypatch: pytest.MonkeyPatch, resuming: Sequence[str] = ()) -> None:
+    """The worker's catalog of descriptors: the adapters of ``resuming`` resume sessions, and
+    the others resume none, whatever the installed catalog says."""
+    from m3_worker import fabric
+
+    monkeypatch.setattr(
+        fabric,
+        "get_adapter_descriptor",
+        lambda adapter_id: (
+            resumable(adapter_id) if adapter_id in resuming else without_sessions(adapter_id)
+        ),
+    )
+
+
+def session_ref(session_id: str = "session-1", adapter_id: str = CLAUDE) -> dict[str, str]:
+    """A ``SessionRef`` of Fabric's, as a task's input and its result hold it."""
+    return {
+        "schema_version": "fabric.session_ref/v1alpha1",
+        "adapter_id": adapter_id,
+        "session_id": session_id,
+    }
+
+
+def keeps_state(config: FabricConfig) -> bool:
+    return config.runtime.extra_fields.get("keep_state") is True
 
 
 def git(folder: Path, *arguments: str) -> str:
@@ -214,6 +265,8 @@ class LocalSandbox(Sandbox):
     """Stands in for the worker's sandbox: a folder of this machine, where commands really run.
 
     ``agent`` is what the harness does in a run. It gets Fabric's config and the agent's input.
+    A run whose config keeps its state confirms a session, as Fabric does: the one it resumes,
+    or a new one.
     """
 
     def __init__(self, home: Path) -> None:
@@ -222,6 +275,8 @@ class LocalSandbox(Sandbox):
         self.closed = False
         self.configs: list[FabricConfig] = []
         self.inputs: list[str] = []
+        self.resumed: list[SessionRef | None] = []
+        """The session that each run resumed, or ``None``."""
         self.agent: Agent = self._answers
 
     async def _answers(self, config: FabricConfig, text: str) -> RunResult:
@@ -273,9 +328,15 @@ class LocalSandbox(Sandbox):
         return Completed(process.returncode, out.decode(), err.decode())
 
     async def run_agent(
-        self, config: FabricConfig, text: str, again: Again | None = None
-    ) -> RunResult:
+        self,
+        config: FabricConfig,
+        text: str,
+        again: Again | None = None,
+        *,
+        session: SessionRef | None = None,
+    ) -> Ran:
         self.configs.append(config)
+        self.resumed.append(session)
         self.inputs.append(text)
         ended = await self.agent(config, text)
         more = None if again is None else again(ended)
@@ -283,7 +344,13 @@ class LocalSandbox(Sandbox):
             # The same harness answers once more, as a sandbox has it.
             self.inputs.append(more)
             ended = await self.agent(config, more)
-        return ended
+        if not keeps_state(config):
+            return Ran(ended)
+        assert config.harness is not None
+        confirmed = session or SessionRef.from_mapping(
+            session_ref(f"session-{len(self.configs)}", config.harness.adapter_id)
+        )
+        return Ran(ended, confirmed)
 
     async def close(self) -> None:
         self.closed = True

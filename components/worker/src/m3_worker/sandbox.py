@@ -33,6 +33,7 @@ from nemo_fabric import (
     MetadataConfig,
     RunResult,
     Runtime,
+    SessionRef,
 )
 from openshell import GatewayError, SandboxClient, SandboxError, TlsConfig
 
@@ -51,6 +52,14 @@ _log = logging.getLogger(__name__)
 
 Again = Callable[[RunResult], str | None]
 """What to hand the agent once more, for the result of its first answer, or ``None``."""
+
+
+class Ran(NamedTuple):
+    """How an agent's run ended: Fabric's result, and the harness's session when Fabric kept it."""
+
+    result: RunResult
+    session: SessionRef | None = None
+    """The durable session that the runtime confirmed, with ``runtime.keep_state`` alone."""
 
 
 class Completed(NamedTuple):
@@ -84,12 +93,18 @@ class Sandbox(ABC):
 
     @abstractmethod
     async def run_agent(
-        self, config: FabricConfig, text: str, again: Again | None = None
-    ) -> RunResult:
+        self,
+        config: FabricConfig,
+        text: str,
+        again: Again | None = None,
+        *,
+        session: SessionRef | None = None,
+    ) -> Ran:
         """Start the config's harness in the config's workspace, and hand it ``text``.
 
         ``again`` reads the result. The text that it returns goes to the same harness, once,
-        and the result of that second answer is the run's.
+        and the result of that second answer is the run's. ``session`` is a session that the
+        harness resumes, from the state that the config's agent kept.
         """
 
     @abstractmethod
@@ -258,12 +273,19 @@ class OpenShellSandbox(Sandbox):
             raise TaskFailedError(f"the sandbox ran no `{command[0]}`: {error}") from None
 
     async def run_agent(
-        self, config: FabricConfig, text: str, again: Again | None = None
-    ) -> RunResult:
+        self,
+        config: FabricConfig,
+        text: str,
+        again: Again | None = None,
+        *,
+        session: SessionRef | None = None,
+    ) -> Ran:
         """One runtime in the config's workspace, and one invocation, or two with ``again``.
 
         Fabric binds a prepared environment to one workspace folder. So each run attaches to
-        the worker's sandbox anew, with the folder of its own workspace.
+        the worker's sandbox anew, with the folder of its own workspace. A runtime of a config
+        with ``runtime.keep_state`` keeps its harness's state in the sandbox, under the agent's
+        name, and resumes ``session`` from there.
         """
         assert config.environment is not None
         config.environment.connection["sandbox_id"] = self._id
@@ -277,13 +299,13 @@ class OpenShellSandbox(Sandbox):
         attached = await self._fabric.attach_environment(config, reference)
         runtime: Runtime | None = None
         try:
-            runtime = await self._fabric.start_runtime_in(config, attached)
+            runtime = await self._fabric.start_runtime_in(config, attached, session_ref=session)
             result = await self._invoke(runtime, text)
             more = None if again is None else again(result)
             if more is not None:
                 # The same runtime: the harness answers again in the session of its first answer.
                 result = await self._invoke(runtime, more)
-            return result
+            return Ran(result, runtime.session_ref)
         finally:
             # The runtime stops and the run detaches even when the run is cancelled meanwhile.
             detaching = asyncio.create_task(self._detach(runtime, attached))

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from fabric_testing import CODEX, code, review
+from fabric_testing import CLAUDE, CODEX, code, review, session_ref
 
 from m3_worker.tasks import CodeTask, ReviewTask, TaskRefusedError, from_inputs
 
@@ -119,3 +119,62 @@ def test_a_refusal_holds_no_value_of_the_inputs() -> None:
         from_inputs({**code(), "prompt": ["a secret the admin pasted"]})
     assert "prompt: Input should be a valid string" in str(refused.value)
     assert "secret" not in str(refused.value)
+
+
+def test_a_repository_may_name_a_branch_to_continue() -> None:
+    continued = code()
+    continued["repositories"][0]["branch"] = "m3/task-6f1c0d4e"
+    task = from_inputs(continued)
+    assert isinstance(task, CodeTask)
+    assert task.repositories[0].branch == "m3/task-6f1c0d4e"
+    assert from_inputs(code()).repositories[0].branch is None  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(
+    ("branch", "said"),
+    [
+        ("main", "branch names the base branch: a task continues another branch"),
+        ("--force", "repositories.0.branch: String should match pattern"),
+    ],
+)
+def test_a_wrong_branch_to_continue_is_refused(branch: str, said: str) -> None:
+    continued = code()
+    continued["repositories"][0]["branch"] = branch
+    with pytest.raises(TaskRefusedError) as refused:
+        from_inputs(continued)
+    assert said in str(refused.value)
+
+
+def test_a_task_takes_the_session_of_an_earlier_tasks_result() -> None:
+    session = {"agent": "m3-task-6f1c0d4e-0a1b2c3d", "ref": session_ref()}
+    for inputs in (code(), review()):
+        task = from_inputs({**inputs, "session": session})
+        assert task.session is not None
+        assert task.session.agent == "m3-task-6f1c0d4e-0a1b2c3d"
+        assert task.session.ref.model_dump() == session_ref()
+    assert from_inputs(code()).session is None
+
+
+@pytest.mark.parametrize(
+    ("session", "said"),
+    [
+        # The agent's name is a folder that the worker made, and no path.
+        ({"agent": "../m3-task-1", "ref": session_ref()}, "session.agent: String should match"),
+        ({"agent": "m3-task-1/x", "ref": session_ref()}, "session.agent: String should match"),
+        (
+            {"agent": "m3-task-1", "ref": {**session_ref(), "schema_version": "v2"}},
+            "session.ref.schema_version: Input should be 'fabric.session_ref/v1alpha1'",
+        ),
+        (
+            {"agent": "m3-task-1", "ref": session_ref(adapter_id=CODEX)},
+            "the session is of another harness than harness.adapter_id",
+        ),
+        ({"ref": session_ref()}, "session.agent: Field required"),
+    ],
+)
+def test_a_wrong_session_is_refused(session: dict[str, Any], said: str) -> None:
+    with pytest.raises(TaskRefusedError) as refused:
+        from_inputs({**code(CLAUDE, "anthropic"), "session": session})
+    assert said in str(refused.value)
+    # The session's id is no part of the refusal.
+    assert "session-1" not in str(refused.value)

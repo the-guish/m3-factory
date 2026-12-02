@@ -5,31 +5,67 @@ The checks of a harness's settings run on Fabric's own SDK and descriptors, with
 
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
 
 import pytest
-from fabric_testing import CLAUDE, CODEX, OPENCODE, POLICY, code, settings, settings_file
+from fabric_testing import (
+    CLAUDE,
+    CODEX,
+    OPENCODE,
+    POLICY,
+    code,
+    keeps_state,
+    resumable,
+    settings,
+    settings_file,
+    use_catalog,
+)
 from nemo_fabric import Fabric, FabricConfig
 
-from m3_worker.fabric import FabricOpenShellRunner, check, fabric_config, write_descriptors
+from m3_worker.fabric import (
+    FabricOpenShellRunner,
+    agent_name,
+    check,
+    fabric_config,
+    keeps_sessions,
+    write_descriptors,
+)
 from m3_worker.settings import SETTINGS_VARIABLE, Settings
 from m3_worker.tasks import TaskRefusedError, from_inputs
 
 WORKSPACE = "/sandbox/workspaces/workspace-2"
 
 
-def config(folder: Path, adapter_id: str, provider: str, **chosen: str) -> FabricConfig:
+def config(
+    folder: Path,
+    adapter_id: str,
+    provider: str,
+    reasoning_effort: str | None = None,
+    *,
+    keep_state: bool = False,
+    name: str = "m3-task-6f1c0d4e",
+) -> FabricConfig:
     """Fabric's config of a code task on this harness, with its descriptors in ``folder``."""
     setup = settings(folder)
     write_descriptors(setup, folder)
+    chosen = {} if reasoning_effort is None else {"reasoning_effort": reasoning_effort}
     return fabric_config(
         from_inputs(code(adapter_id, provider, **chosen)),
         setup,
-        name="m3-task-6f1c0d4e",
+        name=name,
         workspace=WORKSPACE,
         timeout_seconds=900.0,
         descriptors=folder,
+        keep_state=keep_state,
     )
+
+
+@pytest.fixture
+def resuming(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A catalog whose Claude adapter resumes sessions, and whose others resume none."""
+    use_catalog(monkeypatch, resuming=[CLAUDE])
 
 
 def test_the_config_takes_the_harness_and_the_model_from_the_task(tmp_path: Path) -> None:
@@ -123,8 +159,7 @@ def test_a_provider_outside_the_harness_is_refused(tmp_path: Path) -> None:
 def test_fabric_plans_the_run_of_each_harness(
     tmp_path: Path, adapter_id: str, provider: str, effort: str | None
 ) -> None:
-    chosen = {} if effort is None else {"reasoning_effort": effort}
-    made = config(tmp_path, adapter_id, provider, **chosen)
+    made = config(tmp_path, adapter_id, provider, effort)
     check(made)
     plan = Fabric().plan(made).to_mapping()
     assert plan["adapter"]["adapter_id"] == adapter_id
@@ -155,6 +190,52 @@ def test_an_effort_the_harness_lacks_is_refused(
         "the harness refuses the task: harness.settings.reasoning_effort: "
     )
     assert reason in str(refused.value)
+
+
+# The state that a harness keeps, for the sessions that later tasks resume.
+
+
+def test_a_config_keeps_no_state_unless_asked(tmp_path: Path) -> None:
+    made = config(tmp_path, CLAUDE, "anthropic")
+    assert not keeps_state(made)
+    assert "keep_state" not in made.to_mapping()["runtime"]
+
+
+def test_an_adapter_that_resumes_sessions_plans_a_run_that_keeps_its_state(
+    tmp_path: Path, resuming: None
+) -> None:
+    assert keeps_sessions(CLAUDE)
+    assert not keeps_sessions(CODEX)
+    made = config(tmp_path, CLAUDE, "anthropic", keep_state=True, name=agent_name("6f1c0d4e"))
+    assert made.to_mapping()["runtime"]["keep_state"] is True
+    check(made)
+    # Fabric plans the run with the descriptor in the folder, as the sandbox's runs find it.
+    (tmp_path / f"{CLAUDE}.fabric-adapter.json").write_text(json.dumps(resumable(CLAUDE)))
+    plan = Fabric().plan(made).to_mapping()
+    assert plan["config"]["runtime"]["keep_state"] is True
+    assert plan["capabilities"]["session_resume"] is True
+    assert plan["agent_name"] == made.metadata.name
+
+
+def test_an_adapter_that_resumes_no_session_keeps_no_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    use_catalog(monkeypatch)
+    assert not keeps_sessions(CLAUDE)
+    # So the worker keeps no state for it: Fabric refuses the field.
+    with pytest.raises(TaskRefusedError, match=r"runtime\.keep_state: the adapter does not"):
+        check(config(tmp_path, CLAUDE, "anthropic", keep_state=True))
+
+
+@pytest.mark.parametrize("job", ["6f1c0d4e", "a/b c:d", "CON", "x" * 300])
+def test_an_agent_that_keeps_its_state_has_a_name_of_one_folder(
+    tmp_path: Path, resuming: None, job: str
+) -> None:
+    name = agent_name(job)
+    assert re.fullmatch(r"m3-task-[A-Za-z0-9_-]{1,80}-[0-9a-f]{8}", name)
+    # Each run gets a name of its own: one runtime at a time holds an agent's state.
+    assert agent_name(job) != name
+    check(config(tmp_path, CLAUDE, "anthropic", keep_state=True, name=name))
 
 
 # The settings file.

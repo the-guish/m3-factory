@@ -78,20 +78,28 @@ git -C "$clone" fetch --quiet --prune origin
 """
 
 # A checkout drops what the last task changed in the tracked files, and its untracked files.
-# The ignored files stay: a virtual environment is one of them.
+# The ignored files stay: a virtual environment is one of them. A task that continues a branch
+# gets a branch of its own on top of it, which tracks it.
 _CHECKOUT = """
 set -eu
-worktree=$1 start=$2 branch=$3
+worktree=$1 start=$2 branch=$3 track=$4
 # No task holds this workspace, so a lock here is what a killed git left.
 rm -f "$(git -C "$worktree" rev-parse --absolute-git-dir)/index.lock"
+if ! git -C "$worktree" rev-parse --quiet --verify "$start^{commit}" >/dev/null; then
+    echo "${start#origin/} is no branch of the repository on GitHub" >&2
+    exit 1
+fi
 if [ -n "$branch" ]; then
     git -C "$worktree" checkout --quiet --force -B "$branch" "$start"
 else
     git -C "$worktree" checkout --quiet --force --detach "$start"
 fi
+[ -z "$track" ] || git -C "$worktree" branch --quiet --set-upstream-to="$start"
 git -C "$worktree" clean --quiet -fd
 """
 
+# The task's own branch goes from the clone. A branch that the task continued is on GitHub, and
+# never in a clone: the task's own branch held its work.
 _LEAVE = """
 clone=$1 worktree=$2 branch=$3
 git -C "$worktree" checkout --quiet --force --detach 2>/dev/null
@@ -101,16 +109,22 @@ exit 0
 
 _STATE = """
 set -eu
-worktree=$1 base=$2
-git -C "$worktree" rev-list --count "origin/$base..HEAD"
+worktree=$1 since=$2
+git -C "$worktree" rev-list --count "origin/$since..HEAD"
 git -C "$worktree" status --porcelain | wc -l
 git -C "$worktree" log -1 --format=%s
 """
 
+# A task's own branch is the task's alone, so a task that runs twice pushes over it. A branch
+# that a task continues takes the commits on top of its head alone.
 _PUSH = """
 set -eu
-worktree=$1 branch=$2
-git -C "$worktree" push --quiet --force origin "HEAD:refs/heads/$branch"
+worktree=$1 branch=$2 force=$3
+if [ -n "$force" ]; then
+    git -C "$worktree" push --quiet --force origin "HEAD:refs/heads/$branch"
+else
+    git -C "$worktree" push --quiet origin "HEAD:refs/heads/$branch"
+fi
 """
 
 _API = (
@@ -211,14 +225,20 @@ class Workspaces:
     # A task's steps.
 
     async def check_out(self, workspace: Workspace, repository: Repository, branch: str) -> None:
-        """Bring the repository to its base branch as GitHub has it, on the task's own branch."""
+        """Bring the repository to its base branch as GitHub has it, on the task's own branch.
+
+        A repository with a ``branch`` to continue starts from that branch as GitHub has it. The
+        task's own branch then tracks it.
+        """
         await self._fetch(repository.name)
+        start = repository.branch or repository.base_branch
         await self._script(
             f"check {repository.name} out",
             _CHECKOUT,
             self._worktree(workspace, repository.name),
-            f"origin/{repository.base_branch}",
+            f"origin/{start}",
             branch,
+            "" if repository.branch is None else "track",
         )
 
     async def check_out_pull_request(
@@ -238,6 +258,7 @@ class Workspaces:
             self._worktree(workspace, repository),
             f"refs/m3/pull/{number}",
             "",
+            "",
         )
         return pull_request
 
@@ -250,12 +271,13 @@ class Workspaces:
             )
 
     async def change(self, workspace: Workspace, repository: Repository) -> Change:
-        """What the agent left in the repository's worktree."""
+        """What the agent left in the repository's worktree: its commits since the branch it
+        started from, the base branch or the branch that it continues."""
         said = await self._script(
             f"read the changes of {repository.name}",
             _STATE,
             self._worktree(workspace, repository.name),
-            repository.base_branch,
+            repository.branch or repository.base_branch,
         )
         commits, uncommitted, *title = said.splitlines()
         return Change(int(commits), int(uncommitted) > 0, title[0] if title else "")
@@ -263,13 +285,19 @@ class Workspaces:
     async def open_draft(
         self, workspace: Workspace, repository: Repository, branch: str, title: str, body: str
     ) -> str:
-        """Push the task's branch, and open its draft pull request. Returns the request's link."""
+        """Push the task's work to ``branch``, and open its draft pull request. Returns the
+        request's link.
+
+        A repository's own ``branch``, which the task continues, takes the push without force,
+        and keeps its open pull request: GitHub opens no second one for a branch.
+        """
         github = self._settings.github
         await self._script(
             f"push {branch} to {repository.name}",
             _PUSH,
             self._worktree(workspace, repository.name),
             branch,
+            "force" if repository.branch is None else "",
         )
         pulls = f"{github.api_url}/repos/{repository.name}/pulls"
         asked = {
@@ -282,8 +310,9 @@ class Workspaces:
         try:
             opened = await self._api("POST", pulls, asked)
         except TaskFailedError as refused:
-            # A task that runs twice finds the request of its first run. Without one, the
-            # failure is the first: why GitHub opened no request.
+            # A task that runs twice finds the request of its first run, and a task that
+            # continues a branch the request of that branch. Without one, the failure is the
+            # first: why GitHub opened no request.
             owner = repository.name.split("/", 1)[0]
             try:
                 found = await self._api("GET", f"{pulls}?head={owner}:{branch}&state=open")

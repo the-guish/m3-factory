@@ -23,11 +23,14 @@ from fabric_testing import (
     LocalSandbox,
     code,
     git,
+    keeps_state,
     result,
     review,
+    session_ref,
     settings,
+    use_catalog,
 )
-from nemo_fabric import FabricConfig, RunResult
+from nemo_fabric import FabricConfig, FabricRuntimeError, RunResult, SessionRef
 
 from m3_core import Outcome, Task
 from m3_worker import fabric
@@ -102,7 +105,11 @@ def sandbox(tmp_path: Path) -> LocalSandbox:
 
 
 @pytest.fixture
-def runner(tmp_path: Path, github: GitHub, sandbox: LocalSandbox) -> FabricOpenShellRunner:
+def runner(
+    tmp_path: Path, github: GitHub, sandbox: LocalSandbox, monkeypatch: pytest.MonkeyPatch
+) -> FabricOpenShellRunner:
+    """A runner whose harnesses resume no session: they keep no state."""
+    use_catalog(monkeypatch)
     return FabricOpenShellRunner(settings(tmp_path, github), workspaces=2, sandbox=sandbox)
 
 
@@ -699,3 +706,293 @@ async def test_a_second_answer_off_the_schema_ends_the_task(
 def test_a_schema_that_is_no_json_schema_refuses_the_task() -> None:
     with pytest.raises(Exception, match="answer_schema: Value error, not a JSON Schema"):
         from_inputs({**review(), "answer_schema": {"type": "thing"}})
+
+
+# A task that continues an earlier task's branch.
+
+FIRST = "m3/task-6f1c0d4e"
+
+
+def continuing(branch: str = FIRST, **changed: Any) -> dict[str, Any]:
+    """The inputs of a code task that continues ``branch`` of the-guish/m3-factory."""
+    inputs = code()
+    inputs["repositories"] = [
+        {"name": "the-guish/m3-factory", "base_branch": "main", "branch": branch}
+    ]
+    return {**inputs, **changed}
+
+
+def then(inputs: dict[str, Any], id: str = "77aa") -> Task:
+    """A later task, with an id of its own."""
+    return Task(id=id, inputs=inputs, deadline=in_an_hour())
+
+
+async def test_a_task_continues_an_earlier_tasks_branch_and_keeps_its_pull_request(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox, github: GitHub, tmp_path: Path
+) -> None:
+    sandbox.agent = commits({"m3-factory/README.md": "m3-factory, steadier\n"})
+    first = await runner.run(task(), in_an_hour())
+    assert first.error is None
+    seen: list[str] = []
+    works = commits({"m3-factory/CHANGES.md": "steadier\n"}, summary="I added the changelog.")
+
+    async def reads_then_works(config: FabricConfig, text: str) -> RunResult:
+        seen.append((workspace_of(config) / "m3-factory/README.md").read_text())
+        return await works(config, text)
+
+    sandbox.agent = reads_then_works
+    outcome = await runner.run(then(continuing()), in_an_hour())
+
+    # The agent found the first task's work, and its commit went on top of it.
+    assert seen == ["m3-factory, steadier\n"]
+    assert github.read("the-guish/m3-factory", FIRST, "README.md") == "m3-factory, steadier"
+    assert github.read("the-guish/m3-factory", FIRST, "CHANGES.md") == "steadier"
+    bare = tmp_path / "github/remotes/the-guish/m3-factory.git"
+    assert git(bare, "rev-list", "--count", f"main..{FIRST}") == "2"
+    # The draft of the first task is the second's: GitHub opened no other.
+    assert outcome.result == {
+        "response": {"summary": "I added the changelog."},
+        "usage": None,
+        "pull_requests": [
+            {
+                "repository": "the-guish/m3-factory",
+                "branch": FIRST,
+                "url": "https://github.com/the-guish/m3-factory/pull/1",
+            }
+        ],
+        "uncommitted": [],
+        "failed": [],
+    }
+    assert len(github.opened) == 1
+    assert sorted(github.branches("the-guish/m3-factory")) == [FIRST, "main"]
+    workspace = Path(sandbox.home) / "workspaces/workspace-1"
+    assert sandbox.inputs[-1].startswith(
+        f"You work in the folder {workspace}. Each repository below is a folder there, "
+        "on a branch of this task.\n\n"
+        "- the-guish/m3-factory: the folder m3-factory, on the branch m3/task-77aa, "
+        f"which continues {FIRST}, from main\n\n"
+    )
+    assert (
+        "onto that other branch, without force, and keeps its pull request" in (sandbox.inputs[-1])
+    )
+    # The task's own branch is gone from the clone, and the continued one was never there.
+    clone = Path(sandbox.home) / "repos/the-guish/m3-factory"
+    assert git(clone, "branch", "--list", "m3/*") == ""
+
+
+async def test_the_task_s_own_branch_tracks_the_branch_that_it_continues(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox
+) -> None:
+    sandbox.agent = commits({"m3-factory/README.md": "m3-factory, steadier\n"})
+    await runner.run(task(), in_an_hour())
+    tracked: list[str] = []
+
+    async def asks_git(config: FabricConfig, text: str) -> RunResult:
+        worktree = workspace_of(config) / "m3-factory"
+        tracked.append(git(worktree, "rev-parse", "--abbrev-ref", "@{upstream}"))
+        return answer(summary="Nothing to add.")
+
+    sandbox.agent = asks_git
+    await runner.run(then(continuing()), in_an_hour())
+    assert tracked == [f"origin/{FIRST}"]
+
+
+async def test_a_continued_task_that_commits_nothing_pushes_nothing(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox, github: GitHub
+) -> None:
+    sandbox.agent = commits({"m3-factory/README.md": "m3-factory, steadier\n"})
+    await runner.run(task(), in_an_hour())
+    sandbox.agent = commits({})
+    outcome = await runner.run(then(continuing()), in_an_hour())
+    # The first task's commit is no commit of the second.
+    found: Any = outcome.result
+    assert found["pull_requests"] == []
+    assert len(github.opened) == 1
+
+
+async def test_a_continued_branch_that_moved_on_github_keeps_what_it_holds(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox, github: GitHub
+) -> None:
+    sandbox.agent = commits({"m3-factory/README.md": "m3-factory, steadier\n"})
+    await runner.run(task(), in_an_hour())
+    works = commits({"m3-factory/CHANGES.md": "steadier\n"})
+
+    async def a_person_pushes_meanwhile(config: FabricConfig, text: str) -> RunResult:
+        github.commit("the-guish/m3-factory", FIRST, {"NOTES.md": "mine\n"}, "A person's note")
+        return await works(config, text)
+
+    sandbox.agent = a_person_pushes_meanwhile
+    outcome = await runner.run(then(continuing()), in_an_hour())
+    # The worker pushes a continued branch without force: the person's commit stays.
+    assert outcome.error is not None
+    assert outcome.error.startswith(f"the-guish/m3-factory: the worker could not push {FIRST}")
+    assert github.read("the-guish/m3-factory", FIRST, "NOTES.md") == "mine"
+
+
+async def test_a_branch_that_github_lacks_fails_the_task_before_its_agent(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox
+) -> None:
+    outcome = await runner.run(then(continuing("m3/task-none")), in_an_hour())
+    assert outcome.error is not None
+    assert outcome.error.startswith("the worker could not check the-guish/m3-factory out: ")
+    assert outcome.error.endswith("m3/task-none is no branch of the repository on GitHub")
+    assert sandbox.inputs == []
+
+
+# The harness's session.
+
+
+@pytest.fixture
+def resumer(
+    tmp_path: Path, github: GitHub, sandbox: LocalSandbox, monkeypatch: pytest.MonkeyPatch
+) -> FabricOpenShellRunner:
+    """A runner whose Claude adapter resumes sessions, and keeps its state."""
+    use_catalog(monkeypatch, resuming=[CLAUDE])
+    return FabricOpenShellRunner(settings(tmp_path, github), workspaces=2, sandbox=sandbox)
+
+
+async def test_a_harness_that_keeps_no_state_leaves_no_session(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox
+) -> None:
+    outcome = await runner.run(task(), in_an_hour())
+    assert isinstance(outcome.result, dict)
+    assert "session" not in outcome.result
+    [config] = sandbox.configs
+    assert not keeps_state(config)
+    assert config.metadata.name == "m3-task-6f1c0d4e"
+
+
+async def test_a_harness_that_keeps_its_state_leaves_its_session_in_the_result(
+    resumer: FabricOpenShellRunner, sandbox: LocalSandbox
+) -> None:
+    sandbox.agent = commits({"m3-factory/README.md": "m3-factory, steadier\n"})
+    outcome = await resumer.run(task(), in_an_hour())
+    [config] = sandbox.configs
+    assert keeps_state(config)
+    # An agent of its own: one runtime at a time holds an agent's state.
+    agent = config.metadata.name
+    assert agent.startswith("m3-task-6f1c0d4e-")
+    found: Any = outcome.result
+    assert found["session"] == {"agent": agent, "ref": session_ref("session-1")}
+    assert found["pull_requests"][0]["branch"] == FIRST
+    assert sandbox.resumed == [None]
+
+
+async def test_a_follow_up_resumes_the_session_on_the_earlier_tasks_branch(
+    resumer: FabricOpenShellRunner, sandbox: LocalSandbox, github: GitHub
+) -> None:
+    sandbox.agent = commits({"m3-factory/README.md": "m3-factory, steadier\n"})
+    first: Any = (await resumer.run(task(), in_an_hour())).result
+    [drafted] = first["pull_requests"]
+
+    sandbox.agent = commits({"m3-factory/CHANGES.md": "steadier\n"})
+    follow_up = continuing(drafted["branch"], session=first["session"])
+    outcome = await resumer.run(then(follow_up), in_an_hour())
+
+    found: Any = outcome.result
+    # The same agent, so the harness finds the state that it kept, and the same session.
+    assert [config.metadata.name for config in sandbox.configs] == [first["session"]["agent"]] * 2
+    assert sandbox.resumed == [None, SessionRef.from_mapping(session_ref("session-1"))]
+    assert found["session"] == first["session"]
+    assert found["pull_requests"] == first["pull_requests"]
+    assert len(github.opened) == 1
+
+
+async def test_a_review_resumes_a_session_too(
+    resumer: FabricOpenShellRunner, sandbox: LocalSandbox, github: GitHub
+) -> None:
+    github.pull_request("the-guish/m3-factory", 7, "Add the changelog", {"CHANGES.md": "0.2\n"})
+    first: Any = (await resumer.run(task(review()), in_an_hour())).result
+    assert first["session"]["ref"] == session_ref("session-1")
+    again = await resumer.run(then({**review(), "session": first["session"]}), in_an_hour())
+    assert again.result == {
+        "response": {"summary": "Done."},
+        "usage": None,
+        "session": first["session"],
+    }
+    assert sandbox.resumed[1] == SessionRef.from_mapping(session_ref("session-1"))
+
+
+async def test_a_session_on_a_harness_that_resumes_none_is_refused(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox
+) -> None:
+    session = {"agent": "m3-task-1-0a1b2c3d", "ref": session_ref()}
+    outcome = await runner.run(task(session=session), in_an_hour())
+    assert outcome.error == (
+        "session: nvidia.fabric.claude resumes no session here. Its Fabric adapter declares no "
+        "session_resume, or takes no runtime.keep_state."
+    )
+    assert sandbox.starts == 0
+
+
+async def test_a_session_of_another_harness_is_refused(
+    resumer: FabricOpenShellRunner, sandbox: LocalSandbox
+) -> None:
+    session = {"agent": "m3-task-1-0a1b2c3d", "ref": session_ref(adapter_id=CODEX)}
+    outcome = await resumer.run(task(session=session), in_an_hour())
+    assert outcome.error is not None
+    assert "the session is of another harness than harness.adapter_id" in outcome.error
+    assert sandbox.starts == 0
+
+
+async def test_a_session_that_the_sandbox_lost_says_where_a_session_lives(
+    resumer: FabricOpenShellRunner, sandbox: LocalSandbox
+) -> None:
+    async def lost(config: FabricConfig, text: str) -> RunResult:
+        raise FabricRuntimeError(
+            "session was not found in the supplied retained storage",
+            stage="start",
+            code="session_not_found",
+        )
+
+    sandbox.agent = lost
+    session = {"agent": "m3-task-1-0a1b2c3d", "ref": session_ref()}
+    outcome = await resumer.run(task(session=session), in_an_hour())
+    assert outcome.error == (
+        "session_not_found: the session's state is not in this worker's sandbox. A session's "
+        "state lives in the sandbox of the worker that ran it: it is lost when that sandbox is "
+        "made again or the worker restarts, and another worker has none of it (fabric, at "
+        "start: session was not found in the supplied retained storage)"
+    )
+
+
+async def test_a_session_that_another_task_holds_fails_the_run(
+    resumer: FabricOpenShellRunner, sandbox: LocalSandbox
+) -> None:
+    async def held(config: FabricConfig, text: str) -> RunResult:
+        return result(
+            status="failed",
+            error={"stage": "start", "code": "state_in_use", "message": "the state is locked"},
+        )
+
+    sandbox.agent = held
+    session = {"agent": "m3-task-1-0a1b2c3d", "ref": session_ref()}
+    outcome = await resumer.run(task(session=session), in_an_hour())
+    assert outcome == Outcome(
+        error="state_in_use: another task holds the session's state now: one task at a time "
+        "resumes a session (the state is locked)"
+    )
+
+
+async def test_a_session_whose_last_turn_was_cut_off_is_not_resumed(
+    resumer: FabricOpenShellRunner, sandbox: LocalSandbox
+) -> None:
+    async def cut_off(config: FabricConfig, text: str) -> RunResult:
+        return result(
+            status="failed",
+            error={
+                "stage": "invoke",
+                "code": "session_recovery_required",
+                "message": "acknowledge the recovery first",
+            },
+        )
+
+    sandbox.agent = cut_off
+    session = {"agent": "m3-task-1-0a1b2c3d", "ref": session_ref()}
+    outcome = await resumer.run(task(session=session), in_an_hour())
+    assert outcome.error is not None
+    assert outcome.error.startswith(
+        "session_recovery_required: the session's last turn was cut off before it ended"
+    )
+    # The task failed, so it leaves no session to resume.
+    assert outcome.result is None

@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import tempfile
 import uuid
 from collections.abc import Coroutine, Mapping
@@ -29,9 +30,11 @@ from nemo_fabric import (
     ModelConfig,
     RunResult,
     RuntimeConfig,
+    SessionRef,
     inspect_adapter,
 )
 from nemo_fabric_adapter_catalog import get_adapter_descriptor
+from pydantic import JsonValue
 
 from m3_core import DEADLINE_ERROR, Outcome, Runner, Task
 from m3_worker.answers import (
@@ -41,10 +44,11 @@ from m3_worker.answers import (
     read,
     structured_answer,
 )
-from m3_worker.sandbox import HOME, Again, OpenShellSandbox, Sandbox, environment_settings
+from m3_worker.sandbox import HOME, Again, OpenShellSandbox, Ran, Sandbox, environment_settings
 from m3_worker.settings import SETTINGS_VARIABLE, Settings
 from m3_worker.tasks import (
     CodeTask,
+    Repository,
     ReviewTask,
     TaskFailedError,
     TaskRefusedError,
@@ -58,6 +62,30 @@ MAX_BODY = 60_000
 PUBLISH_SECONDS = 60.0
 """The time that a code task keeps before its deadline, for its pushes and its drafts."""
 
+SESSION_ERRORS = {
+    "session_not_found": (
+        "the session's state is not in this worker's sandbox. A session's state lives in the "
+        "sandbox of the worker that ran it: it is lost when that sandbox is made again or the "
+        "worker restarts, and another worker has none of it"
+    ),
+    "session_resume_unsupported": "the harness's Fabric adapter resumes no session",
+    "session_storage_required": (
+        "the harness resumes a session from kept state alone, and the run kept none"
+    ),
+    "session_adapter_mismatch": "the session is of another harness",
+    "session_incompatible": "the session's kept state does not fit this run",
+    "state_in_use": (
+        "another task holds the session's state now: one task at a time resumes a session"
+    ),
+    # The worker does not acknowledge a cut-off turn for the task: whoever asked chooses to
+    # start a new session, without the task's session.
+    "session_recovery_required": (
+        "the session's last turn was cut off before it ended, and the worker resumes no such "
+        "session. Start a new session: leave the task's session out"
+    ),
+}
+"""Fabric's errors of a session, and what they mean to whoever asked for the task."""
+
 _log = logging.getLogger(__name__)
 
 
@@ -70,11 +98,15 @@ def fabric_config(
     timeout_seconds: float,
     descriptors: Path,
     home: str = HOME,
+    keep_state: bool = False,
 ) -> FabricConfig:
     """Fabric's config of this task's agent: its harness, its model and its workspace.
 
     The harness and the model's provider come from the task, and their setup from the settings.
     A harness or a provider outside the settings raises ``TaskRefusedError``.
+
+    ``keep_state`` keeps the harness's state in the sandbox's artifacts, in a folder of the
+    agent's ``name``, so that a later task resumes its session.
     """
     adapter_id = task.harness.adapter_id
     setup = settings.harnesses.get(adapter_id)
@@ -106,7 +138,10 @@ def fabric_config(
                 base_url=access.base_url,
             )
         },
-        runtime=RuntimeConfig(timeout_seconds=timeout_seconds),
+        # The SDK's RuntimeConfig has no field of keep_state yet. Its core reads it.
+        runtime=RuntimeConfig.model_validate(
+            {"timeout_seconds": timeout_seconds, **({"keep_state": True} if keep_state else {})}
+        ),
         # The worker owns the sandbox. A run attaches to it, with its own workspace's folder.
         environment=EnvironmentConfig(
             provider="openshell",
@@ -136,6 +171,27 @@ def write_descriptors(settings: Settings, folder: Path) -> None:
         (folder / f"{adapter_id}.fabric-adapter.json").write_text(json.dumps(descriptor))
 
 
+def keeps_sessions(adapter_id: str) -> bool:
+    """Whether Fabric's descriptor of the adapter resumes sessions, from state that it keeps.
+
+    Such an adapter declares ``session_resume``, and takes ``runtime.keep_state``.
+    """
+    descriptor = get_adapter_descriptor(adapter_id)
+    capabilities = descriptor.get("capabilities") or {}
+    accepts = (descriptor.get("config") or {}).get("accepts") or []
+    return capabilities.get("session_resume") is True and "runtime.keep_state" in accepts
+
+
+def agent_name(job: str) -> str:
+    """A new agent's name, for a task whose harness keeps its state: one folder's name.
+
+    Each run gets a name of its own, since one runtime at a time holds an agent's state, and the
+    tasks of one neorc run share its id.
+    """
+    word = re.sub(r"[^A-Za-z0-9_-]", "-", job)[:80]
+    return f"m3-task-{word}-{uuid.uuid4().hex[:8]}"
+
+
 def check(config: FabricConfig) -> None:
     """Ask Fabric whether the harness takes this config, before a workspace is taken for it.
 
@@ -154,10 +210,12 @@ def check(config: FabricConfig) -> None:
 
 def code_input(task: CodeTask, workspace: Workspace, branch: str) -> str:
     """What the agent of a code task reads: where its repositories are, then the prompt."""
-    repositories = "\n".join(
-        f"- {repository.name}: the folder {repository.folder}, on the branch {branch}, "
-        f"from {repository.base_branch}"
-        for repository in task.repositories
+    repositories = "\n".join(_where(repository, branch) for repository in task.repositories)
+    continued = (
+        "The worker pushes a branch that continues another onto that other branch, without "
+        "force, and keeps its pull request.\n\n"
+        if any(repository.branch is not None for repository in task.repositories)
+        else ""
     )
     return (
         f"You work in the folder {workspace.folder}. Each repository below is a folder there, "
@@ -165,8 +223,17 @@ def code_input(task: CodeTask, workspace: Workspace, branch: str) -> str:
         f"{_tests(task, workspace)}"
         "Commit your work on those branches. Do not push: the worker pushes each branch and "
         "opens its draft pull request.\n\n"
+        f"{continued}"
         f"{CODE_ANSWER}\n\n"
         f"{task.prompt}"
+    )
+
+
+def _where(repository: Repository, branch: str) -> str:
+    continues = "" if repository.branch is None else f"which continues {repository.branch}, "
+    return (
+        f"- {repository.name}: the folder {repository.folder}, on the branch {branch}, "
+        f"{continues}from {repository.base_branch}"
     )
 
 
@@ -244,7 +311,18 @@ def outcome_of(
     error = data.get("error")
     if not isinstance(error, dict):
         return Outcome(error=f"the run ended as {data.get('status')}")
-    return Outcome(error=f"{error.get('code')}: {error.get('message')}")
+    code = error.get("code")
+    if code in SESSION_ERRORS:
+        return Outcome(error=f"{code}: {SESSION_ERRORS[code]} ({error.get('message')})")
+    return Outcome(error=f"{code}: {error.get('message')}")
+
+
+def fabric_error(error: FabricError) -> str:
+    """The task's error of an error that Fabric raised. A session's error says what it means."""
+    where = f"fabric, at {error.stage or 'an unknown stage'}: {error}"
+    if error.code in SESSION_ERRORS:
+        return f"{error.code}: {SESSION_ERRORS[error.code]} ({where})"
+    return where
 
 
 def asks_again(*, summary: bool, schema: dict[str, Any] | None = None) -> Again:
@@ -284,6 +362,10 @@ class FabricOpenShellRunner(Runner):
         self._settings = settings
         self._descriptors = tempfile.TemporaryDirectory(prefix="m3-fabric-descriptors-")
         write_descriptors(settings, Path(self._descriptors.name))
+        # The harnesses whose adapters keep their state, and so resume sessions.
+        self._sessions = {
+            adapter_id for adapter_id in settings.harnesses if keeps_sessions(adapter_id)
+        }
         self._sandbox = (
             OpenShellSandbox(settings, Path(self._descriptors.name)) if sandbox is None else sandbox
         )
@@ -330,7 +412,7 @@ class FabricOpenShellRunner(Runner):
         except TaskFailedError as failed:
             return Outcome(error=str(failed))
         except FabricError as error:
-            return Outcome(error=f"fabric, at {error.stage or 'an unknown stage'}: {error}")
+            return Outcome(error=fabric_error(error))
 
     async def close(self) -> None:
         await self._sandbox.close()
@@ -350,7 +432,18 @@ class FabricOpenShellRunner(Runner):
                 )
         if len(set(named)) < len(named):
             raise TaskRefusedError("repositories names a repository twice")
-        check(self._config(task, "m3-task", f"{self._sandbox.home}/workspaces", 1.0))
+        config = self._config(task, "m3-task", f"{self._sandbox.home}/workspaces", 1.0)
+        adapter_id = task.harness.adapter_id
+        if task.session is not None and not self._keeps_sessions(adapter_id):
+            raise TaskRefusedError(
+                f"session: {adapter_id} resumes no session here. Its Fabric adapter declares "
+                "no session_resume, or takes no runtime.keep_state."
+            )
+        check(config)
+
+    def _keeps_sessions(self, adapter_id: str) -> bool:
+        # A harness outside the settings is in no list: the config refuses it first.
+        return adapter_id in self._sessions
 
     def _config(
         self, task: CodeTask | ReviewTask, name: str, workspace: str, seconds: float
@@ -363,7 +456,17 @@ class FabricOpenShellRunner(Runner):
             timeout_seconds=seconds,
             descriptors=Path(self._descriptors.name),
             home=self._sandbox.home,
+            keep_state=self._keeps_sessions(task.harness.adapter_id),
         )
+
+    def _agent(self, task: CodeTask | ReviewTask, job: str) -> str:
+        """The agent's name: the resumed session's, a new one for a harness that keeps its
+        state, or the task's."""
+        if task.session is not None:
+            return task.session.agent
+        if self._keeps_sessions(task.harness.adapter_id):
+            return agent_name(job)
+        return f"m3-task-{job}"
 
     async def _run(self, task: CodeTask | ReviewTask, deadline: datetime, job: str) -> Outcome:
         workspace = await self._workspaces.reserve()
@@ -389,15 +492,21 @@ class FabricOpenShellRunner(Runner):
             seconds = _left(deadline) - _kept(task)
             if seconds <= 0:
                 raise TimeoutError
-            config = self._config(task, f"m3-task-{job}", workspace.folder, seconds)
+            agent = self._agent(task, job)
+            config = self._config(task, agent, workspace.folder, seconds)
             # The agent answers a second time, when its first answer is refused.
             schema = None if isinstance(task, CodeTask) else task.answer_schema
             again = asks_again(summary=code_task, schema=schema)
-            ended = await self._sandbox.run_agent(config, text, again)
-            outcome = outcome_of(ended, summary=code_task, schema=schema)
-            if outcome.error is not None or not isinstance(task, CodeTask):
-                return outcome
-            return await self._open_drafts(task, workspace, branch, outcome)
+            resumed = (
+                None
+                if task.session is None
+                else SessionRef.from_mapping(task.session.ref.model_dump())
+            )
+            ran = await self._sandbox.run_agent(config, text, again, session=resumed)
+            outcome = outcome_of(ran.result, summary=code_task, schema=schema)
+            if outcome.error is None and isinstance(task, CodeTask):
+                outcome = await self._open_drafts(task, workspace, branch, outcome)
+            return _with_session(outcome, agent, ran)
         finally:
             await self._finish(self._leave(task, workspace, branch))
 
@@ -418,6 +527,8 @@ class FabricOpenShellRunner(Runner):
         uncommitted: list[str] = []
         failed: list[dict[str, str]] = []
         for repository in task.repositories:
+            # The task's own branch, or the branch that it continues.
+            pushed = repository.branch or branch
             try:
                 change = await self._workspaces.change(workspace, repository)
                 if change.uncommitted:
@@ -425,14 +536,14 @@ class FabricOpenShellRunner(Runner):
                 if change.commits == 0:
                     continue
                 link = await self._workspaces.open_draft(
-                    workspace, repository, branch, change.title, body
+                    workspace, repository, pushed, change.title, body
                 )
             except TaskFailedError as failure:
                 failed.append(
-                    {"repository": repository.name, "branch": branch, "error": str(failure)}
+                    {"repository": repository.name, "branch": pushed, "error": str(failure)}
                 )
                 continue
-            pull_requests.append({"repository": repository.name, "branch": branch, "url": link})
+            pull_requests.append({"repository": repository.name, "branch": pushed, "url": link})
         if failed and not pull_requests:
             # No draft opened: the task failed, and its error says where.
             raise TaskFailedError(
@@ -465,6 +576,25 @@ class FabricOpenShellRunner(Runner):
         self._leaving.add(left)
         left.add_done_callback(self._leaving.discard)
         await asyncio.shield(left)
+
+
+def _with_session(outcome: Outcome, agent: str, ran: Ran) -> Outcome:
+    """The outcome, with the session that a later task resumes, when the harness kept one.
+
+    The task's ``session`` input takes it as it is.
+    """
+    if outcome.error is not None or ran.session is None or not isinstance(outcome.result, dict):
+        return outcome
+    ref = ran.session
+    session: dict[str, JsonValue] = {
+        "agent": agent,
+        "ref": {
+            "schema_version": ref.schema_version,
+            "adapter_id": ref.adapter_id,
+            "session_id": ref.session_id,
+        },
+    }
+    return Outcome(result={**outcome.result, "session": session})
 
 
 def _left(deadline: datetime) -> float:

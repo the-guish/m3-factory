@@ -8,7 +8,7 @@ harness, and ``harness.settings.reasoning_effort`` its effort
 from __future__ import annotations
 
 import re
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
@@ -20,6 +20,7 @@ from pydantic import (
     StringConstraints,
     TypeAdapter,
     ValidationError,
+    model_validator,
 )
 
 from m3_core import M3Error
@@ -81,6 +82,19 @@ class Repository(_Frozen):
     name: Annotated[str, StringConstraints(pattern=_REPOSITORY)]
     """The repository on GitHub, as ``owner/name``."""
     base_branch: Annotated[str, StringConstraints(pattern=_BRANCH)]
+    """The branch that the draft pull request goes into."""
+    branch: Annotated[str, StringConstraints(pattern=_BRANCH)] | None = None
+    """A branch on GitHub to continue, such as an earlier task's ``m3/task-<id>``.
+
+    The agent then starts from that branch's head, and the worker pushes its commits back there,
+    without force. Without it, the task makes a branch of its own from ``base_branch``.
+    """
+
+    @model_validator(mode="after")
+    def _not_the_base(self) -> Self:
+        if self.branch is not None and self.branch == self.base_branch:
+            raise ValueError("branch names the base branch: a task continues another branch")
+        return self
 
     @property
     def folder(self) -> str:
@@ -88,8 +102,34 @@ class Repository(_Frozen):
         return folder_of(self.name)
 
 
+_AGENT = r"^m3-[A-Za-z0-9_-]{1,120}$"
+"""An agent's name that the worker made: one folder name, the folder of its kept state."""
+
+
+class SessionReference(_Frozen):
+    """NeMo Fabric's ``SessionRef``: a harness's native session, as Fabric names it."""
+
+    schema_version: Literal["fabric.session_ref/v1alpha1"]
+    adapter_id: _Name
+    session_id: Annotated[str, StringConstraints(min_length=1, max_length=1000)]
+    """Opaque to the worker and to Fabric."""
+
+
+class Session(_Frozen):
+    """A harness's session that an earlier task left, as that task's result holds it.
+
+    The session's state is kept in the worker's sandbox, under the agent's name. It is lost when
+    the sandbox is made again, or the worker restarts, and another worker has none of it.
+    """
+
+    agent: Annotated[str, StringConstraints(pattern=_AGENT)]
+    """The name of the agent whose kept state holds the session: Fabric's ``metadata.name``."""
+    ref: SessionReference
+
+
 class _Agent(_Frozen):
-    """What every task of an agent holds: its harness, its model and its two executables."""
+    """What every task of an agent holds: its harness, its model and its two executables, and
+    the session that it resumes, when it resumes one."""
 
     harness: Harness
     model: Model
@@ -101,6 +141,19 @@ class _Agent(_Frozen):
     The worker runs both before the agent of a code task, and a failure ends the task. The
     agent of a review runs them when it needs them: they are the pull request's own code.
     """
+    session: Session | None = None
+    """The session of an earlier task, which the harness resumes: the ``session`` of its result.
+
+    The harness must be the session's, and its Fabric adapter must declare ``session_resume``.
+    """
+
+    @model_validator(mode="after")
+    def _the_sessions_harness(self) -> Self:
+        if self.session is not None and self.session.ref.adapter_id != self.harness.adapter_id:
+            raise ValueError(
+                "session.ref.adapter_id: the session is of another harness than harness.adapter_id"
+            )
+        return self
 
 
 class CodeTask(_Agent):
