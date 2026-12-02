@@ -23,7 +23,7 @@
 # runner multi-review-ci-fix: the runner turns the brief into a code task on the pull request's
 # branch.
 name: ci_fix_round
-version: 1.0.0
+version: 1.0.1
 
 inputs:
   pull_request: string

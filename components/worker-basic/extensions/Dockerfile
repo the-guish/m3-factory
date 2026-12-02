@@ -25,3 +25,6 @@ RUN ["/app/.venv/bin/python", "-m", "m3_worker_basic.packs", "/packs", "/out"]
 FROM ${BASE}
 COPY --from=functions /out/ /app/neorc-code/
 ENV M3_NEORC_QUEUE=m3-functions
+# 50 tasks at once: a pack's function is light, and a long one, such as ci_fix's wait for CI,
+# mostly waits. A command of `m3-worker-basic --concurrency <n>` changes it.
+CMD ["m3-worker-basic", "--concurrency", "50"]

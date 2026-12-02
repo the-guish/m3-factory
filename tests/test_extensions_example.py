@@ -207,6 +207,10 @@ def test_the_functions_worker_serves_m3_functions_with_a_caller_of_its_own() -> 
     service = compose["services"]["functions-worker"]
 
     assert service["image"] == "${M3_IMAGE_PREFIX:-}m3-functions-worker:${M3_IMAGE_TAG:-latest}"
+    # The image's own command, with its concurrency.
+    assert "command" not in service
+    dockerfile = (ROOT / "components" / "worker-basic" / "extensions" / "Dockerfile").read_text()
+    assert 'CMD ["m3-worker-basic", "--concurrency", "50"]' in dockerfile
     assert service["environment"]["M3_NEORC_QUEUE"] == FUNCTIONS_QUEUE
     assert service["environment"]["M3_NEORC_TOKEN_FILE"] == "/run/secrets/neorc-functions"
     assert service["secrets"] == ["neorc-functions"]

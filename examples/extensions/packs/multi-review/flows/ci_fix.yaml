@@ -12,7 +12,7 @@
 # The code worker pushes a branch under m3/ alone, so the flow takes the pull requests of
 # m3-factory's own code tasks: a branch under m3/, in the repository of the pull request.
 name: ci_fix
-version: 1.0.0
+version: 1.0.1
 
 inputs:
   # The link of the pull request, such as https://github.com/example/web/pull/7.

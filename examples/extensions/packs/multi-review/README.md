@@ -226,9 +226,12 @@ output.
   checks, its statuses and its jobs' logs. A fine-grained token takes `pull_requests: read`,
   `checks: read`, `statuses: read` and `actions: read`. The code worker pushes with its own
   credentials, as for any code task. `agent.yaml` passes `.env`'s `GITHUB_TOKEN`.
-- **The functions worker runs 8 tasks at once** in `examples/extensions`: a round waits as
-  long as CI runs, and holds one place of the worker meanwhile. Every pack's functions share
-  those places, and see the token too: the worker runs them in one process.
+- **The functions worker runs 50 tasks at once**: a round waits as long as CI runs, and holds
+  one place of the worker meanwhile. Every pack's functions share those places, and see the
+  token too: the worker runs them in one process.
+- **GitHub's rate limit.** A round reads 3 times every 30 seconds, some 360 requests an hour,
+  so a token of 5,000 an hour serves about 13 rounds that wait at once.
+  `MULTI_REVIEW_CI_POLL_SECONDS` spaces the reads.
 - `MULTI_REVIEW_AGENT` names the agent of the fixes too. The stand-in agent answers no code
   task, so a fix takes the real agent: `agent.yaml`, with the harness of the chosen agent in the
   worker's settings.

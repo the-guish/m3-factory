@@ -97,8 +97,10 @@ module of every pack's `functions/` to the root of the code location:
 - **A function's dependencies are the worker's.** `m3-worker-basic` holds neorc's worker and its
   `httpx`. A package that a pack needs goes in an image of the deployment's own, which `BASE`
   names, as `code-worker/` does for the code worker.
-- `--concurrency` of `m3-worker-basic` sets how many tasks run at once. A long wait holds one
-  place: `examples/extensions` runs 8.
+- **The worker runs 50 tasks at once.** A pack's function is light, and a long one mostly waits,
+  as `ci_fix`'s wait for CI does: it holds one place while it waits. A synchronous function runs
+  in a thread of its own, so a heavy one takes a worker of the pack's own. A command of
+  `m3-worker-basic --concurrency <n>` changes the number.
 
 ### A pack's own worker
 

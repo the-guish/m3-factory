@@ -146,11 +146,10 @@ services:
   # The functions worker, without an agent: every pack's Python tasks, from its functions/, on the
   # queue m3-functions. sec-triage's route the triage and write the report; multi-review's plan
   # the reviewers, collect their reviews and write the report, and read CI on GitHub for ci_fix.
-  # A round of ci_fix waits for CI as long as CI runs, so the worker runs several tasks at once.
+  # The image runs 50 tasks at once: a round of ci_fix holds one as long as CI runs.
   functions-worker:
     <<: *built
     image: ${M3_IMAGE_PREFIX:-}m3-functions-worker:${M3_IMAGE_TAG:-latest}
-    command: ["m3-worker-basic", "--concurrency", "8"]
     depends_on:
       flows-upload:
         condition: service_completed_successfully

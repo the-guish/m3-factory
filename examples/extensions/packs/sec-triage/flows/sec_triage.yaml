@@ -15,7 +15,7 @@
 #
 # The screen "Security triage" starts its runs, with triage_runner "sec-triage".
 name: sec_triage
-version: 1.0.0
+version: 1.0.1
 
 inputs:
   # The link of the pull request, such as https://github.com/example/web/pull/7. The code worker
