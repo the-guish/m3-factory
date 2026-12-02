@@ -408,6 +408,9 @@ decisions are kept on the pull request, in one comment that the flow writes and 
   `multi_review`'s `instructions`, after the task's description.
 - People read it on the pull request: what was decided, and what is deferred.
 - The ledger keeps the last decision of a finding, by its title.
+- The ledger fits in one comment: GitHub takes 65,536 characters, and the flow keeps the ledger
+  under 60,000 bytes. A decision's title is cut at 200 characters, its place at 300 and its
+  note at 500. The oldest decisions leave first, and hold no longer.
 - A reviewer may still report a decided finding. The instructions ask, and nothing checks.
 - The ledger is the pull request's first comment that starts with the flow's marker. Whoever
   may comment may write one, so the reviewers read it as they read the pull request itself.

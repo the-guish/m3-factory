@@ -79,8 +79,13 @@ MOST_TASK_CHARS = 20_000
 MOST_DESCRIPTION_CHARS = 2000
 """The most of a finding's description that a round's outcome keeps. A loop hands every round's
 outcome to its exit condition, and a task's inputs fit in 1 MiB."""
-MOST_ENTRIES = 100
-"""The decisions that the ledger keeps, the last ones."""
+MOST_LEDGER_BYTES = 60_000
+"""The most of the ledger's comment, in UTF-8. GitHub takes 65,536 characters in a comment, and
+refuses a longer one: the write would fail after the person's triage. A text holds no more
+characters than bytes, so the bound holds however GitHub counts."""
+MOST_TITLE_CHARS, MOST_WHERE_CHARS, MOST_NOTE_CHARS = 200, 300, 500
+"""The most of each text of a decision that the ledger keeps. So a decision has a most size,
+and the last one always fits."""
 
 _REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 # The parts of a branch that m3/<branch> may hold, as m3_core.branches has the rule of a task's
@@ -367,6 +372,26 @@ def ledger_body(entries: list[dict[str, Any]]) -> str:
     )
 
 
+def _entry(decision: str, title: str, where: str, note: str) -> dict[str, Any]:
+    """A decision as the ledger keeps it, each of its texts cut."""
+    return {
+        "decision": decision,
+        "title": _cut(title, MOST_TITLE_CHARS),
+        "where": _cut(where, MOST_WHERE_CHARS),
+        "note": _cut(note, MOST_NOTE_CHARS),
+    }
+
+
+def fitting(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The last of these decisions whose ledger fits in one comment of GitHub's: the oldest
+    leave first. The ledger writes each decision twice, in its table and in its data, so a count
+    of decisions bounds nothing."""
+    kept = list(entries)
+    while kept and len(ledger_body(kept).encode()) > MOST_LEDGER_BYTES:
+        del kept[0]
+    return kept
+
+
 def settled(rounds: list[dict[str, Any]], count: int, most: int) -> bool:
     """The exit condition of the quick loop and of the deep loop: the last round so far is
     clean, or stuck, or the loop's last. ``most`` is the loop's ``max_cycles``: neorc fails a run
@@ -527,14 +552,10 @@ async def record(
     pull_request: str, brief: dict[str, Any], triage: dict[str, Any]
 ) -> dict[str, Any]:
     """Writes the person's decisions that hold to the ledger: the findings ignored and deferred,
-    each with its note. The ledger keeps the last decision of a finding, by its title."""
+    each with its note. The ledger keeps the last decision of a finding, by its title, and the
+    decisions that fit in one comment: ``dropped`` counts the oldest ones that left."""
     decided = [
-        {
-            "decision": f["decision"],
-            "title": f["title"],
-            "where": f["where"],
-            "note": _cut(f["note"], 500),
-        }
+        _entry(f["decision"], f["title"], f["where"], f["note"])
         for f in _decided(brief, triage)
         if f["decision"] in ("ignore", "defer")
     ]
@@ -543,13 +564,20 @@ async def record(
         "deferred": sum(1 for e in decided if e["decision"] == "defer"),
     }
     if not decided:
-        return {**counts, "comment": None}
+        return {**counts, "dropped": 0, "comment": None}
     plan = multi_review_ci.plan(pull_request, AGENT, EFFORT)
     async with GitHub() as github:
         found = await _ledger_comment(github, plan)
-        kept = entries_of(str(found["body"])) if found else []
+        # A hand may have written a decision of any size: each one is cut as a new one is.
+        kept = [
+            _entry(
+                e["decision"], str(e["title"]), str(e.get("where") or ""), str(e.get("note") or "")
+            )
+            for e in (entries_of(str(found["body"])) if found else [])
+        ]
         titles = {e["title"] for e in decided}
-        entries = [*(e for e in kept if e["title"] not in titles), *decided][-MOST_ENTRIES:]
+        held = [*(e for e in kept if e["title"] not in titles), *decided]
+        entries = fitting(held)
         body = {"body": ledger_body(entries)}
         repository = plan["repository"]
         if found:
@@ -558,7 +586,7 @@ async def record(
             written = await github.post(
                 f"/repos/{repository}/issues/{plan['number']}/comments", body
             )
-    return {**counts, "comment": written.get("html_url")}
+    return {**counts, "dropped": len(held) - len(entries), "comment": written.get("html_url")}
 
 
 def round_outcome(
