@@ -136,6 +136,7 @@ services:
       M3_RUNNER: ${M3_EXTENSIONS_RUNNER:-receipt}
       SEC_TRIAGE_AGENT: ${M3_EXTENSIONS_AGENT:-stand-in-agent}
       MULTI_REVIEW_AGENT: ${M3_EXTENSIONS_AGENT:-stand-in-agent}
+      CODE_CI_AGENT: ${M3_EXTENSIONS_AGENT:-stand-in-agent}
       # The most tasks the worker runs at once, each in a workspace of its own: one for each of
       # multi-review's three reviewers.
       M3_FACTORY_WORKER_MAX_CONCURRENCY: ${M3_FACTORY_WORKER_MAX_CONCURRENCY:-3}

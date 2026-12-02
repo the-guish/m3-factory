@@ -10,6 +10,8 @@ sec-triage's schemas and multi-review's.
   and the others as blocker; Sonnet and Opus also find a missing test. The consolidation groups
   the findings by title, and grades each group by majority vote.
 
+- code_with_ci: the CI of a pull request has passed.
+
 SEC_TRIAGE_AGENT=fabric-openshell and MULTI_REVIEW_AGENT=fabric-openshell ask the real agent
 instead.
 
@@ -42,6 +44,13 @@ class StandInAgent(Runner):
             model = str((inputs.get("model") or {}).get("model", ""))
             await asyncio.sleep(float(os.environ.get("STAND_IN_REVIEW_SECONDS") or 0))
             return Outcome(result={"response": _review(model), "usage": None})
+        if properties == {"state", "summary", "failures"}:
+            ci: dict[str, Any] = {
+                "state": "passed",
+                "summary": "A stand-in: every check passed.",
+                "failures": [],
+            }
+            return Outcome(result={"response": ci, "usage": None})
         if properties == {"findings"}:
             reviews = _reviews_in(str(inputs.get("prompt", "")))
             return Outcome(result={"response": _consolidation(reviews), "usage": None})

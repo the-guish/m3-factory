@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+"""The task state of the flow code_with_ci's loop: how the last CI check ended, for the switch.
+
+Standard input: {"checks": <the loop's CI checks so far, the current one last>}. Standard output:
+"passed" or "failed", as a JSON string. A check that ended with no CI to read, or before CI
+ended, fails the task: no fix could mend it.
+"""
+
+import json
+import sys
+
+checks = json.load(sys.stdin).get("checks")
+if not isinstance(checks, list) or not checks or not isinstance(checks[-1], dict):
+    print("checks: expected the list of the CI checks", file=sys.stderr)
+    sys.exit(1)
+state = checks[-1].get("state")
+if state not in ("passed", "failed"):
+    print(f"CI gave no verdict: {state}: {checks[-1].get('summary')}", file=sys.stderr)
+    sys.exit(1)
+json.dump(state, sys.stdout)

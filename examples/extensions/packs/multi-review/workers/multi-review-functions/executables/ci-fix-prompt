@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+"""The task fix_prompt of the flow code_with_ci: the question of every fix round.
+
+Standard input: {"prompt": <the task's description>, "pull_request": <the draft's link>}.
+Standard output: the prompt of the fix, as a JSON string.
+"""
+
+import json
+import sys
+
+given = json.load(sys.stdin)
+text = (
+    "You are fixing CI on a branch that already holds your work on this task:\n\n"
+    f"{given['prompt']}\n\n"
+    f"CI of the branch's draft pull request, {given['pull_request']}, failed. Read the failing "
+    "checks of the branch's head commit through the GitHub API, with the access that your "
+    "sandbox has, and the end of each failing log. Find the cause in the code, fix it, and "
+    "commit the fix on the branch. Change what the task needs and nothing else: do not skip or "
+    "weaken a test to make it pass."
+)
+json.dump(text, sys.stdout)

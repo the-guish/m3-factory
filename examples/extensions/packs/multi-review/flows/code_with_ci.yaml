@@ -1,0 +1,147 @@
+# A change by an agent, as a draft pull request that passes CI.
+#
+# 1. implement: m3-factory's code task. The agent does the task on the new branch, `branch`, and
+#    the worker pushes it and opens its draft pull request.
+# 2. pull_request: the draft's link, from the code task's result.
+# 3. fix_prompt: the prompt of a fix, from the task and the draft's link.
+# 4. rounds: a neorc loop, at most 5 rounds, that ends when CI passes.
+#    - check: an agent on the draft waits for its CI to end, and says how it ended, with the
+#      failing checks' output (the runner code-ci-check, runners/code_ci.py).
+#    - state, passed: the verdict of the check, for the switch and for the loop's exit.
+#    - route: a pass needs nothing. A failure runs a fix: a code task whose base and branch are
+#      both `branch`, so the agent commits on the draft's branch, and the worker pushes over it.
+#      The draft that GitHub already has for the branch stays the one pull request. The fix
+#      agent reads the failing checks itself, from the draft: a task in a loop reads another
+#      task of the loop as a list of rounds, which a prompt is not.
+# 5. report: the rounds and the fixes, with a report in Markdown: the run's output.
+#
+# A run fails when CI ends with no verdict (no checks, or no end in time), when a task fails, and
+# when the 5 rounds pass with CI still red.
+#
+# implement, check and fix run on the code worker (queue m3-code). The other steps are executables
+# of the pack's worker, multi-review-functions. The agent of the check is the code worker's, as in
+# multi_review: CODE_CI_AGENT names one, fabric-openshell by default.
+name: code_with_ci
+version: 1.0.0
+
+inputs:
+  # The repository, as owner/name. The code worker keeps a clone of it.
+  repository: string
+  # The branch that the work starts from, such as main.
+  base_branch: string
+  # The new branch of the work, under m3/, such as m3/fix-login.
+  branch: string
+  # The task, in the person's words.
+  prompt: string
+  # The agent: the id of the harness's Fabric adapter, such as nvidia.fabric.claude, and its
+  # model.
+  harness: string
+  model_provider: string
+  model: string
+  # The agent's effort: one of the harness's own values, or "" for its default.
+  reasoning_effort: string
+  # When the run ends, every round included. The drafts take the last minute.
+  deadline: datetime
+  # The runner of the code tasks: "" for the worker's default, M3_RUNNER.
+  runner: string
+
+output: tasks.report
+
+steps:
+  implement:
+    queue: m3-code
+    handler: m3_tasks:code_task
+    params:
+      run_id: neorc.flow_run_id
+      repository: inputs.repository
+      base_branch: inputs.base_branch
+      branch: inputs.branch
+      prompt: inputs.prompt
+      harness: inputs.harness
+      reasoning_effort: inputs.reasoning_effort
+      model_provider: inputs.model_provider
+      model: inputs.model
+      deadline: inputs.deadline
+      runner: inputs.runner
+
+  pull_request:
+    queue: multi-review-functions
+    handler: executables/ci-pull-request
+    params:
+      code_task: tasks.implement
+
+  # The prompt of every fix: the task, and the draft whose CI the agent reads.
+  fix_prompt:
+    queue: multi-review-functions
+    handler: executables/ci-fix-prompt
+    params:
+      prompt: inputs.prompt
+      pull_request: tasks.pull_request
+
+  rounds:
+    loop:
+      max_cycles: 5
+      exit_condition: passed
+    steps:
+      check:
+        queue: m3-code
+        handler: m3_tasks:review_task
+        params:
+          run_id: neorc.flow_run_id
+          pull_request: tasks.pull_request
+          deadline: inputs.deadline
+          harness: inputs.harness
+          reasoning_effort: inputs.reasoning_effort
+          model_provider: inputs.model_provider
+          model: inputs.model
+        fixed_params:
+          runner: code-ci-check
+
+      state:
+        queue: multi-review-functions
+        handler: executables/ci-state
+        params:
+          checks: tasks.check
+
+      passed:
+        queue: multi-review-functions
+        handler: executables/ci-passed
+        params:
+          checks: tasks.check
+
+      route:
+        switch:
+          on: tasks.state
+          cases:
+            passed:
+              steps: {}
+              output: null
+            failed:
+              steps:
+                fix:
+                  queue: m3-code
+                  handler: m3_tasks:code_task
+                  params:
+                    run_id: neorc.flow_run_id
+                    repository: inputs.repository
+                    # The draft's own branch: the fix commits on it.
+                    base_branch: inputs.branch
+                    branch: inputs.branch
+                    # Built once, before the loop: inside it a reference to a task of the loop
+                    # is the list of the rounds', and a prompt is one string.
+                    prompt: tasks.fix_prompt
+                    harness: inputs.harness
+                    reasoning_effort: inputs.reasoning_effort
+                    model_provider: inputs.model_provider
+                    model: inputs.model
+                    deadline: inputs.deadline
+                    runner: inputs.runner
+              output: tasks.fix
+
+  report:
+    queue: multi-review-functions
+    handler: executables/ci-report
+    params:
+      pull_request: tasks.pull_request
+      checks: tasks.check
+      fixes: switches.route

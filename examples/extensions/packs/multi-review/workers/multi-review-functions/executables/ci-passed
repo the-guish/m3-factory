@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""The task passed of the flow code_with_ci's loop: its exit condition.
+
+Standard input: {"checks": <the loop's CI checks so far, the current one last>}. Standard output:
+true when the last check passed, as JSON.
+"""
+
+import json
+import sys
+
+checks = json.load(sys.stdin).get("checks")
+if not isinstance(checks, list) or not checks or not isinstance(checks[-1], dict):
+    print("checks: expected the list of the CI checks", file=sys.stderr)
+    sys.exit(1)
+json.dump(checks[-1].get("state") == "passed", sys.stdout)

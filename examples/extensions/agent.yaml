@@ -24,6 +24,7 @@ services:
       M3_RUNNER: fabric-openshell
       SEC_TRIAGE_AGENT: fabric-openshell
       MULTI_REVIEW_AGENT: fabric-openshell
+      CODE_CI_AGENT: fabric-openshell
       M3_FABRIC_OPENSHELL_SETTINGS_FILE: /etc/m3/worker/settings.toml
     volumes:
       # make-sandbox.sh writes the settings.

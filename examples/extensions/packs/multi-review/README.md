@@ -3,11 +3,13 @@
 Several agents review one pull request in parallel. Then one more agent merges their findings
 into one list, and grades each merged finding by the reviewers' majority vote.
 
-The pack has two flows, two ways to use the same review:
+The pack has three flows. Two are ways to use the same review, and `code_with_ci` is an agent's
+change that fixes itself until CI passes:
 
 | flow | what |
 |---|---|
 | `multi_review` | the review itself. It has no screen: other flows call it as a sub-flow |
+| `code_with_ci` | an agent does a task on a new branch, opens a draft pull request, and fixes it in a neorc loop until its CI passes: [below](#the-flow-code_with_ci) |
 | `review_with_report` | `multi_review` as a sub-flow, then a task for a person to acknowledge the report, on neorc's external queue `review-ack`. The screen "Review with report" starts it |
 
 ## The form
@@ -155,6 +157,45 @@ reports that nobody has acknowledged yet. The run's output is the report.
   or check it against the person signed in.
 - The wait has no deadline.
 
+## The flow, `code_with_ci`
+
+```
+implement ──► pull_request ──► fix_prompt ──► rounds (loop, at most 5): check ──► state, passed ──► route
+                                                                                          └─ failed: fix
+                                                                    ──► report
+```
+
+Its inputs are flat, as `m3_code_task`'s: `repository`, `base_branch`, `branch` (a new branch
+under `m3/`), `prompt` (the task), `harness`, `model_provider` and `model` (the agent),
+`reasoning_effort`, `deadline` and `runner` (`""` for the worker's default).
+
+1. **implement**: m3-factory's code task (`m3_tasks:code_task`). The agent does the task on
+   `branch`, and the worker pushes it and opens the draft pull request.
+2. **pull_request**: the draft's link, from the code task's result. A task with no draft fails
+   the run.
+3. **fix_prompt**: the prompt of every fix, from the task and the draft's link.
+4. **rounds**: a neorc loop, 5 rounds at most, that ends when `passed` is true.
+   - **check**: `m3_tasks:review_task` on the pack's runner `code-ci-check` (`runners/code_ci.py`).
+     An agent, with the code task's harness, model and effort, polls the draft head's check runs
+     through the GitHub API until they end, 25 minutes at most. It answers `passed`, `failed`
+     with each failing check, `no_checks` or `timeout`.
+   - **state** and **passed**: executables of the pack's worker that read the last check, for the
+     switch and for the loop's exit. `no_checks` and `timeout` fail the task, and so the run:
+     a fix could not mend them.
+   - **route**: a switch on `state`. `passed` runs nothing. `failed` runs the fix: a code task
+     whose `base_branch` and `branch` are both the draft's branch, so the agent commits on it, the
+     worker pushes over it, and GitHub's existing draft stays the one pull request. The fix agent
+     reads the failing checks itself: in a loop, a task reads another task of the loop as the
+     list of the rounds, which a prompt is not.
+5. **report**: the pull request, the checks of each round and the number of fixes, with a report
+   in Markdown: the run's output.
+
+The run fails when the 5 rounds end with CI red, when CI gives no verdict, and when a task
+fails. The check's agent is the code worker's: `CODE_CI_AGENT` names one, `fabric-openshell` by
+default, or `stand-in-agent`, which answers that CI passed. **Not verified against a live
+gateway:** that the sandbox's access reaches GitHub's check runs. The tests answer for the agents.
+The flow needs a code worker with the real agent: the `receipt` runner opens no draft.
+
 ## The run's output
 
 `report` returns `multi_review`'s output, which is also `review_with_report`'s:
@@ -186,9 +227,10 @@ where the report comes once the reviewers end. The run's output is read in neorc
 | part | what |
 |---|---|
 | `flows/multi_review.yaml` | the review, called as a sub-flow |
+| `flows/code_with_ci.yaml` | the code task, then the CI loop |
 | `flows/review_with_report.yaml` | the review, then a person's acknowledgement |
 | `flows/queues.toml` | the worker queue `multi-review-functions`, and the external queue `review-ack` |
-| `runners/` | `multi-review` and `multi-review-consolidate`, which `runners.toml` lists |
+| `runners/` | `multi-review`, `multi-review-consolidate` and `code-ci-check`, which `runners.toml` lists |
 | `workers/multi-review-functions/` | the worker of `plan`, `collect` and `report`, `FROM m3-worker-basic` |
 | `ui/` | the screen "Review with report", which starts `review_with_report`; and "Acknowledge a review", off the menu, which completes the task `acknowledge` |
 

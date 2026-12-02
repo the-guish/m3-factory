@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""The task report of the flow code_with_ci: the run's output.
+
+Standard input: {"pull_request": <link>, "checks": <every CI check, by round>, "fixes": <each
+round's fix, null for a round that needed none>}. Standard output: {"pull_request", "rounds",
+"fixes", "checks", "report"}, where report is the same in Markdown.
+"""
+
+import json
+import sys
+
+given = json.load(sys.stdin)
+checks, fixes = given["checks"], given["fixes"]
+made = [f for f in fixes if f is not None]
+lines = [
+    f"## CI of {given['pull_request']}",
+    "",
+    f"Passed after {len(checks)} round(s), with {len(made)} fix(es).",
+    "",
+    "| round | CI | summary |",
+    "|---|---|---|",
+]
+for number, check in enumerate(checks, start=1):
+    summary = str(check.get("summary", "")).replace("|", "\\|").replace("\n", " ")
+    lines.append(f"| {number} | {check.get('state')} | {summary} |")
+json.dump(
+    {
+        "pull_request": given["pull_request"],
+        "rounds": len(checks),
+        "fixes": len(made),
+        "checks": checks,
+        "report": "\n".join(lines) + "\n",
+    },
+    sys.stdout,
+)

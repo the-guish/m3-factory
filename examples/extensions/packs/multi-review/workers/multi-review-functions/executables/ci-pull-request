@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+"""The task pull_request of the flow code_with_ci: the link of the draft pull request that the
+code task opened.
+
+Standard input: {"code_task": <the code task's result>}. Standard output: the link, as a JSON
+string.
+"""
+
+import json
+import sys
+
+result = json.load(sys.stdin).get("code_task")
+drafts = result.get("pull_requests") if isinstance(result, dict) else None
+if not isinstance(drafts, list) or not drafts or not isinstance(drafts[0], dict):
+    print("code_task: the agent opened no draft pull request", file=sys.stderr)
+    sys.exit(1)
+json.dump(drafts[0]["url"], sys.stdout)
