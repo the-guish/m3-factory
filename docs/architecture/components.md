@@ -82,7 +82,6 @@ The worker runs each task with NeMo Fabric, in an OpenShell sandbox that the wor
   task's result, and the run's output.
 - The run's id names the task's branch, `m3/task-<run id>`. A task that neorc runs twice pushes
   over the branch of its first run.
-- neorc's worker runs one task at a time, so its runner keeps one workspace.
 - A refused secret stops neorc's worker, and ends the task in hand: neorc's rule.
 
 ### The worker alone
@@ -309,7 +308,7 @@ The worker reads its settings from variables:
 | `M3_NEORC_TOKEN_FILE` | the neorc worker's: the file with the secret of its neorc caller |
 | `M3_NEORC_CODE_LOCATION`, `M3_NEORC_QUEUE` | the neorc worker's: its handlers, `/app/neorc-code` by default, and its queue, `m3-code` by default |
 | `M3_TASK_API`, `M3_TASK_SOURCE` | the worker alone's: the adapters of its queue, with no default |
-| `M3_FACTORY_WORKER_MAX_CONCURRENCY` | the worker alone's: the most tasks in parallel, and the most workspaces; 1 by default |
+| `M3_FACTORY_WORKER_MAX_CONCURRENCY` | both workers': the most tasks in parallel, and the most workspaces; 1 by default |
 | `M3_RUNNER` | the runner, `fabric-openshell` by default |
 | `M3_FABRIC_OPENSHELL_SETTINGS_FILE` | the file with the settings of the `fabric-openshell` runner |
 
@@ -621,8 +620,6 @@ is no local environment. `examples/extensions/build.sh` builds its images, and
 - **The neorc worker's runner.** neorc's worker stops its process without calling the
   handlers' code, so the `fabric-openshell` runner leaves its sandbox and its provider on the
   gateway. A hook for neorc's stop would call `close_runner`.
-- **One task per neorc worker.** neorc's worker runs one task at a time. More tasks at once take
-  more workers, and each keeps its own sandbox.
 - **Workers in the console.** neorc has no list of workers. The Workers screen needs the worker's
   id on each claim and heartbeat, or a registry, in neorc.
 - **Effort on OpenCode.** OpenCode sets its reasoning through a model's variant. Fabric's

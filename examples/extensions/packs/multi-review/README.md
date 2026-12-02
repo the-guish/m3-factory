@@ -201,9 +201,10 @@ where the report comes once the reviewers end. The run's output is read in neorc
   reference can't reach into the fan-out's item (`neorc.item.model` is no reference). Each brief
   is one string of JSON, handed to the runner as `prompt`. The runner reads its model, effort and
   instructions from it.
-- **Parallel needs more code workers.** neorc's worker runs one task at a time. With one code
-  worker, the branches queue and run one after another. Running them in parallel takes one code
-  worker per reviewer, such as `docker compose up --scale worker=3`, each with its own sandbox.
+- **Parallel takes the code worker's concurrency.** The code worker runs up to
+  `M3_FACTORY_WORKER_MAX_CONCURRENCY` tasks at once, 3 in `examples/extensions`. With 1, the
+  branches queue and run one after another. Each task at once has a workspace of its own in the
+  worker's sandbox.
 - **One failing reviewer fails the run.** A branch that fails fails the fan-out, and the run
   ends without a consolidation.
 - **The agents** are the code worker's, as in sec-triage: `MULTI_REVIEW_AGENT` names one,
