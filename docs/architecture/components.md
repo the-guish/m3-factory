@@ -82,6 +82,9 @@ The worker runs each task with NeMo Fabric, in an OpenShell sandbox that the wor
   task's result, and the run's output.
 - The run's id names the task's branch, `m3/task-<run id>`. A task that neorc runs twice pushes
   over the branch of its first run.
+- A step of a flow may follow an earlier step: `follows: tasks.<step>` hands the handler that
+  step's result. The task continues the branch that the earlier task pushed to its repository,
+  and resumes its session on the same harness ("The tasks", "A follow-up").
 - A refused secret stops neorc's worker, and ends the task in hand: neorc's rule.
 
 ### The worker alone
@@ -130,7 +133,8 @@ The `fabric-openshell` runner takes seven steps for a task.
 4. The worker runs `prepare_env_exec`, then `run_tests_exec`, of a code task, in the workspace's
    folder. A failure of either ends the task, and the agent does not start.
 5. The worker starts the harness in the workspace's folder, and hands it the task. Fabric's
-   calls are `attach_environment`, then `start_runtime_in`, then one invocation.
+   calls are `attach_environment`, then `start_runtime_in`, with the session that the task
+   resumes, then one invocation.
 6. The worker pushes the branches of a code task, and opens its draft pull requests.
 7. The worker frees the workspace, whatever the run's end.
 
@@ -200,6 +204,25 @@ A code task ends in draft pull requests.
   branch and the failure, and a task with no draft open ends with the failure as its error.
 - A task that runs twice pushes over its branch. It keeps the pull request of its first run.
 
+A code task may continue a branch on GitHub, such as an earlier task's, in place of a branch of
+its own.
+
+```json
+{ "name": "owner/name", "base_branch": "main", "branch": "m3/task-6f1c0d4e" }
+```
+
+- A repository's `branch` names the branch to continue. The task's own branch, `m3/task-<id>`,
+  starts from that branch's head as GitHub has it, and tracks it. The agent reads both names.
+- The worker pushes the agent's commits onto `branch`, without force, and keeps its open pull
+  request: GitHub opens no second one for a branch. The result's `pull_requests` names `branch`.
+- The task counts the agent's commits since `branch`'s head. A task that adds none pushes
+  nothing, and lists no pull request.
+- A branch that moved on GitHub while the agent worked keeps what it holds: the push fails, and
+  `failed` names the repository. A `branch` that GitHub lacks fails the task before its agent.
+- `branch` is not `base_branch`. The leaving deletes the task's own branch from the clone alone,
+  and the continued branch is never in a clone.
+- A continued task that runs twice continues from what its first run pushed.
+
 A review task ends with the review.
 
 - `pull_request` holds the link of a pull request on github.com. The worker checks the request's
@@ -232,6 +255,58 @@ A review task may ask a question, and take its answer in a schema alone.
 - The worker gives the agent the schema, and refuses an answer that does not fit it, naming
   where, up to five places. It asks once more in the same session, and a second answer off the
   schema fails the task. The result's `response` is the answer that fits.
+
+#### A harness's session
+
+A harness whose Fabric adapter declares `session_resume`, and takes `runtime.keep_state`, keeps
+its state. Claude Code's adapter does, from the fork that the sandbox's image installs ("Sandbox").
+Its result then holds the session, and a later task resumes it.
+
+```json
+{
+  "session": {
+    "agent": "m3-task-6f1c0d4e-0a1b2c3d",
+    "ref": {
+      "schema_version": "fabric.session_ref/v1alpha1",
+      "adapter_id": "nvidia.fabric.claude",
+      "session_id": "..."
+    }
+  }
+}
+```
+
+- The worker sets `runtime.keep_state` for each task on such a harness, from its first: a session
+  is resumed from state that its first run kept. Each run gets an agent of its own,
+  `m3-task-<id>-<8 hex>`, since one runtime at a time holds an agent's state, and the tasks of a
+  neorc run share its id.
+- The result's `session` holds the agent and Fabric's `SessionRef`. A task's `session` input
+  takes it as it is, on a code task or a review task. Its run keeps the agent, so a conversation
+  keeps one folder of state.
+- The harness must be the session's, and its adapter must keep its state. Another task is
+  refused before it takes a workspace.
+- The state lives in the worker's sandbox, under `/sandbox/artifacts/.fabric/state/`. It is lost
+  when the sandbox is made again or the worker restarts, and another worker has none of it. A
+  follow-up must reach the worker that ran the session, while it keeps its sandbox.
+- Fabric's errors of a session end the task with what they mean: `session_not_found` for a
+  session that the sandbox lacks, `state_in_use` while another task resumes it,
+  `session_adapter_mismatch`, `session_incompatible`, `session_storage_required` and
+  `session_resume_unsupported`.
+- A session whose last turn was cut off ends a resume with `session_recovery_required`. The
+  worker acknowledges no recovery for a task: a later task leaves the session out, and starts
+  anew.
+- The state of every task stays in the sandbox while it lives. Nothing sweeps it yet ("Open").
+
+#### A follow-up
+
+A step of a flow hands an earlier step's result to the handler, as `follows: tasks.<step>`.
+neorc hands a result whole, and its flows' inputs are strings, numbers, booleans and datetimes,
+so a handler reads the result itself.
+
+- `m3_tasks:code_task` continues the branch of the earlier task's draft in the repository, and
+  resumes its session when the harness is the session's. Another harness starts a session anew.
+- `m3_tasks:review_task` resumes the session alone.
+- A result without a draft or a session leaves the task its own branch, or its own session. A
+  value that is no task's result fails the task.
 
 ### The sandbox of a worker
 
@@ -297,6 +372,8 @@ once.
   a killed git left is removed, and a clone takes its place only once it is whole.
 - Each clone keeps the header that carries the token's placeholder. So the agent's own git
   reaches the repository as the worker's does.
+- A task that continues a branch checks it out from GitHub, and gets a branch of its own on top
+  of it. Two tasks may continue one branch at once, in two workspaces: the second push fails.
 
 ### Settings
 
@@ -629,6 +706,11 @@ is no local environment. `examples/extensions/build.sh` builds its images, and
   folder; OpenShell's SDK for the worker's commands; and the profile `m3-cred-proxy`.
 - **The images.** No machine has built the images of the worker and the sandbox since they
   hold Fabric. A first build settles them.
+- **The state of sessions.** A harness that keeps its state leaves a folder per conversation in
+  the sandbox's artifacts, until the sandbox ends. A sweep of old state comes later.
+- **A follow-up on another run.** `follows` takes an earlier step of the same run. A later run
+  of `m3_code_task`, as "+ Code Task" would start to continue a task, needs flow inputs for the
+  branch and the session, flat ones, and a way to reach the worker that holds the session.
 - **A sandbox per workspace.** The tasks of a worker share one sandbox. A setting for a sandbox
   per workspace comes later, for tasks that must not see each other.
 - **A review's agent and the pull request's code.** A review's agent may run the pull request's
