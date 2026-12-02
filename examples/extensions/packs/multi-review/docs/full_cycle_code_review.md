@@ -1,13 +1,14 @@
-# reviewed_task
+# full_cycle_code_review
 
-**A proposal, to refine and confirm. Nothing here is built yet.** The names of the flows, steps
-and files are working names. [To confirm](#to-confirm) lists the open decisions.
+**A proposal, to refine and confirm. Nothing here is built yet.** The flow's name is settled.
+The names of its sub-flows, steps and files are working names. [To confirm](#to-confirm) lists
+the open decisions.
 
-`reviewed_task` takes a task from its description to a pull request that a person calls ready.
-A code agent implements the task on a branch of its own, under `m3/`, and opens a draft pull
-request into the person's branch. Then CI is fixed, two multi reviews run, and the agent fixes
-what every reviewer agrees on. A person decides the rest, and squashes the pull request into
-their branch.
+`full_cycle_code_review` takes a task from its description to a pull request that a person
+calls ready. A code agent implements the task on a branch of its own, under `m3/`, and opens a
+draft pull request into the person's branch. Then CI is fixed, two multi reviews run, and the
+agent fixes what every reviewer agrees on. A person decides the rest, and squashes the pull
+request into their branch.
 
 It reuses `ci_fix` and `multi_review` as sub-flows, as they are today
 ([README](../README.md)).
@@ -98,16 +99,16 @@ A loop's round is a sub-flow of its own ([What neorc gives](#what-neorc-gives)).
 five new flows, around the two that exist:
 
 ```
-reviewed_task                    the run a person starts
-└─ reviewed_task_round           a round of the person's loop, 20 at most
-   └─ deep_review_round          a round of the deep loop, 3 at most
-      ├─ quick_review_round      a round of the quick loop, 5 at most
-      │  ├─ ci_fix               as it is
-      │  │  └─ ci_fix_round      as it is, 5 at most
-      │  └─ review_and_fix       the quick review: 2 Sonnet + 1 Opus, high
-      │     └─ multi_review      as it is
-      └─ review_and_fix          the deep review: 2 Opus + 1 Fable, xhigh
-         └─ multi_review         as it is
+full_cycle_code_review              the run a person starts
+└─ full_cycle_code_review_round     a round of the person's loop, 20 at most
+   └─ deep_review_round             a round of the deep loop, 3 at most
+      ├─ quick_review_round         a round of the quick loop, 5 at most
+      │  ├─ ci_fix                  as it is
+      │  │  └─ ci_fix_round         as it is, 5 at most
+      │  └─ review_and_fix          the quick review: 2 Sonnet + 1 Opus, high
+      │     └─ multi_review         as it is
+      └─ review_and_fix             the deep review: 2 Opus + 1 Fable, xhigh
+         └─ multi_review            as it is
 ```
 
 The diagrams below draw each flow as neorc's UI does. A sub-flow is one element, and its own
@@ -124,7 +125,7 @@ the step that reads its result.
 | purple box, double sides | a sub-flow |
 | yellow hexagon | a task for a person, on an external queue |
 
-### `reviewed_task`
+### `full_cycle_code_review`
 
 ```mermaid
 flowchart TD
@@ -137,7 +138,7 @@ flowchart TD
     implement --> pull_request
 
     subgraph rounds["rounds · loop · max 20"]
-        round[[round<br/>sub-flow reviewed_task_round]]:::flow --> approved[approved<br/>exit condition]
+        round[[round<br/>sub-flow<br/>full_cycle_code_review_round]]:::flow --> approved[approved<br/>exit condition]
     end
 
     pull_request --> round
@@ -159,8 +160,8 @@ flowchart TD
    pull request into the person's branch. **implement_deadline** gives it its time limit.
 5. **pull_request** is the pull request's link: the one `implement` opened, or the one `prepare`
    found. No pull request fails the run: the agent committed nothing.
-6. **rounds** is the person's loop. Each round is a run of `reviewed_task_round`. **approved**
-   ends the loop once a person pressed Ready.
+6. **rounds** is the person's loop. Each round is a run of `full_cycle_code_review_round`.
+   **approved** ends the loop once a person pressed Ready.
 7. **report** writes every round in Markdown: the reviews, the fixes, and what the person
    decided. It is the run's output.
 
@@ -169,7 +170,7 @@ flow again after a failed run, with the same branch. Any other run starts the ag
 from the person's branch, and the code worker pushes over what `m3/<branch>` held
 ([To confirm](#to-confirm), 6).
 
-### `reviewed_task_round`
+### `full_cycle_code_review_round`
 
 One round of the person's loop: the reviews, then the person's triage, then the rework.
 
@@ -485,7 +486,7 @@ The flow's shape follows what neorc's loops, switches and sub-flows do
 | sub-flow | Its inputs are strings, numbers, booleans and datetimes. A flow input has no list | The reviewers, the briefs and the ledger travel as one string each |
 | sub-flow | A sub-flow in a loop takes nothing of the loop's own steps: it would get a list | A round's sub-flow takes the flow's inputs, and the steps before the loop |
 | sub-flow | One step follows another by reading its result | `ci_passed` hands the link from `ci_fix` to the review |
-| sub-flow | It runs the latest version. A new version of a flow cancels its runs, and the runs that call it | An upload of `multi_review` or `ci_fix` cancels the reviewed tasks that run |
+| sub-flow | It runs the latest version. A new version of a flow cancels its runs, and the runs that call it | An upload of `multi_review` or `ci_fix` cancels the runs of `full_cycle_code_review` |
 | external queue | Its task waits for a person. A form draws a card per item, with choices, a text field and buttons, and the manager checks the result | The triage |
 
 ## What it adds
@@ -494,10 +495,10 @@ In the pack:
 
 | part | what |
 |---|---|
-| `flows/reviewed_task.yaml`, `reviewed_task_round.yaml`, `deep_review_round.yaml`, `quick_review_round.yaml`, `review_and_fix.yaml` | the five flows |
+| `flows/full_cycle_code_review.yaml`, `full_cycle_code_review_round.yaml`, `deep_review_round.yaml`, `quick_review_round.yaml`, `review_and_fix.yaml` | the five flows |
 | `flows/triage.form.json` | the form of the triage |
 | `flows/queues.toml` | the external queue `review-triage` |
-| `functions/multi_review_task.py` | the Python tasks: the branch, the 3/3 split, the briefs, the exit conditions, the ledger, the report |
+| `functions/multi_review_full_cycle.py` | the Python tasks: the branch, the 3/3 split, the briefs, the exit conditions, the ledger, the report |
 | `runners/multi_review_fix.py` | the runner `multi-review-fix`, beside `multi-review-ci-fix`: a code agent fixes findings on the pull request's branch |
 | `README.md` | the flow, once it is built |
 
@@ -551,5 +552,5 @@ Each line holds the proposal of this page, then the other way.
     instructions, so they judge the change against it.
 11. **The start.** Proposed: neorc's UI, on the flow's page, as for `ci_fix`. A screen of the
     console can follow.
-12. **The names**: `reviewed_task`, `reviewed_task_round`, `deep_review_round`,
+12. **The other names**: `full_cycle_code_review_round`, `deep_review_round`,
     `quick_review_round`, `review_and_fix`, the queue `review-triage`.
