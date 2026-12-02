@@ -159,6 +159,9 @@ m3-factory's code worker has two handlers, and a flow of a pack may use either:
 harness, an effort and a model, which a runner of one's own may set itself. Its task runs
 nothing of the pull request's but what its agent chooses to.
 
+Both take `follows`, an earlier step's result, as `follows: tasks.<step>`: a code task continues
+that task's branch, and both resume its harness's session (components.md, "A follow-up").
+
 ### Structured answers
 
 A runner of one's own asks the agent one question, and takes the answer in a JSON Schema alone.

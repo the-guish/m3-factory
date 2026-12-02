@@ -7,7 +7,7 @@ a code task, the handler of its one task, and the worker that serves the flow's 
 flows/m3_code_task.yaml   the flow: one task, on the queue m3-code, with the handler m3_tasks:code_task
 flows/queues.toml         declares m3-code as a worker queue, at the flows' upload
 neorc-code/m3_tasks.py    the code location: the handlers code_task and review_task, which call m3_worker_neorc
-src/m3_worker_neorc/      the package: the code task, and the command m3-worker-neorc
+src/m3_worker_neorc/      the package: the code task, the review task, a follow-up, and the command m3-worker-neorc
 Dockerfile                m3-worker-neorc, from m3-worker
 ```
 
@@ -32,6 +32,35 @@ The handler builds a code task's inputs from them (docs/architecture/components.
 and hands the task to the runner it names. The runner's result becomes the neorc task's result,
 and the run's output. The runner's error fails the neorc task, with the error.
 
+The result holds the drafts, `pull_requests`, each with its repository, branch and link, and the
+agent's `response`. On a harness that keeps its state, it also holds the harness's `session`.
+
+## A follow-up
+
+A step of a flow of one's own may follow an earlier step: both handlers take `follows`, an
+earlier step's result, as `follows: tasks.<step>`.
+
+```yaml
+  fix_up:
+    queue: m3-code
+    handler: m3_tasks:code_task
+    params:
+      run_id: neorc.flow_run_id
+      # ... the code task's inputs, as above
+      follows: tasks.code_task
+```
+
+- `code_task` continues the branch of the earlier task's draft in its repository, and keeps that
+  draft: the worker pushes onto the branch, without force. A result without a draft for the
+  repository leaves the task a branch of its own.
+- Both handlers resume the earlier task's `session` when the harness is the session's. Another
+  harness, or a result without a session, starts a session anew.
+- A session lives in the sandbox of the worker that ran it. A follow-up that another worker
+  takes, or that comes after its worker restarted, fails with `session_not_found`: a deployment
+  with several code workers routes a follow-up to the same one, or leaves the session out.
+- A value that is no task's result fails the task, with `FollowsRefusedError`.
+- `m3_code_task` names no `follows`: its runs start alone.
+
 ## A review task
 
 The handler `m3_tasks:review_task` serves the flows of extensions (docs/architecture/extensions.md).
@@ -44,6 +73,7 @@ It reads a pull request, and answers: a review, or the answer to a runner's ques
 | `deadline` | when the task ends, as a datetime |
 | `runner` | a runner the worker offers, or empty for its default |
 | `prompt`, `harness`, `reasoning_effort`, `model_provider`, `model` | optional: the question, the harness and the model; a runner of one's own may set them itself |
+| `follows` | optional: an earlier step's result, whose session the review resumes ("A follow-up") |
 
 The handler builds a review task's inputs from them, and leaves out each empty value. The
 runner's result is the neorc task's result, and its error fails the task.

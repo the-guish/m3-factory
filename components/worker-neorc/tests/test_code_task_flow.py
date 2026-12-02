@@ -7,9 +7,11 @@ test's.
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from neorc_core import Run, RunStatus
@@ -17,8 +19,9 @@ from neorc_core.local import LocalCluster
 from pydantic import JsonValue
 
 from m3_core import Outcome, Runner, Task
-from m3_worker_neorc import CODE_TASK_FLOW, close_runner, use_runner
+from m3_worker_neorc import CODE_TASK_FLOW, FollowsRefusedError, close_runner, use_runner
 from m3_worker_neorc.code_task import code_task_inputs
+from m3_worker_neorc.review_task import review_task_inputs
 
 COMPONENT = Path(__file__).parents[1]
 FLOWS = COMPONENT / "flows"
@@ -199,3 +202,150 @@ async def test_a_runner_the_worker_does_not_offer_fails_the_task(cluster: LocalC
         "RunnerRefusedError: runner=os:system: this worker offers no such runner. "
         "It offers: fabric-openshell, receipt."
     )
+
+
+# A task that follows an earlier task of its flow.
+
+SESSION: dict[str, JsonValue] = {
+    "agent": "m3-task-1-0a1b2c3d",
+    "ref": {
+        "schema_version": "fabric.session_ref/v1alpha1",
+        "adapter_id": "nvidia.fabric.claude",
+        "session_id": "session-1",
+    },
+}
+EARLIER: dict[str, JsonValue] = {
+    "response": {"summary": "I added the endpoint."},
+    "pull_requests": [
+        {
+            "repository": "acme/web",
+            "branch": "m3/task-1",
+            "url": "https://github.com/acme/web/pull/3",
+        }
+    ],
+    "uncommitted": [],
+    "failed": [],
+    "session": SESSION,
+}
+
+FOLLOW_UP = """
+name: m3_code_task_and_follow_up
+version: 1.0.0
+
+inputs:
+  repository: string
+  base_branch: string
+  prompt: string
+  harness: string
+  reasoning_effort: string
+  model_provider: string
+  model: string
+  deadline: datetime
+  runner: string
+
+output: tasks.follow_up
+
+steps:
+  first:
+    queue: m3-code
+    handler: m3_tasks:code_task
+    params:
+      run_id: neorc.flow_run_id
+      repository: inputs.repository
+      base_branch: inputs.base_branch
+      prompt: inputs.prompt
+      harness: inputs.harness
+      reasoning_effort: inputs.reasoning_effort
+      model_provider: inputs.model_provider
+      model: inputs.model
+      deadline: inputs.deadline
+      runner: inputs.runner
+
+  follow_up:
+    queue: m3-code
+    handler: m3_tasks:code_task
+    params:
+      run_id: neorc.flow_run_id
+      repository: inputs.repository
+      base_branch: inputs.base_branch
+      prompt: inputs.prompt
+      harness: inputs.harness
+      reasoning_effort: inputs.reasoning_effort
+      model_provider: inputs.model_provider
+      model: inputs.model
+      deadline: inputs.deadline
+      runner: inputs.runner
+      follows: tasks.first
+"""
+
+
+def follow_up_inputs(follows: Any, harness: str = "nvidia.fabric.claude") -> dict[str, Any]:
+    return code_task_inputs(
+        repository="acme/web",
+        base_branch="main",
+        prompt="Add a test of the endpoint.",
+        harness=harness,
+        reasoning_effort="",
+        model_provider="anthropic",
+        model="claude-opus-5-5",
+        follows=follows,
+    )
+
+
+async def test_a_step_follows_an_earlier_step_on_its_branch_and_in_its_session(
+    tmp_path: Path,
+) -> None:
+    flows = tmp_path / "flows"
+    flows.mkdir()
+    shutil.copy(FLOWS / "queues.toml", flows / "queues.toml")
+    (flows / "follow_up.yaml").write_text(FOLLOW_UP)
+    runner = Recorder(Outcome(result=EARLIER))
+    use_runner(runner)
+    async with LocalCluster(code_location=CODE_LOCATION, poll_timeout=0.5) as cluster:
+        await cluster.upload(flows)
+        await cluster.start()
+        inputs = {**INPUTS, "base_branch": "main"}
+        run = await cluster.run("m3_code_task_and_follow_up", inputs, timeout=30)
+
+    assert run.status is RunStatus.SUCCEEDED, run.reason
+    [(first, _), (follow_up, _)] = runner.tasks
+    assert "session" not in first.inputs
+    assert follow_up.inputs["repositories"] == [
+        {"name": "acme/web", "base_branch": "main", "branch": "m3/task-1"}
+    ]
+    assert follow_up.inputs["session"] == SESSION
+
+
+def test_a_follow_up_is_a_code_task_the_runner_reads() -> None:
+    from m3_worker.tasks import CodeTask, from_inputs
+
+    task = from_inputs(follow_up_inputs(EARLIER))
+    assert isinstance(task, CodeTask)
+    assert task.repositories[0].branch == "m3/task-1"
+    assert task.session is not None
+    assert task.session.agent == "m3-task-1-0a1b2c3d"
+
+
+def test_an_earlier_task_without_a_draft_or_a_session_leaves_none() -> None:
+    plain = {"response": {"summary": "Nothing."}, "pull_requests": [], "failed": []}
+    assert follow_up_inputs(plain) == follow_up_inputs(None)
+    assert "branch" not in follow_up_inputs(plain)["repositories"][0]
+    assert "session" not in follow_up_inputs(plain)
+
+
+def test_another_harness_continues_the_branch_in_a_session_of_its_own() -> None:
+    inputs = follow_up_inputs(EARLIER, harness="nvidia.fabric.codex")
+    assert inputs["repositories"][0]["branch"] == "m3/task-1"
+    assert "session" not in inputs
+
+
+def test_a_review_follows_the_session_of_an_earlier_task_on_its_harness() -> None:
+    link = "https://github.com/acme/web/pull/3"
+    asked = review_task_inputs(pull_request=link, harness="nvidia.fabric.claude", follows=EARLIER)
+    assert asked["session"] == SESSION
+    assert "session" not in review_task_inputs(pull_request=link, follows=EARLIER)
+
+
+def test_what_is_no_tasks_result_is_refused() -> None:
+    with pytest.raises(FollowsRefusedError, match="follows holds no task's result, but a str"):
+        follow_up_inputs("received")
