@@ -3,3 +3,4 @@
 [runners]
 multi-review = "multi_review:MultiReview"
 multi-review-consolidate = "multi_review:MultiReviewConsolidate"
+multi-review-ci-fix = "multi_review_fix:CiFix"

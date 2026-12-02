@@ -160,10 +160,12 @@ services:
 
   # multi-review's worker without an agent: the executables of
   # packs/multi-review/workers/multi-review-functions/, which plan the reviewers, collect their
-  # reviews and write the report.
+  # reviews and write the report, and the handlers of ci_fix, which read CI on GitHub. A round of
+  # ci_fix waits for CI as long as CI runs, so the worker runs several tasks at once.
   ext-multi-review-functions:
     <<: *built
     image: ${M3_IMAGE_PREFIX:-}m3-ext-multi-review-functions:${M3_IMAGE_TAG:-latest}
+    command: ["m3-worker-basic", "--concurrency", "8"]
     depends_on:
       flows-upload:
         condition: service_completed_successfully

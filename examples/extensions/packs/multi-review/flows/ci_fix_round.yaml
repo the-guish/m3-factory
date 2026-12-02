@@ -1,0 +1,108 @@
+# One round of ci_fix: CI on the pull request's head and, when it fails, the agent's fix and CI
+# on the fix.
+#
+# 1. ci_plan: checks the inputs: the pull request's link, the agent and its effort.
+# 2. ci: waits until every check of the pull request's head has ended, and says how CI ended:
+#    passed or failed, with the summary, the annotations and the end of the log of each failed
+#    check. It skips the checks of DCO sign-offs and of commit signatures.
+# 3. ci_verdict: CI's state, passed or failed.
+# 4. fix, a switch on the verdict. On failed: fix_brief puts the failures in a brief; fix_ci has
+#    the agent fix them on the pull request's branch, and the code worker pushes the fix;
+#    fix_pushed waits until the pull request's head holds it; fix_checked waits for CI on the
+#    fix. On passed: nothing.
+# 5. ci_round: the round: CI, the fix, and CI on the fix. The sub-flow's output.
+#
+# A round of a head whose CI has already ended reads it at once: the next round of a failed fix
+# starts with the fix's CI.
+#
+# Every step but fix_ci runs on the pack's worker, multi-review-functions, as Python handlers
+# (workers/multi-review-functions/handlers/), with a GitHub token of their own. fix_ci runs
+# m3-factory's handler of review tasks on the code worker's queue, m3-code, with the pack's
+# runner multi-review-ci-fix: the runner turns the brief into a code task on the pull request's
+# branch.
+name: ci_fix_round
+version: 1.0.0
+
+inputs:
+  pull_request: string
+  agent: string
+  effort: string
+  deadline: datetime
+
+output: tasks.ci_round
+
+steps:
+  ci_plan:
+    queue: multi-review-functions
+    handler: multi_review_ci:plan
+    params:
+      pull_request: inputs.pull_request
+      agent: inputs.agent
+      effort: inputs.effort
+
+  ci:
+    queue: multi-review-functions
+    handler: multi_review_ci:wait_ci
+    params:
+      plan: tasks.ci_plan
+      deadline: inputs.deadline
+
+  ci_verdict:
+    queue: multi-review-functions
+    handler: multi_review_ci:verdict
+    params:
+      ci: tasks.ci
+
+  fix:
+    switch:
+      on: tasks.ci_verdict
+      cases:
+        failed:
+          steps:
+            fix_brief:
+              queue: multi-review-functions
+              handler: multi_review_ci:brief
+              params:
+                plan: tasks.ci_plan
+                ci: tasks.ci
+
+            # A review task's handler, since it takes the pull request and a prompt: the runner
+            # reads the brief there, and runs a code task of its own.
+            fix_ci:
+              queue: m3-code
+              handler: m3_tasks:review_task
+              params:
+                run_id: neorc.flow_run_id
+                pull_request: inputs.pull_request
+                deadline: inputs.deadline
+                prompt: tasks.fix_brief
+              fixed_params:
+                runner: multi-review-ci-fix
+
+            fix_pushed:
+              queue: multi-review-functions
+              handler: multi_review_ci:pushed
+              params:
+                plan: tasks.ci_plan
+                ci: tasks.ci
+                fix: tasks.fix_ci
+                deadline: inputs.deadline
+
+            fix_checked:
+              queue: multi-review-functions
+              handler: multi_review_ci:wait_fixed
+              params:
+                plan: tasks.ci_plan
+                pushed: tasks.fix_pushed
+                deadline: inputs.deadline
+          output: tasks.fix_checked
+        passed:
+          steps: {}
+          output: null
+
+  ci_round:
+    queue: multi-review-functions
+    handler: multi_review_ci:round_of
+    params:
+      ci: tasks.ci
+      fix: switches.fix
