@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from fabric_testing import CODEX, code, review
 
-from m3_worker.tasks import CodeTask, ReviewTask, TaskRefusedError, from_inputs
+from m3_worker.tasks import MAX_PROMPT, CodeTask, ReviewTask, TaskRefusedError, from_inputs
 
 
 def test_a_code_task_names_its_repositories_its_harness_and_its_model() -> None:
@@ -19,6 +19,12 @@ def test_a_code_task_names_its_repositories_its_harness_and_its_model() -> None:
     assert task.harness.adapter_id == "nvidia.fabric.codex"
     assert task.harness.settings.reasoning_effort == "high"
     assert (task.model.provider, task.model.model) == ("openai", "a-model")
+
+
+def test_a_code_task_names_its_branch_under_m3() -> None:
+    task = from_inputs({**code(), "branch": "m3/ada/fix-login"})
+    assert isinstance(task, CodeTask)
+    assert task.branch == "m3/ada/fix-login"
 
 
 def test_a_code_task_may_name_several_repositories() -> None:
@@ -85,6 +91,8 @@ def test_an_executable_outside_the_workspace_is_refused(path: str) -> None:
             {"repositories": [{"name": "the-guish/m3-factory", "base_branch": "--upload-pack=x"}]},
             "repositories.0.base_branch: String should match pattern",
         ),
+        ({"branch": "main"}, "branch: Value error, a branch under m3/"),
+        ({"branch": "m3/../main"}, "branch: Value error, a branch under m3/"),
     ],
 )
 def test_a_wrong_code_task_is_refused_by_its_field(changed: dict[str, Any], said: str) -> None:
@@ -110,8 +118,27 @@ def test_a_review_of_what_is_no_pull_request_is_refused(link: str) -> None:
 def test_each_missing_field_is_named() -> None:
     with pytest.raises(TaskRefusedError) as refused:
         from_inputs({"kind": "code", "prompt": "Make the flaky test steady."})
-    for field in ("repositories", "harness", "model"):
+    for field in ("repositories", "branch", "harness", "model"):
         assert f"code.{field}: Field required" in str(refused.value)
+
+
+def test_a_review_s_question_holds_a_brief_of_several_reviews() -> None:
+    finding = {"title": "t" * 80, "detail": "d" * 1_500, "fix": "f" * 400}
+    brief = {
+        "reviews": [{"reviewer": f"reviewer-{n}", "findings": [finding] * 5} for n in range(4)]
+    }
+    question = str(brief)
+    assert 30_000 < len(question) <= MAX_PROMPT
+
+    task = from_inputs({**review(), "prompt": question})
+
+    assert isinstance(task, ReviewTask)
+    assert task.prompt == question
+
+
+def test_a_review_s_question_past_the_limit_is_refused() -> None:
+    with pytest.raises(TaskRefusedError, match=f"at most {MAX_PROMPT} characters"):
+        from_inputs({**review(), "prompt": "x" * (MAX_PROMPT + 1)})
 
 
 def test_a_refusal_holds_no_value_of_the_inputs() -> None:

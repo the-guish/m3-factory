@@ -38,7 +38,7 @@ async def test_a_code_task_starts_a_run_of_the_flow_with_the_console_s_token(
         "flow": "m3_code_task",
         "status": "running",
         "deadline": "2026-11-29T13:00:00Z",
-        "branch": f"m3/task-{RUN_ID}",
+        "branch": "m3/healthz",
         "run_url": f"https://neorc.example/ui/#/runs/{RUN_ID}",
     }
     sent = fake_neorc.received[0]
@@ -48,6 +48,7 @@ async def test_a_code_task_starts_a_run_of_the_flow_with_the_console_s_token(
         "inputs": {
             "repository": "acme/web",
             "base_branch": "release/1.x",
+            "branch": "m3/healthz",
             "prompt": "Add a health endpoint at /healthz, with a test.",
             "harness": "nvidia.fabric.claude",
             "reasoning_effort": "high",
@@ -69,6 +70,13 @@ async def test_an_agent_without_an_effort_leaves_the_harness_its_default(
 
     assert response.status_code == 201, response.text
     assert fake_neorc.body()["inputs"]["reasoning_effort"] == ""
+
+
+async def test_the_branch_is_trimmed(console: httpx.AsyncClient, fake_neorc: FakeNeorc) -> None:
+    response = await console.post("/api/code-tasks", json=code_task(branch=" m3/fix-typo\n"))
+
+    assert response.json()["branch"] == "m3/fix-typo"
+    assert fake_neorc.body()["inputs"]["branch"] == "m3/fix-typo"
 
 
 async def test_the_description_is_trimmed(
@@ -120,12 +128,25 @@ async def test_a_value_off_the_lists_is_refused_before_any_call(
     [
         ({k: v for k, v in code_task().items() if k != "prompt"}, "prompt"),
         (code_task(prompt="   "), "prompt"),
+        ({k: v for k, v in code_task().items() if k != "branch"}, "branch"),
+        (code_task(branch="main"), "branch"),
+        (code_task(branch="m3/../main"), "branch"),
         (code_task(prompt="x" * (MAX_PROMPT_CHARACTERS + 1)), "prompt"),
         (code_task(time_limit_minutes="an hour"), "time_limit_minutes"),
         (code_task(repository=["acme/web"]), "repository"),
         (code_task(priority=1), "priority"),
     ],
-    ids=["no description", "a blank description", "too long", "not minutes", "a list", "unknown"],
+    ids=[
+        "no description",
+        "a blank description",
+        "no branch",
+        "a branch of people",
+        "a branch git refuses",
+        "too long",
+        "not minutes",
+        "a list",
+        "unknown",
+    ],
 )
 async def test_a_body_that_is_not_a_code_task_names_its_field(
     console: httpx.AsyncClient, fake_neorc: FakeNeorc, body: dict[str, object], field: str

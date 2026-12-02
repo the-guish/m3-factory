@@ -1,5 +1,6 @@
 """m3-core: the models, the ports and the adapter loader that the components share."""
 
+from m3_core.branches import TASK_BRANCH_PREFIX, TaskBranch, task_branch
 from m3_core.errors import (
     AccessError,
     AdapterNotFoundError,
@@ -20,6 +21,7 @@ from m3_core.runners import RunFunction, runner
 __all__ = [
     "DEADLINE_ERROR",
     "LEASE_SECONDS",
+    "TASK_BRANCH_PREFIX",
     "AccessError",
     "AdapterNotFoundError",
     "Lease",
@@ -30,8 +32,10 @@ __all__ = [
     "SecretSource",
     "Task",
     "TaskApi",
+    "TaskBranch",
     "TaskNotFoundError",
     "TaskSource",
     "TaskStateError",
     "runner",
+    "task_branch",
 ]

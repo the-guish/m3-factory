@@ -53,7 +53,15 @@ def test_a_person_starts_a_code_task_and_the_worker_runs_it(page: Page) -> None:
     page.get_by_role("link", name="+ Code Task").click()
     page.get_by_label("Repository").select_option("example/web")
     page.get_by_label("Starting branch").select_option("release/1.x")
-    page.get_by_label("Task description").fill("Add a health endpoint at /healthz, with a test.")
+    description = page.get_by_label("Task description")
+    description.fill("Add a health endpoint.")
+    # The form proposes a branch from the description, and follows it. A person's own name for
+    # the branch stays when the description changes.
+    branch = page.get_by_label("Task branch")
+    expect(branch).to_have_value(re.compile(r"^m3/add-a-health-endpoint-[0-9a-f]{4}$"))
+    branch.fill("m3/healthz")
+    description.fill("Add a health endpoint at /healthz, with a test.")
+    expect(branch).to_have_value("m3/healthz")
     page.get_by_label("Agent").select_option("nvidia.fabric.claude")
     page.get_by_label("Model").select_option(label="Claude Sonnet 5.5")
     page.get_by_label("Reasoning effort").select_option("high")
@@ -66,7 +74,7 @@ def test_a_person_starts_a_code_task_and_the_worker_runs_it(page: Page) -> None:
     expect(started).to_be_visible()
     run_id = started.get_attribute("data-run-id") or ""
     assert RUN_ID.match(run_id), run_id
-    expect(started).to_contain_text(f"m3/task-{run_id}")
+    expect(started).to_contain_text("m3/healthz")
     link = page.get_by_role("link", name="Open the run in neorc")
     expect(link).to_have_attribute("href", re.compile(f"/ui/#/runs/{run_id}$"))
     assert errors == []

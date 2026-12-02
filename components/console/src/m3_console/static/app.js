@@ -676,6 +676,11 @@ function codeTaskForm(config, lists, from) {
             placeholder="What should the agent change, and how will it know the change works?">${esc(from?.prompt ?? "")}</textarea>
           <span class="hint" id="ct-prompt-hint">The agent reads it as its task, and commits its work on the task's branch.</span>
         </div>
+        <div class="field">
+          <label for="ct-task-branch">Task branch</label>
+          <input type="text" id="ct-task-branch" name="branch" class="mono" autocomplete="off" spellcheck="false" aria-describedby="ct-task-branch-hint">
+          <span class="hint" id="ct-task-branch-hint">Under m3/. The worker pushes the agent's work there by force, and opens its draft from it. It follows the description until you change it.</span>
+        </div>
         <div class="row2">
           <div class="field">
             <label for="ct-agent">Agent</label>
@@ -737,6 +742,16 @@ function codeTaskForm(config, lists, from) {
       (e) => { err.textContent = `The branches of ${name}: ${e.message}`; }
     );
   };
+  // The task's branch: m3/, a few words of the description, and a suffix of this form's own, so
+  // two tasks of one description take two branches. A person's own name for it stays.
+  const suffix = Array.from(crypto.getRandomValues(new Uint8Array(2)), (b) => b.toString(16).padStart(2, "0")).join("");
+  let branchEdited = false;
+  const proposeBranch = () => {
+    if (branchEdited) return;
+    const words = el.prompt.value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean);
+    const slug = words.slice(0, 5).join("-").slice(0, 40).replace(/-+$/, "");
+    el.branch.value = `m3/${slug || "task"}-${suffix}`;
+  };
   const fillAgent = () => {
     const a = agent();
     el.model.innerHTML = options(a?.models ?? [], (m, i) => String(i), modelLabel, "0");
@@ -751,6 +766,7 @@ function codeTaskForm(config, lists, from) {
     return {
       repository: el.repository.value,
       base_branch: el.base_branch.value,
+      branch: el.branch.value.trim(),
       prompt: el.prompt.value.trim(),
       harness: el.harness.value,
       model_provider: model?.provider ?? "",
@@ -768,7 +784,10 @@ function codeTaskForm(config, lists, from) {
 
   fillBranches(from?.baseBranch);
   fillAgent();
+  proposeBranch();
   show();
+  el.prompt.addEventListener("input", proposeBranch);
+  el.branch.addEventListener("input", () => { branchEdited = el.branch.value.trim() !== ""; if (!branchEdited) proposeBranch(); });
   el.repository.onchange = () => { fillBranches(el.base_branch.value); show(); };
   el.harness.onchange = () => { fillAgent(); show(); };
   form.addEventListener("input", show);
@@ -784,6 +803,13 @@ function codeTaskForm(config, lists, from) {
       return;
     }
     el.prompt.setAttribute("aria-invalid", "false");
+    if (!/^m3\/[A-Za-z0-9_]/.test(sent.branch)) {
+      err.textContent = "Name the task's branch under m3/, such as m3/fix-login.";
+      el.branch.setAttribute("aria-invalid", "true");
+      el.branch.focus();
+      return;
+    }
+    el.branch.setAttribute("aria-invalid", "false");
     err.textContent = "";
     const start = view.querySelector("#ct-start");
     start.disabled = true;
