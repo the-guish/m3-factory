@@ -1,17 +1,16 @@
 """examples/extensions: the pack multi-review, in neorc's cluster: its flows multi_review, and
 review_with_report, which calls it as a sub-flow and waits for a person to acknowledge the report.
 
-neorc's cluster runs in this process, with one code location that holds the executables of
-multi-review-functions and m3-factory's handlers, which the code worker runs. The pack's runners
-ask the deployment's stand-in agent, as the example's Compose project does without a gateway.
+neorc's cluster runs in this process, with one code location that holds every pack's functions,
+which the functions worker runs, and m3-factory's handlers, which the code worker runs. The pack's
+runners ask the deployment's stand-in agent, as the example's Compose project does without a
+gateway.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
-import shutil
-import subprocess
 import sys
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -30,7 +29,6 @@ ROOT = Path(__file__).parents[1]
 EXAMPLE = ROOT / "examples" / "extensions"
 PACKS = EXAMPLE / "packs"
 PACK = PACKS / "multi-review"
-EXECUTABLES = PACK / "workers" / "multi-review-functions" / "executables"
 CODE_WORKER = EXAMPLE / "code-worker"
 DEADLINE: JsonValue = {"$datetime": datetime(2100, 1, 1, tzinfo=UTC).isoformat()}
 PULL_REQUEST = "https://github.com/example/web/pull/7"
@@ -38,6 +36,8 @@ ACKNOWLEDGEMENTS = "review-ack"
 
 sys.path.insert(0, str(PACK / "runners"))
 from multi_review import Consolidation, majority, problems_of  # noqa: E402
+from multi_review_functions import plan  # noqa: E402
+from packs_testing import code_location, forget_modules  # noqa: E402
 
 
 def _image_env() -> dict[str, str]:
@@ -62,24 +62,20 @@ THREE = (("haiku", "medium"), ("sonnet", "medium"), ("opus", "medium"))
 
 @pytest.fixture
 async def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[LocalCluster]:
-    code = tmp_path / "neorc-code"
-    shutil.copytree(ROOT / "components" / "worker-neorc" / "neorc-code", code)
-    shutil.copytree(EXECUTABLES, code / "executables")
+    code = code_location(tmp_path)
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.syspath_prepend(str(CODE_WORKER / "runners"))
     monkeypatch.setenv("M3_RUNNERS", _image_env()["M3_RUNNERS"])
     monkeypatch.setenv("M3_RUNNER_PACKS", str(PACKS))
     monkeypatch.setenv("M3_RUNNER", "receipt")
     monkeypatch.setenv("MULTI_REVIEW_AGENT", "stand-in-agent")
-    # neorc imports the handler's module once a process: each test's code location is new.
-    monkeypatch.delitem(sys.modules, "m3_tasks", raising=False)
     async with LocalCluster(code_location=code, poll_timeout=0.5) as cluster:
         await cluster.upload(ROOT / "components" / "worker-neorc" / "flows")
         await cluster.upload(PACK / "flows")
         await cluster.start()
         yield cluster
     await close_runner()
-    sys.modules.pop("m3_tasks", None)
+    forget_modules()
 
 
 async def test_three_reviewers_and_one_consolidation_grade_by_majority(
@@ -167,15 +163,9 @@ async def test_a_reviewer_off_the_lists_fails_the_plan(cluster: LocalCluster) ->
 
 
 def test_plan_keys_the_reviewers_by_row_with_the_instructions() -> None:
-    given = {
-        "reviewers": json.dumps([dict(model=m, effort=e) for m, e in THREE]),
-        "instructions": " ",
-    }
-    done = subprocess.run(
-        [EXECUTABLES / "plan"], input=json.dumps(given), capture_output=True, text=True, check=True
-    )
+    reviewers = json.dumps([dict(model=m, effort=e) for m, e in THREE])
 
-    briefs = [json.loads(brief) for brief in json.loads(done.stdout)]
+    briefs = [json.loads(brief) for brief in plan(reviewers, " ")]
     assert briefs == [
         {"key": "reviewer-1", "model": "haiku", "effort": "medium", "instructions": ""},
         {"key": "reviewer-2", "model": "sonnet", "effort": "medium", "instructions": ""},
@@ -192,15 +182,8 @@ def test_plan_keys_the_reviewers_by_row_with_the_instructions() -> None:
     ],
 )
 def test_plan_refuses_rows_off_the_lists(rows: list[dict[str, str]], error: str) -> None:
-    done = subprocess.run(
-        [EXECUTABLES / "plan"],
-        input=json.dumps({"reviewers": json.dumps(rows), "instructions": ""}),
-        capture_output=True,
-        text=True,
-    )
-
-    assert done.returncode == 1
-    assert error in done.stderr
+    with pytest.raises(ValueError, match=error):
+        plan(json.dumps(rows), "")
 
 
 def test_a_tie_goes_to_the_more_severe() -> None:

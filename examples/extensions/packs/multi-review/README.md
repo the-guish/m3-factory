@@ -3,12 +3,14 @@
 Several agents review one pull request in parallel. Then one more agent merges their findings
 into one list, and grades each merged finding by the reviewers' majority vote.
 
-The pack has two flows, two ways to use the same review:
+The pack has two flows, two ways to use the same review, and a flow that fixes a pull request's
+CI:
 
 | flow | what |
 |---|---|
 | `multi_review` | the review itself. It has no screen: other flows call it as a sub-flow |
 | `review_with_report` | `multi_review` as a sub-flow, then a task for a person to acknowledge the report, on neorc's external queue `review-ack`. The screen "Review with report" starts it |
+| `ci_fix` | waits for CI on a pull request, has a code agent fix what fails, and loops until CI passes. Each round is a run of the sub-flow `ci_fix_round`. neorc's UI starts it |
 
 ## The form
 
@@ -49,7 +51,8 @@ plan ──► review (fan-out, one per row) ──► collect ──► consoli
    the code worker.
 5. **report**: the merged findings in Markdown, beside the structured output: the run's output.
 
-`plan`, `collect` and `report` are executables of the pack's worker, `multi-review-functions`.
+`plan`, `collect` and `report` are Python functions of the pack's `functions/`
+(`multi_review_functions.py`), which the functions worker runs on the queue `m3-functions`.
 `review` and `consolidate` run m3-factory's `m3_tasks:review_task` on the code worker's queue,
 `m3-code`, with the pack's runners `multi-review` and `multi-review-consolidate`.
 
@@ -155,6 +158,127 @@ reports that nobody has acknowledged yet. The run's output is the report.
   or check it against the person signed in.
 - The wait has no deadline.
 
+## The flow, `ci_fix`
+
+`ci_fix` takes a pull request's CI to green. It waits for CI on the pull request's head. When CI
+fails, a code agent fixes the failures on the pull request's own branch, and the flow waits for
+CI on the fix. It loops until CI passes.
+
+| input | what |
+|---|---|
+| `pull_request` | its link, such as `https://github.com/owner/name/pull/7` |
+| `agent` | `claude`, Claude Code on Opus 5.5; or `codex`, Codex on `gpt-5` |
+| `effort` | `low`, `medium`, `high`, `xhigh` or `max` for `claude`; `low`, `medium` or `high` for `codex` |
+
+The run has no deadline. A round waits as long as CI runs, and each fix's agent works for
+`MULTI_REVIEW_CI_FIX_MINUTES`, 60 by default.
+
+```
+ci_fix:        round (the sub-flow ci_fix_round, in a loop) ──► ci_report
+ci_fix_round:  ci_plan ──► ci ──► ci_verdict ──► fix (switch) ──► ci_round
+                                                  failed: fix_brief ──► fix_deadline ──► fix_ci ──► fix_pushed ──► fix_checked
+                                                  passed: nothing
+```
+
+1. **ci_plan**: checks the inputs.
+2. **ci**: waits until every check of the pull request's head has ended: its check runs and
+   its commit statuses. It reads them every 30 seconds, and starts again on a new head. It
+   answers `passed` or `failed`, with each failed check's summary, annotations and the end of its
+   job's log.
+3. **ci_verdict**: `passed` or `failed`, the case of the switch.
+4. **fix**, on `failed`:
+   - **fix_brief** puts the failures in a brief, one string of JSON.
+   - **fix_deadline** gives the fix its time limit, `MULTI_REVIEW_CI_FIX_MINUTES` from then. The
+     code worker ends each code task at a deadline, so the fix alone has one.
+   - **fix_ci** runs the pack's runner `multi-review-ci-fix` on the code worker. The runner
+     turns the brief into a code task whose base and branch are both the pull request's branch.
+     The agent commits the fix there, and the code worker pushes the branch.
+   - **fix_pushed** waits until the pull request's head holds the fix, 5 minutes at most.
+   - **fix_checked** waits for CI on the fix, as `ci` does.
+5. **ci_round**: the round, the sub-flow's output. Its state is CI's on the fix, when there is
+   one.
+
+The loop ends once a round's CI passes. **ci_report** writes the rounds in Markdown, the run's
+output.
+
+- **The checks of DCO sign-offs and of signatures are skipped.** The agent's commits carry
+  neither, so those checks fail on every fix. A check is skipped by its name: `DCO`, a
+  sign-off, a signature, signed or verified commits (`SKIPPED` in
+  `functions/multi_review_ci.py`). The checks of
+  `.github/workflows/commits.yml`, `DCO sign-off and no AI` and `verified signatures`, are two.
+- **A pull request on a branch under `m3/`, in its own repository.** The code worker pushes a
+  task's branch alone, and a task's branch is under `m3/`: m3-factory never pushes over a
+  person's branch. So `ci_fix` takes the pull requests of m3-factory's code tasks. A pull
+  request from a fork, or on another branch, fails the run at its first round.
+- **The code worker pushes by force**, as for any code task. A commit that a person pushes to the
+  branch while the agent works is lost.
+- **Five fixes at most.** CI that still fails after the fifth fails the run, with the checks
+  that fail. Each fix gets its CI: no fix is left unchecked.
+- **A fix with no commit fails the run.** The agent found nothing to change, so another round
+  would find the same failures.
+- **A head with no check fails the round** after 10 minutes, as a CI that never started. The
+  skipped checks count for nothing there.
+- **A check that never ends holds the run.** The run has no deadline, so neorc's UI cancels
+  such a run.
+- **A round of a head whose CI has ended reads it at once.** So the next round of a failed fix
+  starts with the fix's CI.
+- **The token** is the functions worker's, which every pack's functions share:
+  `M3_GITHUB_TOKEN_FILE`, read by `m3_worker_basic.github` (docs/architecture/extensions.md,
+  "The functions worker"). `ci_fix` reads the pull request, its checks, its statuses and its
+  jobs' logs: a fine-grained token takes `pull_requests: read`, `checks: read`,
+  `statuses: read` and `actions: read`. The code worker pushes with its own credentials, as for
+  any code task. `agent.yaml` hands `.env`'s `GITHUB_TOKEN` to the worker, as a file.
+- **The functions worker runs 50 tasks at once**: a round waits as long as CI runs, and holds
+  one place of the worker meanwhile. Every pack's functions share those places, and see the
+  token too: the worker runs them in one process.
+- **GitHub's rate limit.** A round reads 3 times every 30 seconds, some 360 requests an hour,
+  so a token of 5,000 an hour serves about 13 rounds that wait at once.
+  `MULTI_REVIEW_CI_POLL_SECONDS` spaces the reads.
+- `MULTI_REVIEW_AGENT` names the agent of the fixes too. The stand-in agent answers no code
+  task, so a fix takes the real agent: `agent.yaml`, with the harness of the chosen agent in the
+  worker's settings.
+
+| variable of the functions worker | default | what |
+|---|---|---|
+| `M3_GITHUB_TOKEN_FILE`, or `M3_GITHUB_TOKEN` | none | the worker's GitHub token, every pack's |
+| `M3_GITHUB_API_URL` | `https://api.github.com` | GitHub's API, every pack's |
+| `MULTI_REVIEW_CI_POLL_SECONDS` | `30` | the time between two reads of the checks |
+| `MULTI_REVIEW_CI_QUIET_SECONDS` | `600` | how long a head may show no check before its round fails |
+| `MULTI_REVIEW_CI_FIX_MINUTES` | `60` | how long a fix's agent works |
+
+The fix's agent reads the code task's own instructions, then the failures:
+
+> CI fails on the pull request ...: its title. Its branch, `m3/...`, is checked out at its head.
+> Fix the code so that the failed checks below pass. ... Do not skip, disable or delete a test,
+> and do not weaken the CI's workflows, to make a check pass. ... Commit the fix on the branch.
+> The worker pushes it to the pull request.
+
+`ci_fix`'s output:
+
+```json
+{
+  "pull_request": "https://github.com/owner/name/pull/7",
+  "state": "passed",
+  "head": "<the commit where CI passed>",
+  "rounds": [
+    {
+      "state": "passed",
+      "head": "...",
+      "ci": {"head": "...", "state": "failed", "checks": ["..."], "skipped": ["DCO"]},
+      "fix": {"before": "...", "after": "...", "fixed": ["tests"], "summary": "...",
+              "usage": {}, "ci": {"head": "...", "state": "passed", "checks": ["..."]}},
+      "failed": []
+    }
+  ],
+  "report": "## CI fix of ...\n..."
+}
+```
+
+`fix` is `null` in a round whose CI passed without one.
+
+Start a run in neorc's UI, on the flow's page, as `ada` in `examples/extensions`. The console
+has no screen for it yet.
+
 ## The run's output
 
 `report` returns `multi_review`'s output, which is also `review_with_report`'s:
@@ -187,13 +311,22 @@ where the report comes once the reviewers end. The run's output is read in neorc
 |---|---|
 | `flows/multi_review.yaml` | the review, called as a sub-flow |
 | `flows/review_with_report.yaml` | the review, then a person's acknowledgement |
-| `flows/queues.toml` | the worker queue `multi-review-functions`, and the external queue `review-ack` |
-| `runners/` | `multi-review` and `multi-review-consolidate`, which `runners.toml` lists |
-| `workers/multi-review-functions/` | the worker of `plan`, `collect` and `report`, `FROM m3-worker-basic` |
+| `flows/ci_fix.yaml`, `flows/ci_fix_round.yaml` | CI fixed until it passes, and one round of it |
+| `flows/queues.toml` | the worker queue `m3-functions`, of every pack's functions, and the external queue `review-ack` |
+| `runners/` | `multi-review`, `multi-review-consolidate` and `multi-review-ci-fix`, which `runners.toml` lists |
+| `functions/` | `multi_review_functions.py`, with `plan`, `collect` and `report`; and `multi_review_ci.py`, with `ci_fix`'s CI reads. The functions worker runs them |
 | `ui/` | the screen "Review with report", which starts `review_with_report`; and "Acknowledge a review", off the menu, which completes the task `acknowledge` |
 
 ## Why it is built this way
 
+- **A round is a sub-flow.** Inside a loop, a step reads another step of the loop as a list of
+  the rounds so far, and a handler of the code worker takes a string. Inside the sub-flow, each
+  step reads this round's value alone.
+- **A round fixes, then checks.** A sub-flow takes no `neorc.loop_count`, so a round does not
+  know whether it is the last. A round that waits for CI on its own fix leaves no fix unchecked,
+  and the loop's exit condition, which knows the count, ends the run after the fifth.
+- **The pack's tasks are Python functions**: `ci_fix`'s CI reads share a client of GitHub's
+  API, and wait with `asyncio`. They take `httpx` from neorc's worker.
 - **The briefs.** A flow's inputs are strings, numbers, booleans and datetimes: no lists. A
   fan-out needs a list, so `plan` makes it from the rows, which the form sends as JSON in one
   string.

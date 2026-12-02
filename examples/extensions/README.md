@@ -14,10 +14,10 @@ effort, when it does not. The run ends with a report of the findings, in Markdow
 |---|---|
 | `code-worker/` | the deployment's own code worker, `FROM m3-worker-neorc`, for every pack and every instance: here, it adds `stand-in-agent`, a runner that answers in a question's schema without a gateway |
 | `packs/sec-triage/runners/` | sec-triage's runners, `sec-triage`, `sec-review` and `sec-review-deep`, which ask the agent one question in a JSON Schema and run no tests; `runners.toml` lists them |
-| `packs/sec-triage/workers/sec-triage-functions/` | a worker without an agent, `FROM m3-worker-basic`: `pick-reviewer` turns the triage into the reviewer's runner, and `report` writes the report |
+| `packs/sec-triage/functions/` | sec-triage's Python tasks, for the functions worker: `pick_reviewer` turns the triage into the reviewer's runner, and `report` writes the report |
 | `packs/sec-triage/flows/` | `sec_triage`: triage, pick_reviewer, review and report; and `queues.toml` |
 | `packs/sec-triage/ui/` | the screen "Security triage", which takes a pull request's link |
-| `packs/multi-review/` | several reviewers of a pull request in parallel, and their findings merged by majority vote; `review_with_report` then waits for a person to acknowledge the report, on an external queue: its [README](packs/multi-review/README.md) |
+| `packs/multi-review/` | several reviewers of a pull request in parallel, and their findings merged by majority vote; `review_with_report` then waits for a person to acknowledge the report, on an external queue; `ci_fix` has a code agent fix a pull request's CI until it passes: its [README](packs/multi-review/README.md) |
 | `agent.yaml`, `openshell/`, `make-sandbox.sh` | the real agent: Claude Code in an OpenShell sandbox |
 | `neorc/` | neorc's image for this host, and its manager's settings |
 | `test.env` | the fixed secrets of the tests |
@@ -113,13 +113,18 @@ Only OpenShell's gateway holds the tokens. The worker and the agent hold placeho
 
 ## The builds
 
-`build.sh` builds m3-factory's base images, the local neorc of `neorc/Dockerfile`, the code worker,
-the console with every pack's `ui/`, and then each worker of the packs with the worker's own
-`build.sh`. The code worker is two builds: the deployment's own, with `code-worker/build.sh`,
-and then every pack's `runners/` on top of it, with m3-factory's
-`components/worker-neorc/extensions/Dockerfile`. A worker's
-`build.sh` tags the image that `IMAGE` names: `m3-ext-<queue>`, with `M3_IMAGE_PREFIX` before it
-and `M3_IMAGE_TAG` after.
+`build.sh` builds m3-factory's base images, the local neorc of `neorc/Dockerfile`, and one image
+of each kind from every pack's folder of that kind. It prints the folders each image took.
+
+| image | from every pack's | with m3-factory's |
+|---|---|---|
+| `m3-code-worker` | `runners/` | `components/worker-neorc/extensions/Dockerfile`, on the deployment's own of `code-worker/build.sh` |
+| `m3-functions-worker` | `functions/` | `components/worker-basic/extensions/Dockerfile`, on `m3-worker-basic` |
+| `m3-console-extensions` | `ui/` | `components/console/Dockerfile` |
+
+A pack's own worker, for tasks in another language, has its folder in `workers/<queue>/`, whose
+`build.sh` tags the image that `IMAGE` names: `m3-ext-<queue>`. The example's packs have none.
+`M3_IMAGE_PREFIX` goes before each image's name, and `M3_IMAGE_TAG` after.
 
 A deployment builds the same images under its registry's names, and its own pipeline pushes the
 packs' images that `build.sh` lists last:
@@ -129,9 +134,9 @@ packs' images that `build.sh` lists last:
 ## A folder of your own
 
 Copy this folder, replace `packs/sec-triage/` with packs of your own, and set `M3_FACTORY_DIR` to
-your checkout of m3-factory. A pack holds all of its own: its runners, flows, screens and
-workers; `build.sh` loops over `packs/`. `code-worker/` holds what every pack shares. A pack's
-runners go in its `runners/`, which `runners.toml` lists. Each worker's folder
-names its queue, holds a `build.sh` adapted from the samples, and the pack's `flows/queues.toml`
-declares the queue. A new worker takes its service in `compose.yaml`, its caller in
-`neorc/oneberth.toml`, its role in `neorc/roles.toml` and its secret in `test.env`.
+your checkout of m3-factory. A pack holds all of its own: its runners, functions, flows and
+screens; `build.sh` gathers them from `packs/`. `code-worker/` holds what every pack shares. A
+pack's runners go in its `runners/`, which `runners.toml` lists. Its Python tasks go in its
+`functions/`, as modules named after the pack, and its flows name them `module:function` on the
+queue `m3-functions`, which its `flows/queues.toml` declares. A new pack needs no change to
+`compose.yaml` or to `neorc/`.

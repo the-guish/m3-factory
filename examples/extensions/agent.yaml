@@ -11,9 +11,12 @@
 #     CLAUDE_CODE_OAUTH_TOKEN=...   a Claude subscription, from `claude setup-token`
 #     CURSOR_API_KEY=...            optional: a Cursor API key, from Cursor's dashboard
 #
-# No sandbox holds them. openshell-setup gives the two tokens to the gateway as providers, and the
-# sandbox holds placeholders. The gateway swaps a placeholder for its token on the way to GitHub
-# or Anthropic alone: the agent and the worker never see a token.
+# Among the agent's parts, only the gateway holds the two tokens. openshell-setup gives each to the
+# gateway as a provider, and the sandbox holds placeholders. The gateway swaps a placeholder for
+# its token on the way to GitHub or Anthropic alone: the agent and the code worker never see a
+# token. Two readers of GitHub hold GITHUB_TOKEN itself: the console, which lists the
+# repositories, and the functions worker, whose packs' functions read GitHub, such as
+# multi-review's ci_fix.
 #
 # With CURSOR_API_KEY, the same worker and sandbox run Cursor's CLI too, on Fabric's adapter
 # m3.cursor (components/fabric-cursor/). cursor-token-keeper alone holds the key. It trades the key
@@ -44,6 +47,14 @@ services:
     environment:
       # "+ Code Task" lists the repositories that the token pushes to, in place of catalog.toml's.
       M3_FACTORY_CONSOLE_GITHUB_TOKEN: ${GITHUB_TOKEN:?pass --env-file .env, with GITHUB_TOKEN}
+
+  # Every pack's functions read GitHub with the token, through m3_worker_basic.github: such as
+  # multi-review's ci_fix, which reads a pull request's checks, statuses and jobs' logs.
+  functions-worker:
+    environment:
+      M3_GITHUB_TOKEN_FILE: /run/secrets/github-token
+    secrets:
+      - github-token
 
   # The gateway's keys, made once in its volume: they sign the token of each sandbox.
   openshell-keys:
@@ -116,6 +127,11 @@ services:
       test: ["CMD", "test", "-f", "/tmp/m3-cursor-ready"]
       interval: 2s
       retries: 30
+
+# The token of .env, as a file of the functions worker.
+secrets:
+  github-token:
+    environment: GITHUB_TOKEN
 
 volumes:
   openshell:
