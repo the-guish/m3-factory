@@ -9,6 +9,7 @@
 # - any other is reviewed by sec-review, on Opus;
 # - three reviewers review a pull request in parallel, and their findings merge into groups,
 #   graded by majority vote; the report then waits on an external queue until it is acknowledged;
+# - the one code worker runs the three reviews at once: their tasks overlap;
 # - the run's output is the report, which the pack's worker wrote;
 # - a run that the caller starts for a person is that person's at neorc, and in My Runs;
 # - My Queue lists the report that waits on review-ack, on multi-review's screen ack, and the
@@ -43,6 +44,8 @@ export M3_NEORC_PORT="${M3_NEORC_PORT:-38420}"
 export M3_CONSOLE_PORT="${M3_CONSOLE_PORT:-38081}"
 export M3_KEYCLOAK_PORT="${M3_KEYCLOAK_PORT:-38080}"
 export M3_SHELL_PORT="${M3_SHELL_PORT:-38000}"
+# Each stand-in reviewer takes 2 seconds, so the journey sees whether the reviews overlap.
+export STAND_IN_REVIEW_SECONDS=2
 console="http://127.0.0.1:$M3_CONSOLE_PORT"
 manager="http://127.0.0.1:$M3_NEORC_PORT"
 extensions="$root/examples/extensions"
@@ -155,6 +158,28 @@ complete() {
         --header "Authorization: Bearer $caller" --header "Oneberth-User: ada-of-the-journey" \
         --header 'Content-Type: application/json' \
         --output /dev/null --write-out '%{http_code}' --data "{\"result\": $2}"
+}
+
+# Fails unless the reviews of the sub-flow multi_review of the run overlap: the code worker
+# started every review before it finished any.
+reviews_overlap() {
+    runs=$(curl --silent --show-error --fail --max-time 30 "$manager/neorc/runs/$1/sub-runs" \
+        --header "Authorization: Bearer $scheduler") || return 1
+    ids=$(printf '%s' "$runs" | python3 -I -c 'import json, sys
+runs = json.load(sys.stdin)["runs"]
+print(*(r["id"] for r in runs if r["flow"] == "multi_review"), sep="\n")') || return 1
+    for review in $ids; do
+        tasks=$(curl --silent --show-error --fail --max-time 30 "$manager/neorc/runs/$review/tasks" \
+            --header "Authorization: Bearer $scheduler") || return 1
+        printf '%s' "$tasks" | python3 -I -c 'import json, sys
+tasks = json.load(sys.stdin)["tasks"]
+reviews = [t for t in tasks if t["address"]["step"] == "review" and t["finished_at"]]
+assert len(reviews) == 3, [(t["address"], t["status"]) for t in tasks]
+last_start = max(t["started_at"] for t in reviews)
+first_end = min(t["finished_at"] for t in reviews)
+assert last_start < first_end, [(t["started_at"], t["finished_at"]) for t in reviews]
+print(last_start, first_end)' || return 1
+    done
 }
 
 # The error of the run's one task.
@@ -325,6 +350,9 @@ for expected in '"status":"succeeded"' '"reviewer-3":{"model":"opus","effort":"m
 done
 printf 'the run %s succeeded: 3 reviews, G1 a blocker by majority, consolidated by opus; %s, then %s acknowledged it\n' \
     "$run" "My Queue listed it with the screen ack, and the console for a person" "$task"
+overlap=$(reviews_overlap "$run") || fail "the reviews of the run $run did not run at once, or neorc did not list them"
+[ -n "$overlap" ] || fail "neorc holds no multi_review run under the run $run"
+printf 'the 3 reviews ran at once: the last started at %s, before the first ended at %s\n' $overlap
 
 step "a runner the code worker does not offer fails the task"
 run=$(started sec_triage "$(triage https://github.com/example/web/pull/7 os:system)")

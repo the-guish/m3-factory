@@ -12,11 +12,16 @@ sec-triage's schemas and multi-review's.
 
 SEC_TRIAGE_AGENT=fabric-openshell and MULTI_REVIEW_AGENT=fabric-openshell ask the real agent
 instead.
+
+STAND_IN_REVIEW_SECONDS makes each multi-review reviewer take that long, 0 by default: the tests
+see then whether the reviews overlap.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
 import re
 from collections import Counter
 from datetime import datetime
@@ -35,6 +40,7 @@ class StandInAgent(Runner):
         properties = set(schema.get("properties", {}))
         if properties == {"summary", "findings"}:
             model = str((inputs.get("model") or {}).get("model", ""))
+            await asyncio.sleep(float(os.environ.get("STAND_IN_REVIEW_SECONDS") or 0))
             return Outcome(result={"response": _review(model), "usage": None})
         if properties == {"findings"}:
             reviews = _reviews_in(str(inputs.get("prompt", "")))

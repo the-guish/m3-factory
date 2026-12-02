@@ -75,7 +75,7 @@ async def code_task(run_id, repository, base_branch, prompt, harness,
   first task, and keeps it: the runner keeps the worker's sandbox between two tasks.
 - A handler may name a runner of its own instead ("A runner of your own", below). The process then
   keeps one runner per name.
-- neorc's worker runs one task at a time. A worker that runs more starts more processes.
+- neorc's worker runs up to `M3_FACTORY_WORKER_MAX_CONCURRENCY` tasks at once, 1 by default.
 
 `components/worker-neorc/README.md` holds the worker's settings.
 
