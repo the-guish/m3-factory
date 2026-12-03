@@ -43,6 +43,7 @@ permissions = [
     "neorc/runs:read",
     "neorc/queues:read",
     "neorc/queues/review-ack:respond",
+    "neorc/queues/review-triage:respond",
 ]
 applications = ["m3-console"]
 

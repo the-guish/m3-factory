@@ -137,7 +137,10 @@ waiting_acknowledgement() {
             --header "Authorization: Bearer $caller" |
             python3 -I -c 'import json, sys
 listed = json.load(sys.stdin)
-assert listed["queues"] == [{"name": "review-ack", "declared": True}], listed["queues"]
+assert listed["queues"] == [
+    {"name": "review-ack", "declared": True},
+    {"name": "review-triage", "declared": True},
+], listed["queues"]
 for t in listed["tasks"]:
     if t["run_id"] == sys.argv[1]:
         assert t["screen_url"] == "#/x/multi-review/ack?task=" + t["id"], t

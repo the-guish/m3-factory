@@ -1,0 +1,112 @@
+# A task, from its description to a pull request that a person calls ready.
+#
+# 1. prepare: checks the inputs, and creates the person's branch from main when GitHub has none.
+#    work_branch names the agent's branch, m3/<branch>, and start_from where the agent starts:
+#    the person's branch, or the agent's own branch while its pull request is open.
+# 2. implement: a code task, as the console's "+ Code Task" starts one. The agent commits on its
+#    branch, and the code worker pushes it and opens its draft pull request into the person's
+#    branch. pull_request is that pull request's link.
+# 3. rounds, the person's loop, of the sub-flow full_cycle_code_review_round, of this pack. A
+#    round fixes CI, runs the quick review and the deep review with their fixes, and ends with a
+#    person's triage: Ready, or Rework. The loop ends at Ready.
+# 4. report: every round, in Markdown: the run's output.
+#
+# After Ready the person squashes the pull request into their branch, and opens a pull request
+# from it to main: an agent's commits carry no sign-off and no verified signature. The flow
+# merges nothing.
+#
+# docs/full_cycle_code_review.md draws the flow and its sub-flows.
+name: full_cycle_code_review
+version: 1.0.0
+
+inputs:
+  # The task's description, as the agent reads it.
+  task: string
+  # The person's branch, such as feature/health-check: the work starts from it, and the draft
+  # pull request goes into it.
+  branch: string
+  # The repository on GitHub, as owner/name. The code worker keeps a clone of it.
+  repository: string
+
+output: tasks.report
+
+steps:
+  prepare:
+    queue: m3-functions
+    handler: multi_review_full_cycle:prepare
+    params:
+      repository: inputs.repository
+      branch: inputs.branch
+      task: inputs.task
+
+  # A reference names a whole result: each string of the code task has a task of its own.
+  work_branch:
+    queue: m3-functions
+    handler: multi_review_full_cycle:work_branch
+    params:
+      prepared: tasks.prepare
+
+  start_from:
+    queue: m3-functions
+    handler: multi_review_full_cycle:start_from
+    params:
+      prepared: tasks.prepare
+
+  implement_deadline:
+    queue: m3-functions
+    handler: multi_review_full_cycle:implement_deadline
+    params:
+      task: inputs.task
+
+  # On the worker's default runner, M3_RUNNER, as m3_code_task without a runner. The agent is
+  # Claude Code on Opus 5.5, as the claude of ci_fix and of the fixes.
+  implement:
+    queue: m3-code
+    handler: m3_tasks:code_task
+    params:
+      run_id: neorc.flow_run_id
+      repository: inputs.repository
+      base_branch: tasks.start_from
+      branch: tasks.work_branch
+      prompt: inputs.task
+      deadline: tasks.implement_deadline
+    fixed_params:
+      harness: nvidia.fabric.claude
+      reasoning_effort: high
+      model_provider: anthropic
+      model: claude-opus-5-5
+
+  pull_request:
+    queue: m3-functions
+    handler: multi_review_full_cycle:pull_request
+    params:
+      prepared: tasks.prepare
+      implemented: tasks.implement
+
+  rounds:
+    loop:
+      # MAX_ROUNDS of multi_review_full_cycle.py.
+      max_cycles: 20
+      exit_condition: approved
+    steps:
+      # A sub-flow: inside it, each step reads this round's values alone.
+      round:
+        flow: full_cycle_code_review_round
+        params:
+          pull_request: tasks.pull_request
+          task: inputs.task
+
+      # Inside the loop: every round so far, this one last.
+      approved:
+        queue: m3-functions
+        handler: multi_review_full_cycle:approved
+        params:
+          rounds: flows.round
+          count: neorc.loop_count
+
+  # After the loop: every round, in order.
+  report:
+    queue: m3-functions
+    handler: multi_review_full_cycle:report
+    params:
+      rounds: flows.round

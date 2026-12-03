@@ -10,10 +10,13 @@ so every pack shares one token and one setting:
 The worker runs every pack's functions in one process, so each of them may use the token. A
 token grants what the packs need together, and no more: reading pull requests, checks, statuses
 and Actions' logs takes ``pull_requests: read``, ``checks: read``, ``statuses: read`` and
-``actions: read``.
+``actions: read``. A pack's function that writes takes more: multi-review's
+full_cycle_code_review creates a branch, with ``contents: write``, and writes a comment of a
+pull request, with ``pull_requests: write``.
 
     async with GitHub() as github:
         pull = await github.get("/repos/owner/name/pulls/7")
+        await github.post("/repos/owner/name/issues/7/comments", {"body": "..."})
 """
 
 from __future__ import annotations
@@ -32,7 +35,15 @@ DEFAULT_API_URL = "https://api.github.com"
 
 
 class GitHubError(RuntimeError):
-    """GitHub answered other than 200, or the worker holds no token. Its message says which."""
+    """GitHub refused a call, or the worker holds no token. Its message says which.
+
+    ``status`` is GitHub's answer, such as 404 for what GitHub does not hold, and ``None`` when
+    no call was made.
+    """
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 def github_token(environ: Mapping[str, str] = os.environ) -> str:
@@ -82,7 +93,8 @@ class GitHub:
         response = await self._client.get(path, params=params)
         if response.status_code != 200:
             raise GitHubError(
-                f"GitHub answered {response.status_code} on {path}: {response.text[:300]}"
+                f"GitHub answered {response.status_code} on {path}: {response.text[:300]}",
+                response.status_code,
             )
         return response.json()
 
@@ -90,5 +102,26 @@ class GitHub:
         """The text of ``GET path``, such as a job's log."""
         response = await self._client.get(path)
         if response.status_code != 200:
-            raise GitHubError(f"GitHub answered {response.status_code} on {path}")
+            raise GitHubError(
+                f"GitHub answered {response.status_code} on {path}", response.status_code
+            )
         return response.text
+
+    async def post(self, path: str, body: Mapping[str, Any]) -> Any:
+        """The JSON of ``POST path`` with ``body``, which makes something: a branch, a comment.
+        Raises ``GitHubError`` on an answer other than 200 and 201."""
+        return await self._write("POST", path, body)
+
+    async def patch(self, path: str, body: Mapping[str, Any]) -> Any:
+        """The JSON of ``PATCH path`` with ``body``, which changes something: a comment's text.
+        Raises ``GitHubError`` on an answer other than 200."""
+        return await self._write("PATCH", path, body)
+
+    async def _write(self, method: str, path: str, body: Mapping[str, Any]) -> Any:
+        response = await self._client.request(method, path, json=dict(body))
+        if response.status_code not in (200, 201):
+            raise GitHubError(
+                f"GitHub answered {response.status_code} on {method} {path}: {response.text[:300]}",
+                response.status_code,
+            )
+        return response.json()
