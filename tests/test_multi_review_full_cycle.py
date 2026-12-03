@@ -1,9 +1,10 @@
 """examples/extensions: the flow full_cycle_code_review of the pack multi-review, in neorc's
 cluster.
 
-The flow takes a task to a pull request that a person calls ready: a code agent implements it on
-m3/<branch>, ci_fix and two multi reviews run in nested loops with the fixes of what every
-reviewer found, and a person triages the rest. A stand-in for GitHub's API, in this process,
+The flow takes a task to a pull request that a person calls ready, in three nested loops. Every
+round of the innermost one starts with the code agent's work on m3/<branch>: the implementation,
+the fix of what every reviewer of a review found, or a person's rework. ci_fix and the multi
+reviews follow it, and a person triages the rest. A stand-in for GitHub's API, in this process,
 holds the branches, the pull request, its checks and its comments. One scripted agent stands in
 for every agent: the implementer, the reviewers, the consolidation and the fixes. The test
 answers the triage as a person would.
@@ -398,8 +399,8 @@ async def test_a_task_goes_through_ci_both_reviews_and_a_person_to_ready(
     assert implement["model"] == {"provider": "anthropic", "model": "claude-opus-5-5"}
     assert stand_in.pull == {"head": WORK, "base": BRANCH, "state": "open"}
 
-    # A fix sends the flow back to CI and the quick review. The deep review runs after a clean
-    # quick one alone, and the person's rework is the round's last step.
+    # The agent's work is first in its round, and CI and the quick review follow it. The deep
+    # review runs after a clean quick one alone, and the person's rework starts the next round.
     assert scripted.did == [
         "implement",
         "quick",  # finds one of all three
@@ -493,8 +494,30 @@ async def test_a_task_goes_through_ci_both_reviews_and_a_person_to_ready(
         ("rework", "clean"),
         ("ready", "clean"),
     ]
-    assert output["rounds"][0]["rework"]["pushed"] is True
-    assert output["rounds"][1]["rework"] is None
+    # Each round starts with the agent's work, and holds the work that the next one starts with.
+    assert output["rounds"][0]["work"] == {
+        "kind": "implement",
+        "pushed": True,
+        "summary": "The implement is done.",
+    }
+    assert output["rounds"][0]["next"]["kind"] == "rework"
+    assert [f["title"] for f in output["rounds"][0]["next"]["findings"]] == [
+        "No timeout on the probe"
+    ]
+    assert output["rounds"][1]["work"] == {
+        "kind": "rework",
+        "pushed": True,
+        "summary": "The rework is done.",
+    }
+    assert output["rounds"][1]["next"] is None
+    # The quick review reads each fix before the deep review does.
+    assert [
+        [(q["work"], q["state"]) for q in deep["quick"]] + [deep["state"]]
+        for deep in output["rounds"][0]["deep_rounds"]
+    ] == [
+        [("implement", "found"), ("review", "clean"), "found"],
+        [("review", "clean"), "clean"],
+    ]
     assert [f["title"] for f in output["deferred"]] == ["Probe is not documented"]
     assert output["not_done"] == []
     report = str(output["report"])
@@ -526,18 +549,18 @@ async def test_a_quick_loop_at_its_last_round_goes_to_the_person(
     )
 
     stuck, clean = briefs
-    # Five quick rounds, each with its fix, and no deep review.
-    assert scripted.did[:11] == ["implement", *["quick", "fix"] * 5]
+    # Five quick rounds, and no deep review. The last thing before the person is a review: the
+    # agent fixes nothing that no review reads.
+    assert scripted.did[:10] == ["implement", "quick", *["fix", "quick"] * 4]
     assert stuck["state"] == "stuck"
     assert [(f["title"], f["found"]) for f in stuck["findings"]] == [("Unbounded retry", "3/3")]
-    assert stuck["counts"] == {"deep_reviews": 0, "quick_reviews": 5, "fixes": 5}
-    assert stuck["summary"].startswith(
+    assert stuck["counts"] == {"deep_reviews": 0, "quick_reviews": 5, "fixes": 4}
+    assert stuck["summary"] == (
         "The quick review is stuck: its last round still found 1 finding of every reviewer. "
-        "The agent fixed them last, and no review read that fix. Decide on each. 5 quick reviews "
-        "and 0 deep reviews ran, with 5 fixes."
+        "Decide on each. 5 quick reviews and 0 deep reviews ran, with 4 fixes."
     )
     # Rework with nothing marked Fix reviews again as the branch stands: no agent.
-    assert scripted.did[11:] == ["quick", "deep"]
+    assert scripted.did[10:] == ["quick", "deep"]
     assert "- Unbounded retry (`app/health.py:10`): ignored." in scripted.questions[5]
     assert clean["state"] == "clean"
     assert clean["findings"] == []
@@ -545,7 +568,8 @@ async def test_a_quick_loop_at_its_last_round_goes_to_the_person(
         "The reviews are clean: no finding of every reviewer is left. No finding is left."
     )
     assert [r["verdict"] for r in output["rounds"]] == ["rework", "ready"]
-    assert output["rounds"][0]["rework"] is None
+    assert output["rounds"][0]["next"] == {"kind": "none", "pull_request": PULL_REQUEST}
+    assert output["rounds"][1]["work"] == {"kind": "none", "pushed": False, "summary": ""}
 
 
 async def test_a_deep_loop_at_its_last_round_goes_to_the_person(
@@ -557,17 +581,20 @@ async def test_a_deep_loop_at_its_last_round_goes_to_the_person(
 
     output, (brief,) = await ended(cluster, ([("defer", ""), ("fix", "")], "ready"))
 
-    assert scripted.did == ["implement", *["quick", "deep", "fix"] * 3]
+    # Three deep rounds, and the last thing before the person is the deep review.
+    assert scripted.did == ["implement", "quick", "deep", *["fix", "quick", "deep"] * 2]
     assert brief["state"] == "stuck"
+    assert brief["counts"] == {"deep_reviews": 3, "quick_reviews": 3, "fixes": 2}
     assert [(f["title"], f["found"]) for f in brief["findings"]] == [
         ("Race on the cache", "3/3"),
         ("Magic number", "1/3"),
     ]
     assert brief["summary"].startswith(
-        "The deep review is stuck: its last round still found 1 finding of every reviewer."
+        "The deep review is stuck: its last round still found 1 finding of every reviewer. "
+        "Decide on each."
     )
     # Ready ends the run as it stands: a finding still marked Fix is listed as not done.
-    assert output["rounds"][0]["rework"] is None
+    assert output["rounds"][0]["next"] is None
     assert [f["title"] for f in output["not_done"]] == ["Magic number"]
     assert "### Marked Fix, and not done\n\n- Magic number (`app/health.py:11`)" in output["report"]
 
@@ -583,9 +610,52 @@ async def test_a_fix_without_a_commit_is_stuck_at_once(
     # The same code would get the same findings: no second review.
     assert scripted.did == ["implement", "quick", "fix"]
     assert brief["state"] == "stuck"
+    assert [(f["title"], f["found"]) for f in brief["findings"]] == [("Unbounded retry", "3/3")]
+    assert brief["counts"] == {"deep_reviews": 0, "quick_reviews": 1, "fixes": 0}
     assert brief["summary"].startswith(
         "The quick review is stuck: the agent committed no fix for its 1 finding of every reviewer."
     )
+
+
+async def test_a_fix_of_the_deep_review_without_a_commit_is_stuck_at_once(
+    cluster: LocalCluster, github: tuple[StandInGitHub, str]
+) -> None:
+    scripted = agents(github[0], quick=[], deep=[[("Race on the cache", 3), ("Magic number", 1)]])
+    scripted.silent.add("fix")
+
+    output, (brief,) = await ended(cluster, ([("ignore", ""), ("ignore", "")], "ready"))
+
+    # The fix is the first work of the next deep round, whose quick loop has no review yet: the
+    # person gets the findings of the deep review.
+    assert scripted.did == ["implement", "quick", "deep", "fix"]
+    assert brief["state"] == "stuck"
+    assert [(f["title"], f["found"]) for f in brief["findings"]] == [
+        ("Race on the cache", "3/3"),
+        ("Magic number", "1/3"),
+    ]
+    assert brief["counts"] == {"deep_reviews": 1, "quick_reviews": 1, "fixes": 0}
+    assert brief["summary"].startswith(
+        "The deep review is stuck: the agent committed no fix for its 1 finding of every reviewer."
+    )
+    assert [d["state"] for d in output["rounds"][0]["deep_rounds"]] == ["found", "stuck"]
+
+
+async def test_a_rework_without_a_commit_still_gets_its_reviews(
+    cluster: LocalCluster, github: tuple[StandInGitHub, str]
+) -> None:
+    scripted = agents(github[0], quick=[], deep=[[("No timeout on the probe", 2)]])
+    scripted.silent.add("rework")
+
+    output, _ = await ended(
+        cluster, ([("fix", "Use the client's own timeout.")], "rework"), ([], "ready")
+    )
+
+    assert scripted.did == ["implement", "quick", "deep", "rework", "quick", "deep"]
+    assert output["rounds"][1]["work"] == {
+        "kind": "rework",
+        "pushed": False,
+        "summary": "The rework is done.",
+    }
 
 
 async def test_a_ledger_that_fills_its_comment_drops_its_oldest_decisions(
@@ -811,16 +881,61 @@ def test_a_finding_of_every_reviewer_is_unanimous_and_the_others_are_unsettled()
         "reviewer-3",
     ]
     assert unanimous["findings"][2]["title"] == "reviewer-3's finding 2"
-    assert full_cycle.agreed_verdict(agreed) == "fix"
-    assert full_cycle.agreed_verdict({**agreed, "unanimous": []}) == "clean"
 
     # A round keeps a finding without its reviewers' own findings, and a long description cut.
-    fixed = full_cycle.outcome(agreed, {"pushed": True})
-    assert fixed["state"] == "fixed"
-    assert "findings" not in fixed["unanimous"][0]
-    assert len(fixed["unsettled"][0]["description"]) == full_cycle.MOST_DESCRIPTION_CHARS
-    assert full_cycle.outcome(agreed, {"pushed": False})["state"] == "stuck"
-    assert full_cycle.outcome(agreed, None)["state"] == "clean"
+    implement = json.dumps({"kind": "implement", "pull_request": None})
+    code_task = {"response": {"summary": "Done."}, "pull_requests": [{"url": PULL_REQUEST}]}
+    found = full_cycle.outcome(implement, code_task, agreed)
+    assert found["state"] == "found"
+    assert found["pull_request"] == PULL_REQUEST
+    assert found["work"] == {"kind": "implement", "pushed": True, "summary": "Done."}
+    assert "findings" not in found["review"]["unanimous"][0]
+    assert len(found["review"]["unsettled"][0]["description"]) == full_cycle.MOST_DESCRIPTION_CHARS
+    # Its next round starts with the fix of the unanimous findings alone, each with its
+    # reviewers' own findings.
+    following = found["next"]
+    assert (following["kind"], following["pull_request"]) == ("review", PULL_REQUEST)
+    assert [f["key"] for f in following["findings"]] == ["G1"]
+    assert [f["detail"] for f in following["findings"][0]["findings"]] == ["what is wrong"] * 3
+    clean = full_cycle.outcome(implement, code_task, {**agreed, "unanimous": []})
+    assert (clean["state"], clean["next"]) == ("clean", None)
+
+
+def test_a_round_starts_with_the_work_that_the_round_before_left() -> None:
+    first = full_cycle.first_work({"pull_request": None})
+    fix = {"kind": "review", "pull_request": PULL_REQUEST, "findings": [{"title": "Race"}]}
+
+    # The first round of a loop takes the loop's first work, and a later one the round before's.
+    assert json.loads(first) == {"kind": "implement", "pull_request": None}
+    assert full_cycle.work(first, []) == first
+    assert json.loads(full_cycle.work(first, [{"next": None}, {"next": fix}])) == fix
+
+    rework = json.dumps({**fix, "kind": "rework"})
+    nothing = json.dumps({"kind": "none", "pull_request": PULL_REQUEST})
+    assert [full_cycle.work_kind(w) for w in (first, json.dumps(fix), rework, nothing)] == [
+        "implement",
+        "fix",
+        "fix",
+        "none",
+    ]
+    with pytest.raises(ValueError, match="work: expected a round's work"):
+        full_cycle.work_kind(json.dumps({"kind": "merge"}))
+
+    # A fix of a review's findings with no commit gets no review: the round is stuck. Any other
+    # work gets its reviews.
+    assert full_cycle.review_gate(json.dumps(fix), {"pushed": False}) == "stuck"
+    assert full_cycle.review_gate(json.dumps(fix), {"pushed": True}) == "review"
+    assert full_cycle.review_gate(rework, {"pushed": False}) == "review"
+    assert full_cycle.review_gate(nothing, None) == "review"
+    assert full_cycle.review_gate(first, {"pull_requests": []}) == "review"
+    stuck = full_cycle.outcome(json.dumps(fix), {"pushed": False, "summary": "No change."}, None)
+    assert stuck == {
+        "pull_request": PULL_REQUEST,
+        "state": "stuck",
+        "review": None,
+        "work": {"kind": "review", "pushed": False, "summary": "No change."},
+        "next": None,
+    }
 
 
 def test_the_ledger_reads_back_what_it_wrote() -> None:
@@ -873,11 +988,11 @@ def test_the_ledger_keeps_the_last_decisions_that_fit_in_one_comment() -> None:
 
 
 def test_a_loop_is_settled_once_clean_or_stuck_or_at_its_last_round() -> None:
-    assert full_cycle.settled([{"state": "fixed"}, {"state": "clean"}], 2, 5)
+    assert full_cycle.settled([{"state": "found"}, {"state": "clean"}], 2, 5)
     assert full_cycle.settled([{"state": "stuck"}], 1, 5)
-    assert not full_cycle.settled([{"state": "fixed"}], 4, 5)
-    assert full_cycle.settled([{"state": "fixed"}], 5, 5)
-    assert full_cycle.gate([{"state": "fixed"}]) == "stuck"
+    assert not full_cycle.settled([{"state": "found"}], 4, 5)
+    assert full_cycle.settled([{"state": "found"}], 5, 5)
+    assert full_cycle.gate([{"state": "found"}]) == "stuck"
     assert full_cycle.gate([{"state": "clean"}]) == "clean"
 
     # The person's loop fails the run at its last round without Ready.
@@ -903,6 +1018,17 @@ def test_the_loops_cycles_are_the_request_s_and_their_exit_conditions_know_them(
     for loop in (deep, quick):
         (exit_condition,) = (s for s in loop.steps if s.name == loop.exit_condition)
         assert exit_condition.fixed_params == {"most": loop.max_cycles}  # type: ignore[union-attr]
+
+
+def test_the_agent_s_work_is_the_first_thing_of_the_innermost_round() -> None:
+    quick = load_flow_file(PACK / "flows" / "quick_review_round.yaml")
+    names = [step.name for step in quick.steps]
+
+    # The implementer, then the reviewers: every loop's round ends with a review.
+    assert names == ["work", "work_kind", "implementer", "review_gate", "reviewers", "outcome"]
+    # No other flow of the cycle runs an agent's code task.
+    for name in ("full_cycle_code_review", "full_cycle_code_review_round", "deep_review_round"):
+        assert "m3-code" not in (PACK / "flows" / f"{name}.yaml").read_text()
 
 
 def test_the_pack_brings_the_runner_of_the_fixes_and_the_queue_of_the_triage(

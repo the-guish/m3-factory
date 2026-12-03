@@ -293,31 +293,35 @@ sub-flows, and holds its rules.
 | `repository` | the repository on GitHub, as `owner/name` |
 
 ```
-full_cycle_code_review:        prepare ──► implement ──► round (full_cycle_code_review_round, in a loop of 20) ──► report
-full_cycle_code_review_round:  ledger ──► deep_round (deep_review_round, in a loop of 3) ──► triage (review-triage, external) ──► rework (switch) ──► record
-deep_review_round:             quick_round (quick_review_round, in a loop of 5) ──► deep review (switch: review_and_fix)
-quick_review_round:            ci (ci_fix) ──► review (review_and_fix)
-review_and_fix:                review (multi_review) ──► agreed ──► fix (switch)
+full_cycle_code_review:        prepare ──► round (full_cycle_code_review_round, in a loop of 20) ──► report
+full_cycle_code_review_round:  ledger ──► deep_round (deep_review_round, in a loop of 3) ──► triage (review-triage, external) ──► record
+deep_review_round:             quick_round (quick_review_round, in a loop of 5) ──► deep review (switch: multi_review)
+quick_review_round:            the agent's work (switch) ──► ci (ci_fix) ──► review (multi_review)
 ```
 
 1. **prepare** creates the person's branch from `main` when GitHub has none. The agent's branch
    is `m3/<branch>`, such as `m3/feature/health-check`.
-2. **implement** is a code task on the agent's branch, which starts from the person's branch.
-   The code worker opens its draft pull request into the person's branch.
-3. **The quick loop**, 5 rounds at most: `ci_fix`, then a multi review with 2 Sonnet and 1 Opus
-   at `high`. A code agent fixes the findings that all three reviewers found, and the loop goes
-   around.
+2. **The agent's work** is the first step of every quick round. The first one implements the
+   task: a code task on the agent's branch, which starts from the person's branch. The code
+   worker opens its draft pull request into the person's branch. A later one fixes what the
+   round before left: the findings that all three reviewers of a review found, or the findings
+   that a person marked Fix.
+3. **The quick loop**, 5 rounds at most: the agent's work, `ci_fix`, then a multi review with 2
+   Sonnet and 1 Opus at `high`. A review with a 3/3 finding sends the loop around, and the next
+   round starts with their fix.
 4. **The deep loop**, 3 rounds at most: the quick loop, then a multi review with 2 Opus and 1
-   Fable at `xhigh`. Its fix of the 3/3 findings goes through the quick loop before the deep
-   review runs again.
+   Fable at `xhigh`. Its fix of the 3/3 findings starts the next round, and goes through the
+   quick loop before the deep review runs again.
 5. **The triage**, 20 rounds at most: a person decides Fix, Ignore or Defer on each finding
-   that is left, with a note, then presses Ready or Rework. Rework has the agent fix the
-   findings marked Fix, and the reviews run again.
+   that is left, with a note, then presses Ready or Rework. Rework starts the next round: the
+   agent fixes the findings marked Fix, and the reviews run again.
 
 - **A fix reads the 3/3 findings alone.** The findings that one or two reviewers found go to
   the person.
-- **A loop at its last round goes to the person**, with its 3/3 findings, where neorc would
-  fail the run.
+- **A review follows every piece of the agent's work.** A person triages what the last review
+  read: no agent runs in between.
+- **A loop at its last round goes to the person**, with the 3/3 findings of its last review,
+  where neorc would fail the run.
 - **Ignore and Defer hold in the next rounds.** The flow keeps them in one comment of the pull
   request, its ledger, and tells them to every reviewer.
 - **After Ready, the person squashes** the pull request into their branch, and opens a pull
@@ -376,7 +380,7 @@ where the report comes once the reviewers end. The run's output is read in neorc
 | `flows/multi_review.yaml` | the review, called as a sub-flow |
 | `flows/review_with_report.yaml` | the review, then a person's acknowledgement |
 | `flows/ci_fix.yaml`, `flows/ci_fix_round.yaml` | CI fixed until it passes, and one round of it |
-| `flows/full_cycle_code_review.yaml`, `full_cycle_code_review_round.yaml`, `deep_review_round.yaml`, `quick_review_round.yaml`, `review_and_fix.yaml` | a task to a ready pull request, and the rounds of its three loops |
+| `flows/full_cycle_code_review.yaml`, `full_cycle_code_review_round.yaml`, `deep_review_round.yaml`, `quick_review_round.yaml` | a task to a ready pull request, and the rounds of its three loops |
 | `flows/triage.form.json` | the form of the task `triage`: a card per finding, then Ready or Rework |
 | `flows/queues.toml` | the worker queue `m3-functions`, of every pack's functions, and the external queues `review-ack` and `review-triage` |
 | `runners/` | `multi-review`, `multi-review-consolidate`, `multi-review-ci-fix` and `multi-review-fix`, which `runners.toml` lists |
