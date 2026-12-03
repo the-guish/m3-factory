@@ -1,43 +1,172 @@
-# One round of the quick loop of deep_review_round: CI, then the quick review.
-#
-# 1. ci: the sub-flow ci_fix, of this pack, as it is. It waits for CI on the pull request's
-#    head, and has the agent fix what fails.
-# 2. ci_passed: the pull request's link, once CI passed. The review reads it, and so runs after
-#    CI: a step follows another by reading its result.
-# 3. review: review_and_fix with 2 Sonnet and 1 Opus at high. Its outcome is the round's, and
-#    the sub-flow's output.
-#
-# Every fix of full_cycle_code_review comes back here first. So each one gets its CI: the
-# implementation's, a review's, and the person's rework.
+# One round of the quick loop of deep_review_round: the agent works, then CI and the quick
+# review read the result. Every piece of the agent's work in full_cycle_code_review runs here,
+# first in its round, so a review always follows it.
 name: quick_review_round
-version: 1.0.0
+version: 2.0.0
 
 inputs:
-  pull_request: string
+  task: string
+  repository: string
+  # The agent's branch, m3/<branch>.
+  work_branch: string
   # The reviewers' instructions: the task, and the decisions that hold.
   instructions: string
+  # The rounds before this one, of each loop: the person's, the deep one and the quick one.
+  rounds: list[dict]
+  deep_rounds: list[dict]
+  quick_rounds: list[dict]
 
-output: flows.review
+output: tasks.outcome
 
 steps:
-  ci:
-    flow: ci_fix
-    params:
-      pull_request: inputs.pull_request
-    fixed_params:
-      agent: claude
-      effort: high
-
-  ci_passed:
+  # What the agent does in this round, as JSON. It follows from the rounds before: the fix of
+  # what every reviewer of the last review found, a person's rework, or the task's
+  # implementation when no round ran yet.
+  work:
     queue: m3-functions
-    handler: multi_review_full_cycle:ci_passed
+    handler: multi_review_full_cycle:work
     params:
-      ci: flows.ci
+      rounds: inputs.rounds
+      deep_rounds: inputs.deep_rounds
+      quick_rounds: inputs.quick_rounds
 
-  review:
-    flow: review_and_fix
+  # work or none, the case of the switch.
+  work_kind:
+    queue: m3-functions
+    handler: multi_review_full_cycle:work_kind
     params:
-      pull_request: tasks.ci_passed
-      instructions: inputs.instructions
-    fixed_params:
-      reviewers: '[{"model": "sonnet", "effort": "high"}, {"model": "sonnet", "effort": "high"}, {"model": "opus", "effort": "high"}]'
+      work: tasks.work
+
+  # The agent's work, on its own branch.
+  implementer:
+    switch:
+      on: tasks.work_kind
+      cases:
+        work:
+          steps:
+            # Where the agent starts: the person's branch, or its own branch once its pull
+            # request is open.
+            base:
+              queue: m3-functions
+              handler: multi_review_full_cycle:base
+              params:
+                repository: inputs.repository
+                work_branch: inputs.work_branch
+
+            # What the agent reads: the task, or the findings to fix. A review's fix holds the
+            # unanimous findings alone, and never an unsettled one. A person's rework holds the
+            # findings marked Fix, each with the person's note, and the task.
+            prompt:
+              queue: m3-functions
+              handler: multi_review_full_cycle:prompt
+              params:
+                work: tasks.work
+                task: inputs.task
+                work_branch: inputs.work_branch
+
+            # The work's time limit: MULTI_REVIEW_FIX_MINUTES for a review's findings,
+            # MULTI_REVIEW_TASK_MINUTES for the implementation and for a person's rework.
+            deadline:
+              queue: m3-functions
+              handler: multi_review_full_cycle:deadline
+              params:
+                work: tasks.work
+
+            # A code task, as the console's "+ Code Task" starts one, on the worker's default
+            # runner, M3_RUNNER. The agent is Claude Code on Opus 5.5, as the claude of ci_fix.
+            # It commits on its branch, and the code worker pushes it. The first push opens the
+            # draft pull request into the person's branch.
+            implement:
+              queue: m3-code
+              handler: m3_tasks:code_task
+              params:
+                run_id: neorc.flow_run_id
+                repository: inputs.repository
+                base_branch: tasks.base
+                branch: inputs.work_branch
+                prompt: tasks.prompt
+                deadline: tasks.deadline
+              fixed_params:
+                harness: nvidia.fabric.claude
+                reasoning_effort: high
+                model_provider: anthropic
+                model: claude-opus-5-5
+          output: tasks.implement
+        # Rework with no finding marked Fix: the reviews read the branch as it stands.
+        none:
+          steps: {}
+          output: null
+
+  # The link of the agent's pull request, once it holds the head of the agent's branch. No pull
+  # request fails the run: the agent committed nothing.
+  pull_request:
+    queue: m3-functions
+    handler: multi_review_full_cycle:pull_request
+    params:
+      repository: inputs.repository
+      work_branch: inputs.work_branch
+      done: switches.implementer
+
+  # review or stuck, the case of the switch: stuck when the agent committed no fix for a
+  # review's findings.
+  review_gate:
+    queue: m3-functions
+    handler: multi_review_full_cycle:review_gate
+    params:
+      work: tasks.work
+      done: switches.implementer
+
+  # CI, then the quick review, of what the agent did. A stuck round runs neither, and goes to
+  # the person: the same code would get the same findings.
+  reviewers:
+    switch:
+      on: tasks.review_gate
+      cases:
+        review:
+          steps:
+            # The sub-flow ci_fix, of this pack, as it is. It waits for CI on the pull request's
+            # head, and has the agent fix what fails. So each piece of work gets its CI: the
+            # implementation, a review's fix, and the person's rework.
+            ci:
+              flow: ci_fix
+              params:
+                pull_request: tasks.pull_request
+              fixed_params:
+                agent: claude
+                effort: high
+
+            # The review's time limit, MULTI_REVIEW_REVIEW_MINUTES from when CI passed. The
+            # review reads it, and so runs after CI: a step follows another by reading its
+            # result.
+            review_deadline:
+              queue: m3-functions
+              handler: multi_review_full_cycle:review_deadline
+              params:
+                after: flows.ci
+
+            # The sub-flow multi_review, of this pack, as it is: 2 Sonnet and 1 Opus at high, in
+            # parallel, then the consolidation. No fix follows it here: the agent of the next
+            # round starts with it.
+            review:
+              flow: multi_review
+              params:
+                pull_request: tasks.pull_request
+                instructions: inputs.instructions
+                deadline: tasks.review_deadline
+              fixed_params:
+                reviewers: '[{"model": "sonnet", "effort": "high"}, {"model": "sonnet", "effort": "high"}, {"model": "opus", "effort": "high"}]'
+          output: flows.review
+        stuck:
+          steps: {}
+          output: null
+
+  # The round: the agent's work, then clean, found or stuck, with the review. The sub-flow's
+  # output.
+  outcome:
+    queue: m3-functions
+    handler: multi_review_full_cycle:outcome
+    params:
+      work: tasks.work
+      done: switches.implementer
+      pull_request: tasks.pull_request
+      review: switches.reviewers

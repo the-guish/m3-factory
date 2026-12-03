@@ -1,39 +1,44 @@
-# One round of the deep loop of full_cycle_code_review_round: the quick loop, then the deep
-# review.
-#
-# 1. quick, the quick loop, of the sub-flow quick_review_round, of this pack. A round fixes CI,
-#    runs the quick review, and fixes what every reviewer found. The loop ends once a round is
-#    clean, or stuck, or the fifth.
-# 2. quick_gate: clean or stuck, the case of the switch.
-# 3. deep, a switch on the gate. On clean: the deep review, review_and_fix with 2 Opus and 1
-#    Fable at xhigh. On stuck: nothing, and the round goes to the person.
-# 4. deep_outcome: the round: clean, fixed or stuck, with its last review. The sub-flow's
-#    output.
-#
-# A fixed round sends the deep loop around again. So a fix of the deep review goes through CI and
-# the quick review before the deep review reads it.
+# One round of the deep loop of full_cycle_code_review_round: the agent works and the quick
+# review runs, in the quick loop, then the deep review reads the result.
 name: deep_review_round
-version: 1.0.0
+version: 2.0.0
 
 inputs:
-  pull_request: string
+  task: string
+  repository: string
+  # The agent's branch, m3/<branch>.
+  work_branch: string
   # The reviewers' instructions: the task, and the decisions that hold.
   instructions: string
+  # The rounds of the person before this one's, and the rounds of the deep loop before this one.
+  rounds: list[dict]
+  deep_rounds: list[dict]
 
 output: tasks.deep_outcome
 
 steps:
+  # The quick loop. It ends once a round is clean, or stuck, or the fifth.
   quick:
     loop:
       max_cycles: 5
       exit_condition: quick_settled
     steps:
+      # One round: the agent works, then CI and the quick review. past. hands it the rounds
+      # before it: its agent starts with the fix of what every reviewer of the quick review
+      # before found. So a fix of the deep review goes through CI and the quick review before
+      # the deep review runs again.
       quick_round:
         flow: quick_review_round
         params:
-          pull_request: inputs.pull_request
+          task: inputs.task
+          repository: inputs.repository
+          work_branch: inputs.work_branch
           instructions: inputs.instructions
+          rounds: inputs.rounds
+          deep_rounds: inputs.deep_rounds
+          quick_rounds: past.flows.quick_round
 
+      # The exit condition. True at the loop's last round too, as deep_settled.
       quick_settled:
         queue: m3-functions
         handler: multi_review_full_cycle:settled
@@ -44,30 +49,53 @@ steps:
           # The loop's max_cycles.
           most: 5
 
+  # clean or stuck, the case of the switch: clean when the last quick review found nothing of
+  # every reviewer.
   quick_gate:
     queue: m3-functions
     handler: multi_review_full_cycle:gate
     params:
       rounds: flows.quick_round
 
+  # The deep review, after a clean quick loop alone. After a stuck one the round goes to the
+  # person, with the findings of the quick review.
   deep:
     switch:
       on: tasks.quick_gate
       cases:
         clean:
           steps:
-            deep_review:
-              flow: review_and_fix
+            # The pull request's link, of the quick loop's last round.
+            pull_request:
+              queue: m3-functions
+              handler: multi_review_full_cycle:pull_request_of
               params:
-                pull_request: inputs.pull_request
+                rounds: flows.quick_round
+
+            # The review's time limit, MULTI_REVIEW_REVIEW_MINUTES from then.
+            review_deadline:
+              queue: m3-functions
+              handler: multi_review_full_cycle:review_deadline
+              params:
+                after: tasks.pull_request
+
+            # The sub-flow multi_review, of this pack, as it is: 2 Opus and 1 Fable at xhigh, in
+            # parallel, then the consolidation. No fix follows it here: the agent of the next
+            # round starts with it.
+            review:
+              flow: multi_review
+              params:
+                pull_request: tasks.pull_request
                 instructions: inputs.instructions
+                deadline: tasks.review_deadline
               fixed_params:
                 reviewers: '[{"model": "opus", "effort": "xhigh"}, {"model": "opus", "effort": "xhigh"}, {"model": "fable", "effort": "xhigh"}]'
-          output: flows.deep_review
+          output: flows.review
         stuck:
           steps: {}
           output: null
 
+  # The round: clean, found or stuck, with its last review. The sub-flow's output.
   deep_outcome:
     queue: m3-functions
     handler: multi_review_full_cycle:deep_outcome

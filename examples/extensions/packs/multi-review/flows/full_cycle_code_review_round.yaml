@@ -1,54 +1,50 @@
-# One round of full_cycle_code_review's loop of the person: the reviews, the person's triage,
-# and the rework.
-#
-# 1. ledger: the task, and the findings that a person ignored or deferred in the rounds before,
-#    read from the pull request's ledger: the instructions of every reviewer of this round.
-# 2. deep, the deep loop, of the sub-flow deep_review_round, of this pack. A round runs the
-#    quick loop, then the deep review, and fixes what every reviewer found. The loop ends once a
-#    round is clean, or stuck, or the third.
-# 3. triage_brief: how the reviews ended, and the findings that are left, one card each.
-# 4. triage: a task on the external queue review-triage. A person decides Fix, Ignore or Defer
-#    on each card, with a note, then presses Ready or Rework. Its form is triage.form.json.
-# 5. verdict: fix or skip, the case of the switch.
-# 6. rework, a switch on the verdict. On fix, Rework with a finding marked Fix: the code agent
-#    fixes those findings on the pull request's branch, each with the person's note. On skip:
-#    nothing.
-# 7. record: writes the findings ignored and deferred to the ledger, a comment of the pull
-#    request.
-# 8. round_outcome: the round. The sub-flow's output.
-#
-# neorc hands nothing from a round to the next. So the rework is this round's last step, and the
-# next round starts with CI on it. The ledger is on the pull request for the same reason.
+# One round of full_cycle_code_review's loop of the person: the agent works and the reviews run,
+# in the deep loop, then a person triages what is left.
 name: full_cycle_code_review_round
-version: 1.0.0
+version: 2.0.0
 
 inputs:
-  pull_request: string
   task: string
+  repository: string
+  # The agent's branch, m3/<branch>.
+  work_branch: string
+  # The rounds of the person before this one, each as its round_outcome.
+  rounds: list[dict]
 
 output: tasks.round_outcome
 
 steps:
+  # The instructions of every reviewer of this round: the task, and the findings that a person
+  # ignored or deferred in the rounds before, read from the pull request's ledger. The first
+  # round of a new branch has no pull request yet, and so no ledger.
   ledger:
     queue: m3-functions
     handler: multi_review_full_cycle:ledger
     params:
-      pull_request: inputs.pull_request
+      repository: inputs.repository
+      work_branch: inputs.work_branch
       task: inputs.task
 
+  # The deep loop. It ends once a round is clean, or stuck, or the third.
   deep:
     loop:
       max_cycles: 3
       exit_condition: deep_settled
     steps:
+      # One round: the quick loop, then the deep review. past. hands it the rounds before it: its
+      # agent starts with the fix of what every reviewer of the deep review before found.
       deep_round:
         flow: deep_review_round
         params:
-          pull_request: inputs.pull_request
+          task: inputs.task
+          repository: inputs.repository
+          work_branch: inputs.work_branch
           instructions: tasks.ledger
+          rounds: inputs.rounds
+          deep_rounds: past.flows.deep_round
 
-      # True at the loop's last round too: neorc fails a run whose loop is not done after
-      # max_cycles, and a stuck loop goes to the person.
+      # The exit condition. True at the loop's last round too: neorc fails a run whose loop is
+      # not done after max_cycles, and a loop at its last round goes to the person.
       deep_settled:
         queue: m3-functions
         handler: multi_review_full_cycle:settled
@@ -59,16 +55,17 @@ steps:
           # The loop's max_cycles.
           most: 3
 
-  # After the loop: every round of it, in order.
+  # What the triage shows: how the reviews ended, and one card per finding that is left. After
+  # the loop, flows.deep_round is every round of it, in order.
   triage_brief:
     queue: m3-functions
     handler: multi_review_full_cycle:triage_brief
     params:
-      pull_request: inputs.pull_request
       rounds: flows.deep_round
 
-  # The result, which neorc's manager holds to the form:
-  # {"decision": ["fix", "ignore", ...], "notes": ["...", "", ...], "verdict": "ready"}.
+  # A person decides Fix, Ignore or Defer on each card, with a note, then presses Ready or
+  # Rework. No agent ran since the last review. The result, which neorc's manager holds to the
+  # form: {"decision": ["fix", "ignore", ...], "notes": ["...", "", ...], "verdict": "ready"}.
   triage:
     queue: review-triage
     handler: Decide on each finding of the reviews, then press Ready or Rework.
@@ -76,67 +73,17 @@ steps:
       brief: tasks.triage_brief
     form: triage.form.json
 
-  # A switch reads no task with a form: this task names its case.
-  verdict:
-    queue: m3-functions
-    handler: multi_review_full_cycle:verdict
-    params:
-      brief: tasks.triage_brief
-      triage: tasks.triage
-
-  rework:
-    switch:
-      on: tasks.verdict
-      cases:
-        fix:
-          steps:
-            rework_brief:
-              queue: m3-functions
-              handler: multi_review_full_cycle:rework_brief
-              params:
-                pull_request: inputs.pull_request
-                brief: tasks.triage_brief
-                triage: tasks.triage
-                task: inputs.task
-
-            rework_deadline:
-              queue: m3-functions
-              handler: multi_review_full_cycle:rework_deadline
-              params:
-                brief: tasks.rework_brief
-
-            # A review task's handler, as ci_fix's fix: the runner reads the brief, and runs a
-            # code task on the pull request's branch.
-            rework_fix:
-              queue: m3-code
-              handler: m3_tasks:review_task
-              params:
-                run_id: neorc.flow_run_id
-                pull_request: inputs.pull_request
-                deadline: tasks.rework_deadline
-                prompt: tasks.rework_brief
-              fixed_params:
-                runner: multi-review-fix
-
-            rework_pushed:
-              queue: m3-functions
-              handler: multi_review_full_cycle:pushed
-              params:
-                brief: tasks.rework_brief
-                fix: tasks.rework_fix
-          output: tasks.rework_pushed
-        skip:
-          steps: {}
-          output: null
-
+  # Writes the findings ignored and deferred to the ledger, a comment of the pull request.
   record:
     queue: m3-functions
     handler: multi_review_full_cycle:record
     params:
-      pull_request: inputs.pull_request
       brief: tasks.triage_brief
       triage: tasks.triage
 
+  # The round: the reviews, each finding with the person's decision, and Ready or Rework. No
+  # agent works here: on Rework, the agent of the next round starts with the findings marked
+  # Fix. The sub-flow's output.
   round_outcome:
     queue: m3-functions
     handler: multi_review_full_cycle:round_outcome
@@ -144,5 +91,4 @@ steps:
       rounds: flows.deep_round
       brief: tasks.triage_brief
       triage: tasks.triage
-      rework: switches.rework
       recorded: tasks.record
