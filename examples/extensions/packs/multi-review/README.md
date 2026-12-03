@@ -185,7 +185,7 @@ ci_fix_round:  ci_plan ──► ci ──► ci_verdict ──► fix (switch) 
 2. **ci**: waits until every check of the pull request's head has ended: its check runs and
    its commit statuses. It reads them every 30 seconds, and starts again on a new head. It
    answers `passed` or `failed`, with each failed check's summary, annotations and the end of its
-   job's log.
+   failed step's log: GitHub's log of the job up to the step's error line.
 3. **ci_verdict**: `passed` or `failed`, the case of the switch.
 4. **fix**, on `failed`:
    - **fix_brief** puts the failures in a brief, one string of JSON.

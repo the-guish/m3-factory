@@ -54,7 +54,7 @@ CI fails on the pull request {pull_request}: {title}. Its branch, {branch}, is c
 its head, {head}.
 
 Fix the code so that the failed checks below pass. Read each failure: its summary, its
-annotations and the end of its job's log. Find the cause in the code, and fix the cause.
+annotations and the end of its failed step's log. Find the cause in the code, and fix the cause.
 
 - Run the failing tests, linters or builds yourself when you can, and see them pass.
 - Keep the fix to what the failures need. Leave the rest of the pull request as it is.

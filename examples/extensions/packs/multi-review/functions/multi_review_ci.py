@@ -5,7 +5,7 @@ passes; each round is a run of ci_fix_round. These handlers are the parts that n
 
 - ``plan``: checks the run's inputs, before any wait.
 - ``wait_ci``: waits until every check of the pull request's head has ended, and says how CI
-  ended: ``passed`` or ``failed``, with what failed and the end of each failed job's log.
+  ended: ``passed`` or ``failed``, with what failed and the end of each failed step's log.
 - ``verdict``: CI's state, as the name of a case of the round's switch.
 - ``brief``: what the fix's runner, ``multi-review-ci-fix`` on the code worker, needs, as one
   string of JSON.
@@ -77,7 +77,7 @@ PUSH_SECONDS = 300.0
 MOST_FAILURES = 6
 """The failed checks whose details a round reads; the rest are named alone."""
 LOG_CHARS = 6000
-"""The end of a failed job's log that a round keeps."""
+"""The end of a failed step's log that a round keeps."""
 SUMMARY_CHARS = 2000
 MOST_ANNOTATIONS = 20
 
@@ -196,7 +196,7 @@ async def checks_of(github: GitHub, repository: str, sha: str) -> list[dict[str,
 
 async def failure_of(github: GitHub, repository: str, check: dict[str, Any]) -> dict[str, Any]:
     """A failed check, with what the agent reads of it: its summary, its annotations, and the
-    end of its job's log."""
+    end of its failed step's log."""
     failure: dict[str, Any] = {
         "name": check["name"],
         "conclusion": check["conclusion"],
@@ -225,7 +225,7 @@ async def failure_of(github: GitHub, repository: str, check: dict[str, Any]) -> 
     if check["job"] is not None:
         try:
             log = await github.text(f"/repos/{repository}/actions/jobs/{check['job']}/logs")
-            failure["log"] = _tail(log, LOG_CHARS)
+            failure["log"] = _tail(_failed_step(log), LOG_CHARS)
         except (GitHubError, httpx.HTTPError) as error:
             failure["log"] = f"(the log could not be read: {error})"
     return failure
@@ -233,6 +233,23 @@ async def failure_of(github: GitHub, repository: str, check: dict[str, Any]) -> 
 
 def _cut(text: str, most: int) -> str:
     return text if len(text) <= most else text[: most - 1] + "…"
+
+
+_STEP_FAILED = "##[error]Process completed with exit code"
+
+
+def _failed_step(log: str) -> str:
+    """A job's log up to the end of its failed step, where the failure is.
+
+    GitHub ends a failed step with the line ``##[error]Process completed with exit code N.``.
+    The job's cleanup and its services' logs come after it, and can be longer than the end that
+    a round keeps. A log without that line ends at its last error line, or is whole."""
+    lines = log.splitlines(keepends=True)
+    errors = [i for i, line in enumerate(lines) if "##[error]" in line]
+    if not errors:
+        return log
+    end = next((i for i in errors if _STEP_FAILED in lines[i]), errors[-1])
+    return "".join(lines[: end + 1])
 
 
 def _tail(text: str, most: int) -> str:

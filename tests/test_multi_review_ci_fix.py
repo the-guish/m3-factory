@@ -274,7 +274,15 @@ async def test_failed_ci_gets_a_fix_on_the_pull_request_s_branch_until_it_passes
         check("lint", "success", id=2),
         DCO,
     ]
-    stand_in.logs[1] = "set up\n" * 2000 + "FAILED tests/test_login.py::test_expired - KeyError\n"
+    # As GitHub writes a job's log: the failed step ends with an error line, and the job's
+    # cleanup and its services' logs come after it.
+    stand_in.logs[1] = (
+        "set up\n" * 2000
+        + "FAILED tests/test_login.py::test_expired - KeyError\n"
+        + "##[error]Process completed with exit code 1.\n"
+        + "Post job cleanup.\n"
+        + "postgres: database system is shut down\n" * 400
+    )
     stand_in.annotations[1] = [
         {
             "path": "app/login.py",
@@ -337,8 +345,10 @@ async def test_failed_ci_gets_a_fix_on_the_pull_request_s_branch_until_it_passes
     assert f"is checked out at\nits head, {_sha(1)}." in prompt
     assert "FAILED tests/test_login.py::test_expired - KeyError" in prompt
     assert "KeyError: 'expires'" in prompt
-    # The end of the log alone, and no skipped check.
+    # The end of the failed step alone, and no skipped check.
+    assert "##[error]Process completed with exit code 1." in prompt
     assert prompt.count("set up") < 1000
+    assert "Post job cleanup" not in prompt
     assert '"name": "DCO sign-off and no AI"' not in prompt
     assert "E501 line too long" in second["prompt"]
 
@@ -457,6 +467,23 @@ def test_the_checks_of_sign_offs_and_signatures_are_skipped(name: str) -> None:
 @pytest.mark.parametrize("name", ["tests", "lint", "build (ubuntu-24.04)", "e2e", "docs"])
 def test_other_checks_count(name: str) -> None:
     assert not multi_review_ci.is_skipped(name)
+
+
+EXIT = "##[error]Process completed with exit code 1.\n"
+
+
+@pytest.mark.parametrize(
+    ("log", "kept"),
+    [
+        ("a\nFAILED t\n" + EXIT + "Post job cleanup.\n", "a\nFAILED t\n" + EXIT),
+        ("##[error]the build failed\n" + EXIT + "cleanup\n", "##[error]the build failed\n" + EXIT),
+        ("a\n##[error]one\nb\n##[error]two\ncleanup\n", "a\n##[error]one\nb\n##[error]two\n"),
+        ("a\nb\n", "a\nb\n"),
+        ("", ""),
+    ],
+)
+def test_a_job_s_log_ends_at_its_failed_step(log: str, kept: str) -> None:
+    assert multi_review_ci._failed_step(log) == kept
 
 
 def test_the_loop_s_cycles_are_the_fixes_and_the_runner_s_agents_the_plan_s() -> None:
