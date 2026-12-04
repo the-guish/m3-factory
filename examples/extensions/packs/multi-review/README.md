@@ -360,8 +360,7 @@ has no screen for it yet.
 ## The flow, `review_dataset_backup`
 
 `review_dataset_backup` keeps the pack's reviews as a dataset, to study how well each reviewer
-does. [docs/reviewer_study.md](docs/reviewer_study.md) holds the study: its questions, how a
-finding is scored, and the dataset's tables.
+does.
 
 ```
 backup
@@ -374,6 +373,28 @@ backup
 | input | what |
 |---|---|
 | `notes` | the notes of the version on Kaggle; empty for the date of the backup |
+
+The folder holds one file of JSON Lines per table:
+
+| file | one line per |
+|---|---|
+| `runs.jsonl` | run of the pack's flows, as neorc holds it |
+| `reviews.jsonl` | review, with its tier and commits |
+| `reviewers.jsonl` | reviewer of a review, with its agent, question and usage |
+| `findings.jsonl` | finding of a reviewer, with the group that holds it |
+| `groups.jsonl` | merged finding, with the reviewers and models that found it |
+| `work.jsonl` | round of the agent's work: what it fixed, and the review after |
+| `decisions.jsonl` | finding that a person triaged |
+
+`manifest.json` counts the lines and holds each file's SHA-256. `README.md` is the dataset's
+card, and `dataset-metadata.json` is Kaggle's.
+
+- **A line names its review by the id of the review's run.** A merged finding is named by that
+  id and its key, such as `G1`.
+- **`found` counts the reviewers that found a merged finding.** The count is an observation.
+  The dataset holds no verdict on whether a finding is right.
+- **`runs.jsonl` is the backup.** The other tables are views of it, for the runs that
+  succeeded.
 
 - **neorc starts no run on a schedule.** A cron outside it starts a run once a week, with the
   secret of a caller that may start runs:
@@ -476,7 +497,7 @@ where the report comes once the reviewers end. The run's output is read in neorc
 | `runners/` | `multi-review`, `multi-review-consolidate` and `multi-review-ci-fix`, which `runners.toml` lists |
 | `functions/` | `multi_review_functions.py`, with `plan`, `collect` and `report`; `multi_review_ci.py`, with `ci_fix`'s CI reads; `multi_review_full_cycle.py`, with the tasks of `full_cycle_code_review`; and `multi_review_dataset.py`, with `backup`. The functions worker runs them |
 | `ui/` | the screen "Review with report", which starts `review_with_report`; and "Acknowledge a review", off the menu, which completes the task `acknowledge` |
-| `docs/` | `full_cycle_code_review.md`: the flow's diagrams, rules and decisions. `reviewer_study.md`: the study of the reviewers, and the dataset's tables |
+| `docs/` | `full_cycle_code_review.md`: the flow's diagrams, rules and decisions |
 
 ## Why it is built this way
 

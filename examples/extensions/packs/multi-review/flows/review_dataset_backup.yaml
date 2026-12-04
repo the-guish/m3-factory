@@ -1,4 +1,5 @@
-# The dataset of the pack's reviews, copied to Kaggle (docs/reviewer_study.md, "The dataset").
+# The dataset of the pack's reviews, copied to Kaggle (README.md, "The flow,
+# review_dataset_backup").
 #
 # backup reads every run of the pack's flows from neorc's manager, writes them as a folder of
 # tables, and uploads the folder to Kaggle as a new version of one dataset. Each version is the

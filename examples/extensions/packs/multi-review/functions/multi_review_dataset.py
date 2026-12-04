@@ -2,8 +2,8 @@
 
 ``backup`` is the one task of the flow review_dataset_backup. It reads every run of the pack's
 flows from neorc's manager, writes them as a folder of tables, and uploads the folder to Kaggle
-as a new version of one dataset (docs/reviewer_study.md, "The dataset"). neorc starts no run on
-a schedule: a cron outside it starts the flow, once a week.
+as a new version of one dataset (README.md, "The flow, review_dataset_backup"). neorc starts
+no run on a schedule: a cron outside it starts the flow, once a week.
 
 The folder holds:
 
@@ -385,8 +385,8 @@ def _card(manifest: dict[str, Any]) -> str:
             "",
             "Several agents review one pull request on their own, and one more merges their",
             "findings. This dataset keeps each review, the commits that it read, and what people",
-            "decided on its findings. m3-factory's pack multi-review writes it",
-            "(`docs/reviewer_study.md`).",
+            "decided on its findings. m3-factory's pack multi-review writes it, with its flow",
+            "`review_dataset_backup`.",
             "",
             f"Exported at {manifest['exported_at']}, from {manifest['runs']} runs. The columns",
             f"are at version {manifest['schema']}.",
