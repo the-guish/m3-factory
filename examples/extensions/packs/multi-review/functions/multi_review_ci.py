@@ -6,6 +6,7 @@ passes; each round is a run of ci_fix_round. These handlers are the parts that n
 - ``plan``: checks the run's inputs, before any wait.
 - ``wait_ci``: waits until every check of the pull request's head has ended, and says how CI
   ended: ``passed`` or ``failed``, with what failed and the end of each failed step's log.
+- ``wait``: the same, on a pull request of any branch of its repository, for take_over_pr.
 - ``verdict``: CI's state, as the name of a case of the round's switch.
 - ``brief``: what the fix's runner, ``multi-review-ci-fix`` on the code worker, needs, as one
   string of JSON.
@@ -109,9 +110,12 @@ def plan(pull_request: str, agent: str, effort: str) -> dict[str, Any]:
     }
 
 
-async def head_of(github: GitHub, plan: dict[str, Any]) -> dict[str, str]:
+async def head_of(
+    github: GitHub, plan: dict[str, Any], *, agent_branch: bool = True
+) -> dict[str, str]:
     """The pull request's head: its commit, its branch and its title. The pull request is open,
-    and its branch is under m3/ in the same repository, since the code worker pushes there."""
+    and its branch is in the same repository. With ``agent_branch`` the branch is under m3/ too,
+    since the code worker pushes there."""
     repository, number = plan["repository"], plan["number"]
     found = await github.get(f"/repos/{repository}/pulls/{number}")
     if found.get("state") != "open":
@@ -121,7 +125,7 @@ async def head_of(github: GitHub, plan: dict[str, Any]) -> dict[str, str]:
         raise RuntimeError(
             f"{plan['pull_request']} comes from a fork: the agent pushes to {repository} alone"
         )
-    if not str(head["ref"]).startswith("m3/"):
+    if agent_branch and not str(head["ref"]).startswith("m3/"):
         raise RuntimeError(
             f"{plan['pull_request']} is on {head['ref']}: the code worker pushes to a branch "
             "under m3/ alone"
@@ -275,13 +279,20 @@ async def wait_ci(plan: dict[str, Any]) -> dict[str, Any]:
     no other check for ``MULTI_REVIEW_CI_QUIET_SECONDS`` fails the round, as a CI that never
     started.
     """
+    return await wait(plan)
+
+
+async def wait(plan: dict[str, Any], *, agent_branch: bool = True) -> dict[str, Any]:
+    """``wait_ci``, on a pull request of any branch of its repository when ``agent_branch`` is
+    false: take_over_pr reads CI on a person's pull request so. ``skipped_failed`` names the
+    skipped checks that had failed when the others ended."""
     poll, quiet = _number(POLL, 30), _number(QUIET, 600)
     repository = plan["repository"]
     async with GitHub() as github:
         seen: str | None = None
         since = time.monotonic()
         while True:
-            head = await head_of(github, plan)
+            head = await head_of(github, plan, agent_branch=agent_branch)
             if head["head"] != seen:
                 seen, since = head["head"], time.monotonic()
             checks = await checks_of(github, repository, head["head"])
@@ -298,6 +309,13 @@ async def wait_ci(plan: dict[str, Any]) -> dict[str, Any]:
                         {k: c[k] for k in ("name", "state", "conclusion", "url")} for c in kept
                     ],
                     "skipped": skipped,
+                    "skipped_failed": sorted(
+                        {
+                            c["name"]
+                            for c in checks
+                            if is_skipped(c["name"]) and c["state"] == "failed"
+                        }
+                    ),
                     "failures": [
                         await failure_of(github, repository, check)
                         for check in failed[:MOST_FAILURES]
