@@ -13,6 +13,20 @@
       "module": "ack.ts",
       "menu": false,
       "styles": ["multi-review.css"]
+    },
+    {
+      "id": "cycle",
+      "title": "Full cycle code review",
+      "module": "cycle.ts",
+      "flows": ["full_cycle_code_review"],
+      "styles": ["multi-review.css"]
+    },
+    {
+      "id": "triage",
+      "title": "Triage a review",
+      "module": "triage.ts",
+      "menu": false,
+      "styles": ["multi-review.css"]
     }
   ]
 }

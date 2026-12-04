@@ -72,7 +72,10 @@ REVIEW_MINUTES = "MULTI_REVIEW_REVIEW_MINUTES"
 FIX_MINUTES = "MULTI_REVIEW_FIX_MINUTES"
 
 DECISIONS = ("fix", "ignore", "defer")
-"""What a person decides of a finding, as the triage's form names them."""
+"""What a person decides of a finding, as the screen triage names them."""
+
+VERDICTS = ("rework", "ready")
+"""How a person ends a triage, as the screen triage names them."""
 
 LEDGER = "<!-- m3:multi-review:ledger -->"
 """The first line of the ledger: the pull request's comment with the decisions that hold."""
@@ -471,6 +474,14 @@ def _count(number: int, one: str, many: str | None = None) -> str:
 
 def _decided(brief: dict[str, Any], triage: dict[str, Any]) -> list[dict[str, Any]]:
     """Each card of the triage with the person's decision and note."""
+    # The task has no form: neorc takes any result, so the result is checked here.
+    if not isinstance(triage, dict):
+        raise ValueError(f"the triage's result is not an object: {triage!r}")
+    for field in ("decision", "notes"):
+        if not isinstance(triage.get(field), list):
+            raise ValueError(f"the triage's result has no list {field!r}")
+    if triage.get("verdict") not in VERDICTS:
+        raise ValueError(f"the triage's verdict {triage.get('verdict')!r} is not one of {VERDICTS}")
     cards, decisions, notes = brief["findings"], triage["decision"], triage["notes"]
     if not len(cards) == len(decisions) == len(notes):
         raise ValueError(

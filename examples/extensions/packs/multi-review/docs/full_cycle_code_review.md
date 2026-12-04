@@ -10,7 +10,7 @@ It reuses `ci_fix` and `multi_review` as sub-flows, as they are ([README](../REA
 [The decisions](#the-decisions) lists the choices that the flow is built on, each with the other
 way.
 
-Start a run in neorc's UI, on the flow's page.
+Start a run on the console's screen "Full cycle code review", `ui/cycle.ts`.
 
 ## The inputs
 
@@ -363,7 +363,8 @@ The agent of a review's fix reads the 3/3 findings alone. It never sees an unset
 ## The triage
 
 `triage` is a task on `review-triage`, an external queue: no worker takes it. A person opens it
-from the console's My Queue, in neorc's UI, which draws its form. The form shows the pull
+from the console's My Queue, on the pack's screen "Triage a review", `ui/triage.ts`: the
+task's fixed param `m3_screen: x/multi-review/triage` names it. The screen shows the pull
 request, how the reviews ended, and one card per finding:
 
 | on a card | what |
@@ -372,7 +373,7 @@ request, how the reviews ended, and one card per finding:
 | Fix, Ignore, Defer | three buttons, one pressed at a time |
 | notes | free text, which may stay empty |
 
-Two buttons end the form, Rework and Ready. The person decides on every card first. The result:
+Two buttons end the screen, Rework and Ready. The person decides on every card first. The result:
 
 ```json
 {"decision": ["fix", "ignore", "defer"],
@@ -388,8 +389,9 @@ Two buttons end the form, Rework and Ready. The person decides on every card fir
 | Rework | starts the next round. The code agent fixes the findings marked Fix, then come CI, the quick review, the deep review, and the triage again. With no finding marked Fix, the round reviews again as the branch stands |
 | Ready | ends the run with its report. Nothing more changes. A finding still marked Fix is listed as not done. The person then squashes the pull request into their branch ([The branches](#the-branches)) |
 
-- The form is a neorc form, as `examples/review_loop` of neorc has one. neorc's manager holds
-  every completion to it: one decision and one note per finding, and a verdict of the two.
+- The task has no neorc form: neorc takes any result. `record` checks it before it writes
+  anything: one decision of the three and one note per finding, and a verdict of the two. A
+  wrong result fails the run, with the reason.
 - The cards come from the round's last review: the deep review, unless the quick loop is stuck.
   They hold its unsettled findings, and its 3/3 findings when a loop is stuck.
 - The unsettled findings of the reviews before it are left out: the last review read the code
@@ -498,8 +500,8 @@ report                                           lists G2 as marked Fix, and not
 
 Each of the three ends its loops on a review: the person triages what that review read.
 
-The tests also show that neorc's manager refuses each wrong completion of the triage: a
-decision missing, a decision off the three, a verdict off the two, no notes.
+The tests also show that each wrong completion of the triage fails the run, with the reason:
+a decision missing, a decision off the three, a verdict off the two, no notes.
 
 One fact of neorc shapes the end of each review loop, as a skeleton of the flow showed before
 it was built. A loop whose exit condition never says true fails its run: `still not done after
@@ -524,7 +526,7 @@ The flow's shape follows what neorc's loops, switches and sub-flows do
 | sub-flow | Its inputs are strings, numbers, booleans, datetimes, and lists of strings, numbers or objects. No input is one object | The rounds before travel as `list[dict]`. The reviewers and their instructions travel as one string each |
 | sub-flow | One step follows another by reading its result | `review_deadline` reads `ci_fix`'s result, and the review reads the deadline |
 | sub-flow | It runs the latest version. A new version of a flow cancels its runs, and the runs that call it | An upload of `multi_review` or `ci_fix` cancels the runs of `full_cycle_code_review` |
-| external queue | Its task waits for a person. A form draws a card per item, with choices, a text field and buttons, and the manager checks the result | The triage |
+| external queue | Its task waits for a person, and neorc takes any result when the task has no form | The triage, on the pack's screen, and `record` checks the result |
 
 ## Where it is
 
@@ -533,7 +535,7 @@ In the pack:
 | part | what |
 |---|---|
 | `flows/full_cycle_code_review.yaml`, `full_cycle_code_review_round.yaml`, `deep_review_round.yaml`, `quick_review_round.yaml` | the four flows |
-| `flows/triage.form.json` | the form of the triage |
+| `ui/cycle.ts`, `ui/triage.ts` | the console's screens: the start, and the triage |
 | `flows/queues.toml` | the external queue `review-triage` |
 | `functions/multi_review_full_cycle.py` | the Python tasks: the branches, the work of each round and its questions, the 3/3 split, the exit conditions, the ledger, the report |
 
@@ -580,17 +582,17 @@ The flow is built on these choices. Each line holds what the flow does, then the
    request is open, so a failed run loses no work. After the squash, it starts from the
    person's branch. Other way: every run starts over from the person's branch, as every code
    task does.
-7. **The triage's page.** neorc's form, which neorc's UI draws and its manager checks. A
-   screen of the console, with each reviewer's own finding as `ui/ack.ts` shows them, can
-   follow.
+7. **The triage's page.** A screen of the pack, in the console, which My Queue opens, as
+   `ui/ack.ts` is for `review_with_report`. `record` checks the result. Other way: a neorc form,
+   which neorc's UI draws and its manager checks.
 8. **The token.** The functions worker's GitHub token has write access, which every pack's
    functions then hold. With it the flow creates a person's branch, when GitHub has none.
 9. **`ci_fix` that fails.** It fails the run, as before. Other way: a change to `ci_fix`, so
    that CI that still fails goes to the person too.
 10. **The reviewers read the task.** The task's description goes into their instructions, so
     they judge the change against it.
-11. **The start.** neorc's UI, on the flow's page, as for `ci_fix`. A screen of the console can
-    follow.
+11. **The start.** A screen of the pack, in the console, as "Review with report" is. Other
+    way: neorc's UI, on the flow's page, as for `ci_fix`.
 12. **The names** of the sub-flows and of the queue: `full_cycle_code_review_round`,
     `deep_review_round`, `quick_review_round`, `review-triage`.
 13. **The agent's work is first in its round.** A round is the agent's work, then its reviews,

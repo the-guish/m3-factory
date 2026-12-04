@@ -1,7 +1,7 @@
 # One round of full_cycle_code_review's loop of the person: the agent works and the reviews run,
 # in the deep loop, then a person triages what is left.
 name: full_cycle_code_review_round
-version: 2.0.0
+version: 2.1.0
 
 inputs:
   task: string
@@ -64,14 +64,18 @@ steps:
       rounds: flows.deep_round
 
   # A person decides Fix, Ignore or Defer on each card, with a note, then presses Ready or
-  # Rework. No agent ran since the last review. The result, which neorc's manager holds to the
-  # form: {"decision": ["fix", "ignore", ...], "notes": ["...", "", ...], "verdict": "ready"}.
+  # Rework. No agent ran since the last review. The pack's screen ui/triage.ts completes it with
+  # {"decision": ["fix", "ignore", ...], "notes": ["...", "", ...], "verdict": "ready"}. The task
+  # has no form: record checks the result, and a wrong one fails the run.
   triage:
     queue: review-triage
     handler: Decide on each finding of the reviews, then press Ready or Rework.
     params:
       brief: tasks.triage_brief
-    form: triage.form.json
+    fixed_params:
+      # The console's My Queue opens the task on this screen of the pack, in the place of neorc's
+      # UI.
+      m3_screen: x/multi-review/triage
 
   # Writes the findings ignored and deferred to the ledger, a comment of the pull request.
   record:

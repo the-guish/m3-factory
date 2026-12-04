@@ -11,7 +11,7 @@ CI, and a flow that takes a task through all of it:
 | `multi_review` | the review itself. It has no screen: other flows call it as a sub-flow |
 | `review_with_report` | `multi_review` as a sub-flow, then a task for a person to acknowledge the report, on neorc's external queue `review-ack`. The screen "Review with report" starts it |
 | `ci_fix` | waits for CI on a pull request, has a code agent fix what fails, and loops until CI passes. Each round is a run of the sub-flow `ci_fix_round`. neorc's UI starts it |
-| `full_cycle_code_review` | takes a task from its description to a pull request that a person calls ready: a code agent implements it, `ci_fix` and two multi reviews run in nested loops with the fixes of what every reviewer found, and a person triages the rest on neorc's external queue `review-triage`. neorc's UI starts it |
+| `full_cycle_code_review` | takes a task from its description to a pull request that a person calls ready: a code agent implements it, `ci_fix` and two multi reviews run in nested loops with the fixes of what every reviewer found, and a person triages the rest on neorc's external queue `review-triage`. The screen "Full cycle code review" starts it |
 
 ## The form
 
@@ -327,10 +327,18 @@ quick_review_round:            the agent's work (switch) ──► ci (ci_fix) �
 - **After Ready, the person squashes** the pull request into their branch, and opens a pull
   request from it to `main`. An agent's commits carry no sign-off and no verified signature.
   The flow merges nothing.
-- **The triage** is a task with a neorc form, `flows/triage.form.json`. The console's My Queue
-  lists it, and opens it in neorc's UI. `examples/extensions` adds `review-triage` to
+- **The triage** is a task on `review-triage`. The console's My Queue opens it on the pack's
+  screen "Triage a review", `ui/triage.ts`, which the task's fixed param
+  `m3_screen: x/multi-review/triage` names. The screen shows the pull request, how the reviews
+  ended, and a card per finding: its key, how many reviewers found it, severity, title, place and
+  description, three buttons Fix, Ignore and Defer, and a note. Rework and Ready complete the
+  task, once every card has its decision. `examples/extensions` adds `review-triage` to
   `M3_FACTORY_CONSOLE_MY_QUEUES`, and gives the console's caller
   `neorc/queues/review-triage:respond`.
+- **The triage has no neorc form.** neorc takes any result, so `record` checks it: one decision
+  of the three and one note per card, and a verdict of `rework` or `ready`. A wrong result fails
+  the run, with the reason. Opened in neorc's own UI, the task offers a text field for its
+  result.
 - **The agent** is Claude Code on Opus 5.5 at `high`. Its work is one code task, on the code
   worker's default runner, and the fix of `ci_fix` runs on the agent of `MULTI_REVIEW_AGENT`.
   The stand-in agent answers no code task, so the flow takes the real agent, as `ci_fix` does.
@@ -344,8 +352,9 @@ quick_review_round:            the agent's work (switch) ──► ci (ci_fix) �
 | `MULTI_REVIEW_REVIEW_MINUTES` | `60` | one multi review: its reviewers and its consolidation |
 | `MULTI_REVIEW_FIX_MINUTES` | `60` | how long the agent fixes a review's findings |
 
-Start a run in neorc's UI, on the flow's page, as `ada` in `examples/extensions`. The console
-has no screen for it yet.
+The console's screen "Full cycle code review", `ui/cycle.ts`, starts a run. It takes the task,
+the repository and the branch, checks the last two as `prepare` does, and sends the person to My
+Runs. Each triage then comes to My Queue.
 
 ## The run's output
 
@@ -381,11 +390,10 @@ where the report comes once the reviewers end. The run's output is read in neorc
 | `flows/review_with_report.yaml` | the review, then a person's acknowledgement |
 | `flows/ci_fix.yaml`, `flows/ci_fix_round.yaml` | CI fixed until it passes, and one round of it |
 | `flows/full_cycle_code_review.yaml`, `full_cycle_code_review_round.yaml`, `deep_review_round.yaml`, `quick_review_round.yaml` | a task to a ready pull request, and the rounds of its three loops |
-| `flows/triage.form.json` | the form of the task `triage`: a card per finding, then Ready or Rework |
 | `flows/queues.toml` | the worker queue `m3-functions`, of every pack's functions, and the external queues `review-ack` and `review-triage` |
 | `runners/` | `multi-review`, `multi-review-consolidate` and `multi-review-ci-fix`, which `runners.toml` lists |
 | `functions/` | `multi_review_functions.py`, with `plan`, `collect` and `report`; `multi_review_ci.py`, with `ci_fix`'s CI reads; and `multi_review_full_cycle.py`, with the tasks of `full_cycle_code_review`. The functions worker runs them |
-| `ui/` | the screen "Review with report", which starts `review_with_report`; and "Acknowledge a review", off the menu, which completes the task `acknowledge` |
+| `ui/` | the screens "Review with report", which starts `review_with_report`, and "Full cycle code review", which starts `full_cycle_code_review`. Off the menu, "Acknowledge a review" completes the task `acknowledge`, and "Triage a review" the task `triage` |
 | `docs/` | `full_cycle_code_review.md`: the flow's diagrams, rules and decisions |
 
 ## Why it is built this way
