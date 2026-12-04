@@ -1,4 +1,4 @@
-/* multi-review's screen, of the flow review_with_report, in the console's own tokens. */
+/* multi-review's screens, of the flows review_with_report and full_cycle_code_review, in the console's own tokens. */
 .mr-form { display: grid; gap: 12px; }
 .mr-steps { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
 .mr-field { display: grid; gap: 4px; }
@@ -35,3 +35,17 @@
 .mr-response > summary { padding: 6px 10px; }
 .mr-response > p { margin: 4px 10px 4px 34px; }
 .mr-response[open] > p:last-child { margin-bottom: 10px; }
+/* The screen triage, of full_cycle_code_review: a card per finding, with its three decisions. */
+.mr-card { border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); padding: 8px 10px; display: grid; gap: 6px; }
+.mr-card > p { margin: 0; }
+.mr-card[data-decision] { border-left: 3px solid var(--accent); }
+.mr-card-head { display: flex; gap: 8px; align-items: baseline; }
+.mr-card textarea { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--ink); min-height: 48px; resize: vertical; }
+.mr-choices { display: flex; gap: 6px; }
+.mr-choice { font: inherit; cursor: pointer; padding: 2px 12px; border: 1px solid var(--line); border-radius: var(--pill); background: transparent; color: var(--ink); }
+.mr-choice:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.mr-choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.mr-choice[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--panel); font-weight: 600; }
+.mr-state { font-size: 0.85em; font-weight: 600; padding: 0 6px; border: 1px solid currentColor; border-radius: var(--pill); color: var(--muted); }
+.mr-state-stuck { color: var(--leased); }
+.mr-actions > .muted { align-self: center; }
