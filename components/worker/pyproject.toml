@@ -20,6 +20,11 @@ dependencies = [
     # OpenShell's SDK, for the worker's own commands in its sandbox. Its version is the
     # gateway's, which Fabric's OpenShell provider pins.
     "openshell==0.1.2",
+    # The tasks' traces and metrics, over OTLP, when OTEL_EXPORTER_OTLP_ENDPOINT names a
+    # collector, such as the Datadog Agent (m3_worker.telemetry).
+    "opentelemetry-api>=1.45",
+    "opentelemetry-exporter-otlp-proto-http>=1.45",
+    "opentelemetry-sdk>=1.45",
 ]
 
 [project.scripts]

@@ -15,7 +15,7 @@ import grpc
 import httpx
 import pytest
 from fabric_testing import code, result, settings
-from nemo_fabric import Fabric, FabricConfig, FabricRuntimeError, RunResult
+from nemo_fabric import EnvironmentHandle, Fabric, FabricConfig, FabricRuntimeError, RunResult
 from openshell import GatewayError, SandboxClient, SandboxError, TlsConfig
 
 from m3_worker import sandbox as sandbox_module
@@ -24,6 +24,7 @@ from m3_worker.fabric import fabric_config, write_descriptors
 from m3_worker.sandbox import OpenShellSandbox
 from m3_worker.settings import Settings
 from m3_worker.tasks import TaskFailedError, from_inputs
+from m3_worker.telemetry import AgentTelemetry
 
 
 class Authz:
@@ -126,6 +127,8 @@ class Environments:
         self._gateway = gateway
         self.prepared: list[FabricConfig] = []
         self.attached: list[tuple[FabricConfig, Any]] = []
+        self.started_env: list[dict[str, str]] = []
+        """The variables of each runtime that started."""
         self.inputs: list[str] = []
         self.result = result(status="succeeded", output={"response": "Done."})
         self.invoking = asyncio.Event()
@@ -161,12 +164,24 @@ class Environments:
         assert config.environment is not None
         self.attached.append((config, reference.to_mapping()))
         self._gateway.steps.append("attached")
-        return SimpleNamespace(kind="attached", workspace=config.environment.workspace)
+        return EnvironmentHandle.from_mapping(
+            {
+                "environment_id": f"attached-{len(self.attached)}",
+                "provider": "openshell",
+                "control_location": "in_env_control",
+                "workspace": config.environment.workspace,
+                "env": dict(config.environment.env),
+                "ownership": "caller_owned",
+                "connection": dict(config.environment.connection),
+            }
+        )
 
     async def start_runtime_in(self, config: FabricConfig, environment: Any) -> Started:
         assert config.environment is not None
-        assert environment.kind == "attached"
+        assert isinstance(environment, EnvironmentHandle)
+        assert environment.ownership == "caller_owned"
         assert environment.workspace == config.environment.workspace
+        self.started_env.append(dict(environment.env))
         if self._starting:
             raise self._in_use("start")
         self._starting = True
@@ -224,7 +239,7 @@ class Environments:
     async def release_environment(self, environment: Any) -> None:
         if self._starting or self._live:
             raise self._in_use("environment_release")
-        if environment.kind == "owned":
+        if isinstance(environment, SimpleNamespace):
             self._gateway.steps.append(f"no sandbox {environment.name}")
         else:
             self._gateway.steps.append(f"detached {environment.workspace}")
@@ -406,6 +421,26 @@ async def test_an_agent_is_asked_once_more_in_the_runtime_of_its_first_answer(
     # `again` reads the first result alone: the second answer is the run's.
     assert read == ["succeeded"]
     assert gateway.steps == ["attached", "started", "invoked", "invoked", "stopped"]
+
+
+async def test_each_run_starts_with_its_own_variables_in_a_workspaces_attachment(
+    tmp_path: Path, setup: Settings, sandbox: OpenShellSandbox, fabric: Environments
+) -> None:
+    await sandbox.start()
+    for parent in ("00-aa-01", "00-bb-01"):
+        config = fabric_config(
+            from_inputs(code()),
+            setup,
+            name="m3-task-1",
+            workspace="/sandbox/workspaces/workspace-1",
+            timeout_seconds=60.0,
+            descriptors=tmp_path,
+            telemetry=AgentTelemetry(env={"TRACEPARENT": parent}),
+        )
+        await sandbox.run_agent(config, "Make the flaky test steady.")
+    # One attachment for the workspace, and each runtime with the variables of its own run.
+    assert len(fabric.attached) == 1
+    assert fabric.started_env == [{"TRACEPARENT": "00-aa-01"}, {"TRACEPARENT": "00-bb-01"}]
 
 
 def in_workspace(tmp_path: Path, setup: Settings, n: int) -> FabricConfig:

@@ -63,6 +63,8 @@ runner's result is the neorc task's result, and its error fails the task.
 | `M3_RUNNER_PACKS` | a folder of packs, whose runners a task's `runner` may name: each `<pack>/runners/runners.toml` lists its pack's, and `<pack>/runners/` goes on the import path. `extensions/Dockerfile` sets it |
 | `M3_FABRIC_OPENSHELL_SETTINGS_FILE` | the settings of the `fabric-openshell` runner (docs/architecture/components.md, "Settings") |
 | `M3_FACTORY_WORKER_MAX_CONCURRENCY` | the most tasks the worker runs at once, 1 by default |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | a collector of traces and metrics over OTLP/HTTP, such as the Datadog Agent's `http://datadog-agent:4318`: each task is then one trace, with the worker's metrics. OpenTelemetry's other variables apply, such as `OTEL_SERVICE_NAME` (`m3_worker.telemetry`) |
+| `M3_AGENT_OTLP_ENDPOINT` | the collector of the traces and metrics of Claude Code and Codex, as the sandbox reaches it, such as `http://host.openshell.internal:4318`. The sandbox's policy lets them reach it (`m3_worker.telemetry`) |
 
 - The arguments of `m3-worker-neorc` go on to `neorc worker start`, such as `--poll-timeout`.
   `--concurrency` is refused: `M3_FACTORY_WORKER_MAX_CONCURRENCY` sets it.

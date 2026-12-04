@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import Any
 
 from m3_core import AdapterNotFoundError, M3Error, Runner, Task, adapters
+from m3_worker import telemetry
 
 RUNNERS_ENV = "M3_RUNNERS"
 """The image's own runners, as ``name=module:attribute``, split by commas."""
@@ -212,9 +213,16 @@ async def run_task(
 
     Raises ``failed``, ``RunFailedError`` by default, with the run's error, and
     ``RunnerRefusedError`` for a runner the worker does not offer.
+
+    The task is one trace, with the worker's metrics, when ``OTEL_EXPORTER_OTLP_ENDPOINT`` names
+    a collector (``m3_worker.telemetry``).
     """
+    telemetry.start()
     task = Task(id=run_id, inputs=inputs, deadline=deadline)
-    outcome = await (await the_runner(runner)).run(task, deadline)
+    named = runner or os.environ.get("M3_RUNNER") or "default"
+    with telemetry.observe_task(task, named) as ended:
+        outcome = await (await the_runner(runner)).run(task, deadline)
+        ended(outcome)
     if outcome.error is not None:
         raise failed(outcome.error)
     return outcome.result
