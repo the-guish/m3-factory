@@ -52,10 +52,11 @@ This folder runs alone, with one Compose file: build every image, then run them.
 
 ## A real agent
 
-`.env` holds two tokens:
+`.env` holds two tokens, and a key for Codex and OpenCode when "+ Code Task" offers them:
 
     GITHUB_TOKEN=...              pushes to the repositories and opens pull requests
     CLAUDE_CODE_OAUTH_TOKEN=...   a Claude subscription, from `claude setup-token`
+    OPENROUTER_API_KEY=...        optional: an OpenRouter API key, for Codex and OpenCode
 
     ./build.sh
     M3_REPOSITORIES=owner/name ./make-sandbox.sh
@@ -63,6 +64,9 @@ This folder runs alone, with one Compose file: build every image, then run them.
 
 - `make-sandbox.sh` builds the sandbox image, and writes `worker/settings.toml`. The worker takes
   tasks on the repositories of `M3_REPOSITORIES` alone.
+- With `OPENROUTER_API_KEY` in `.env`, the settings add Codex and OpenCode, on the models of
+  OpenRouter that `catalog.toml` lists. Codex speaks OpenAI's Responses API to OpenRouter, and
+  OpenCode its chat completions. Run `make-sandbox.sh` again after adding or removing the key.
 - The gateway makes each sandbox as a container of this host, through the Docker socket, which
   gives it root on the host. It takes Docker 28 or later: Docker 26, as Debian packages it,
   refuses the gateway's copies into a container whose user is `uid:gid`. Docker's own packages
@@ -76,13 +80,14 @@ This folder runs alone, with one Compose file: build every image, then run them.
 
 Only OpenShell's gateway holds the tokens. The worker and the agent hold placeholders.
 
-- `openshell-setup` imports the profiles `openshell/github.yaml` and `openshell/claude.yaml`,
-  and makes the providers `m3-github` and `m3-claude` of the tokens.
+- `openshell-setup` imports the profiles `openshell/github.yaml`, `openshell/claude.yaml` and
+  `openshell/openrouter.yaml`, and makes the providers `m3-github` and `m3-claude` of the tokens,
+  and `m3-openrouter` of the OpenRouter key when `.env` holds one.
 - The sandbox gets both providers. Its `GITHUB_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` hold
   placeholders.
 - The gateway swaps a placeholder for its token on a request to its service alone: GitHub's
-  token for `github.com` and `api.github.com`, Claude's for `api.anthropic.com`. A placeholder
-  sent elsewhere gets a 403.
+  token for `github.com` and `api.github.com`, Claude's for `api.anthropic.com`, OpenRouter's for
+  `openrouter.ai`. A placeholder sent elsewhere gets a 403.
 - git sends `x-access-token:<placeholder>` in Basic, and the gateway swaps it inside. The
   worker's API calls send it as a Bearer.
 - The sandbox's `fabric-agent-ctl` writes the Claude placeholder in Claude Code's credentials

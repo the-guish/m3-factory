@@ -11,6 +11,10 @@
 #                         such as owner/name,owner/other; the script needs one at least
 #     M3_SANDBOX_IMAGE    an image built already, in place of m3-sandbox
 #     M3_GATEWAY_PORT     the gateway's port, 17670 by default, as in agent.yaml
+#
+# With an OPENROUTER_API_KEY in .env, the settings add Codex and OpenCode, on the models of
+# OpenRouter, and the gateway's provider m3-openrouter. The script reads whether .env holds a key,
+# and writes no key.
 set -eu
 
 cd "$(dirname "$0")"
@@ -24,6 +28,12 @@ if [ -z "$image" ]; then
 fi
 id=$(docker image inspect --format '{{.Id}}' "$image")
 listed=$(printf '%s' "$repositories" | sed 's/[^,][^,]*/"&"/g; s/,/, /g')
+providers='"m3-github", "m3-claude"'
+openrouter=no
+if [ -f .env ] && grep -q '^OPENROUTER_API_KEY=..*' .env; then
+    providers="$providers, \"m3-openrouter\""
+    openrouter=yes
+fi
 mkdir -p worker
 cat >worker/settings.toml <<TOML
 # The settings of the worker's fabric-openshell runner. make-sandbox.sh wrote this file.
@@ -38,8 +48,8 @@ gateway = "http://openshell-gateway:${M3_GATEWAY_PORT:-17670}"
 # The image $image, by its id.
 image = "$id"
 # The gateway's providers of the tokens of .env, which openshell-setup makes. The sandbox holds
-# a placeholder of each, and the gateway swaps it on its way to GitHub or Anthropic.
-providers = ["m3-github", "m3-claude"]
+# a placeholder of each, and the gateway swaps it on its way to GitHub, Anthropic or OpenRouter.
+providers = [$providers]
 task_discovery_paths = ["/opt/opencode/node_modules/nemo-fabric-adapters-opencode"]
 
 # git and the worker's API calls reach GitHub straight, with the placeholder of GITHUB_TOKEN.
@@ -59,4 +69,24 @@ settings = { permission_mode = "bypassPermissions" }
 # No key: Claude Code signs in with the subscription of CLAUDE_CODE_OAUTH_TOKEN.
 [harnesses."nvidia.fabric.claude".models.anthropic]
 TOML
+if [ "$openrouter" = yes ]; then
+    cat >>worker/settings.toml <<'TOML'
+
+# Codex and OpenCode reach the models of OpenRouter, with the placeholder of OPENROUTER_API_KEY,
+# which the gateway swaps on its way to openrouter.ai. Codex speaks OpenAI's Responses API there,
+# and OpenCode its chat completions. Codex runs every command without its own sandbox, as Claude
+# Code does with bypassPermissions: OpenShell's sandbox holds them all.
+[harnesses."nvidia.fabric.codex"]
+settings = { sandbox = "danger-full-access" }
+
+[harnesses."nvidia.fabric.codex".models.openrouter]
+api_key_env = "OPENROUTER_API_KEY"
+base_url = "https://openrouter.ai/api/v1"
+
+[harnesses."nvidia.fabric.opencode".models.openrouter]
+api_key_env = "OPENROUTER_API_KEY"
+base_url = "https://openrouter.ai/api/v1"
+TOML
+    printf 'The settings add Codex and OpenCode, for the OPENROUTER_API_KEY of .env.\n'
+fi
 printf 'Wrote worker/settings.toml, for the image %s.\n' "$id"
