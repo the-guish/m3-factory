@@ -1,0 +1,28 @@
+# The provider profile of a ChatGPT plan's access token, for Codex. The sandbox holds a placeholder
+# in M3_CHATGPT_ACCESS_TOKEN, which m3-codex-chatgpt-sign-in writes into Codex's sign-in, and the
+# gateway swaps it in the Bearer header of a request to chatgpt.com alone.
+#
+# The variable is not CODEX_ACCESS_TOKEN: Codex reads that one itself, and then leaves its sign-in.
+#
+# setup.sh imports this profile, and makes the provider m3-chatgpt of the token in .env, when .env
+# holds one. chatgpt.sh gives the gateway each new token.
+id: m3-chatgpt
+display_name: m3-factory ChatGPT
+description: The access token of a ChatGPT plan's sign-in, for Codex in m3-factory's sandbox
+category: inference
+credentials:
+  - name: access_token
+    description: The access token of Codex's sign-in to ChatGPT, from chatgpt.sh
+    env_vars: [M3_CHATGPT_ACCESS_TOKEN]
+    required: true
+    auth_style: bearer
+    header_name: authorization
+endpoints:
+  - host: chatgpt.com
+    port: 443
+    protocol: rest
+    access: read-write
+    enforcement: enforce
+# Codex, as Fabric's Codex adapter bundles it.
+binaries:
+  - /opt/fabric/lib/python3.12/site-packages/codex_cli_bin/bin/codex

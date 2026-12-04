@@ -58,6 +58,9 @@ MAX_BODY = 60_000
 PUBLISH_SECONDS = 60.0
 """The time that a code task keeps before its deadline, for its pushes and its drafts."""
 
+SIGN_IN_SECONDS = 60.0
+"""The most time that a provider's sign-in takes, of the settings' ``sign_in_exec``."""
+
 _log = logging.getLogger(__name__)
 
 
@@ -385,6 +388,13 @@ class FabricOpenShellRunner(Runner):
                 path = getattr(task, field)
                 if path is not None:
                     await self._workspaces.execute(workspace, field, path, _left(deadline))
+            # The sign-in that the settings ask of the model's provider, as late as can be: it
+            # takes the sandbox's placeholders as they are now.
+            access = self._settings.harnesses[task.harness.adapter_id].models[task.model.provider]
+            if access.sign_in_exec:
+                await self._workspaces.sign_in(
+                    access.sign_in_exec, task.model.provider, min(_left(deadline), SIGN_IN_SECONDS)
+                )
             # The agent ends before the deadline, by the time that its drafts take.
             seconds = _left(deadline) - _kept(task)
             if seconds <= 0:

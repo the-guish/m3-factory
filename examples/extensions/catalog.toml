@@ -32,7 +32,8 @@ model = "claude-haiku-4-5"
 label = "Claude Haiku 4.5"
 
 # Codex and OpenCode reach their models through OpenRouter: with agent.yaml, the worker runs them
-# when .env holds an OPENROUTER_API_KEY. A model is OpenRouter's id of it.
+# when .env holds an OPENROUTER_API_KEY. A model is OpenRouter's id of it. Codex reaches the models
+# of the provider openai on a ChatGPT plan, when chatgpt.sh has written its token to .env.
 [[agents]]
 harness = "nvidia.fabric.codex"
 label = "Codex"
@@ -47,6 +48,16 @@ label = "GPT-6.2 Sol"
 provider = "openrouter"
 model = "openai/gpt-6.1-terra"
 label = "GPT-6.1 Terra"
+
+[[agents.models]]
+provider = "openai"
+model = "gpt-5.6-luna"
+label = "GPT-5.6 Luna, on ChatGPT"
+
+[[agents.models]]
+provider = "openai"
+model = "gpt-5.6-terra"
+label = "GPT-5.6 Terra, on ChatGPT"
 
 [[agents]]
 harness = "nvidia.fabric.opencode"

@@ -4,10 +4,13 @@
 # to its service. The worker never holds a token.
 #
 #     M3_GATEWAY_URL           the gateway's address, such as http://openshell-gateway:17670
-#     M3_PROFILES              the folder of github.yaml, claude.yaml and openrouter.yaml
+#     M3_PROFILES              the folder of github.yaml, claude.yaml, openrouter.yaml and
+#                              chatgpt.yaml
 #     GITHUB_TOKEN             the GitHub token
 #     CLAUDE_CODE_OAUTH_TOKEN  the Claude subscription's OAuth token
 #     OPENROUTER_API_KEY       optional: an OpenRouter API key, for Codex and OpenCode
+#     M3_CHATGPT_ACCESS_TOKEN  optional: the access token of a ChatGPT plan, for Codex, which
+#                              chatgpt.sh writes
 set -eu
 
 : "${GITHUB_TOKEN:?set GITHUB_TOKEN in examples/extensions/.env}"
@@ -28,7 +31,7 @@ until openshell provider profile list --global >/dev/null 2>&1; do
     sleep 1
 done
 
-for name in github claude openrouter; do
+for name in github claude openrouter chatgpt; do
     profile="$M3_PROFILES/$name.yaml"
     id=$(sed -n 's/^id: *//p' "$profile")
     openshell provider profile lint -f "$profile"
@@ -47,7 +50,7 @@ done
 
 # The providers are made again, with the tokens of this start. --credential names a variable,
 # so no token is on a command line.
-openshell provider delete m3-github m3-claude m3-openrouter >/dev/null 2>&1 || true
+openshell provider delete m3-github m3-claude m3-openrouter m3-chatgpt >/dev/null 2>&1 || true
 openshell provider create --name m3-github --type m3-github --global-profile \
     --credential GITHUB_TOKEN
 openshell provider create --name m3-claude --type m3-claude --global-profile \
@@ -58,4 +61,10 @@ if [ -n "${OPENROUTER_API_KEY:-}" ]; then
     openshell provider create --name m3-openrouter --type m3-openrouter --global-profile \
         --credential OPENROUTER_API_KEY
     printf 'the gateway holds the provider m3-openrouter\n'
+fi
+# Codex on a ChatGPT plan is optional too: chatgpt.sh writes the token to .env.
+if [ -n "${M3_CHATGPT_ACCESS_TOKEN:-}" ]; then
+    openshell provider create --name m3-chatgpt --type m3-chatgpt --global-profile \
+        --credential M3_CHATGPT_ACCESS_TOKEN
+    printf 'the gateway holds the provider m3-chatgpt\n'
 fi

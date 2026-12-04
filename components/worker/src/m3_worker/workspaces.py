@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Sequence
 from typing import Any, NamedTuple
 
 from m3_worker.sandbox import Completed, Sandbox
@@ -247,6 +248,16 @@ class Workspaces:
         if done.exit_code != 0:
             raise TaskFailedError(
                 f"{field} ended with {done.exit_code}: {_tail(done.stdout + done.stderr)}"
+            )
+
+    async def sign_in(self, command: Sequence[str], provider: str, seconds: float) -> None:
+        """Run the settings' sign-in of a model provider, before its harness starts. A failure
+        ends the task."""
+        done = await self._run(list(command), seconds)
+        if done.exit_code != 0:
+            raise TaskFailedError(
+                f"the sign-in to {provider} ended with {done.exit_code}: "
+                f"{_tail(done.stdout + done.stderr)}"
             )
 
     async def change(self, workspace: Workspace, repository: Repository) -> Change:

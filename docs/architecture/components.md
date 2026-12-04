@@ -376,6 +376,10 @@ base_url = "https://cred-proxy.m3.internal:8443/openai/v1"
 - A harness's `settings` holds the worker's own settings of it. A task's effort goes over them.
 - A harness's `models` holds the route and the variable for each model provider. A task that
   names another provider is refused.
+- A provider's `sign_in_exec` is a command, as its words, that the worker runs in the sandbox
+  before each run on its models. A harness that signs in from a file gets it there, with the
+  sandbox's placeholders as they are then: the gateway gives a placeholder that changes with each
+  new token. A failure ends the task before its agent starts.
 - Codex reaches its model over plain HTTP under a provider's own name, such as `m3-openai`. Under
   the name `openai`, Codex first asks for a WebSocket, which `cred-proxy` has no route for, and
   then falls back to HTTP.
@@ -391,6 +395,10 @@ image has no service of its own.
   hands a harness its model's route as it starts.
 - A harness sends the token's placeholder as its own key. Claude Code sends it in `x-api-key`,
   and Codex and OpenCode send a bearer.
+- `m3-codex-chatgpt-sign-in` writes Codex's sign-in to a ChatGPT plan, with the placeholder of
+  `M3_CHATGPT_ACCESS_TOKEN`, into `CODEX_HOME`, `/sandbox/.codex`. A worker runs it from
+  `sign_in_exec`. Codex reads the plan and the account from a stand-in ID token, and gets no
+  refresh token: the gateway holds the token, and a deployment gives it each new one.
 - The trust bundle of the private CA comes with a deployment. An image for a deployment starts
   from this one, and adds the bundle.
 

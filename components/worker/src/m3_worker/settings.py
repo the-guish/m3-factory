@@ -36,6 +36,10 @@ class ModelAccess(_Frozen):
     """The variable the harness reads its key from. The sandbox holds a placeholder there.
     Without it, the harness signs in by itself: Claude Code from its credentials file."""
     base_url: str | None = None
+    sign_in_exec: tuple[str, ...] = ()
+    """A command, as its words, that the worker runs in the sandbox before each run on this
+    provider's models: such as one that writes the harness's sign-in from a placeholder of the
+    sandbox, which changes with each token that the gateway gets. A failure ends the task."""
 
 
 class HarnessSetup(_Frozen):
