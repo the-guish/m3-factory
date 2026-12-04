@@ -1,21 +1,15 @@
-"""The runners of the pack multi-review that fix a pull request: a code agent commits on the
-pull request's own branch.
+"""The runner ``multi-review-ci-fix`` of the pack multi-review: a code agent fixes what fails
+in a pull request's CI, on the pull request's own branch.
 
-- ``multi-review-ci-fix``: what fails in the pull request's CI. The flow ci_fix hands it the
-  failed checks, with the end of their logs.
-- ``multi-review-fix``: the findings of a review. The flow full_cycle_code_review hands it the
-  findings that every reviewer found, or those that a person marked Fix, each with the person's
-  note.
+The flow ci_fix hands it a brief, in the task's ``prompt``, as one string of JSON: the pull
+request, its branch and head, the agent and its effort, and the failed checks with the end of
+their logs. The runner turns it into a code task whose base and branch are both the pull
+request's branch. The code worker checks the branch out, its agent commits the fix there, and the
+worker pushes the branch: the pull request gets the fix, and its CI runs again. The worker finds
+the pull request open on the branch, and opens no other.
 
-A flow hands its runner a brief, in the task's ``prompt``, as one string of JSON: the pull
-request, its branch and head, the agent and its effort, and what to fix. The runner turns it
-into a code task whose base and branch are both the pull request's branch. The code worker
-checks the branch out, its agent commits the fix there, and the worker pushes the branch: the
-pull request gets the fix, and its CI runs again. The worker finds the pull request open on the
-branch, and opens no other.
-
-The code worker pushes a branch under ``m3/`` alone, as every code task's: the flows take the
-pull requests of m3-factory's own code tasks. The runners ask the agent that
+The code worker pushes a branch under ``m3/`` alone, as every code task's: the flow takes the
+pull requests of m3-factory's own code tasks. The runner asks the agent that
 ``MULTI_REVIEW_AGENT`` names, ``fabric-openshell`` by default.
 """
 
@@ -70,50 +64,6 @@ The failed checks, as JSON:
 ```"""
 
 
-REVIEW_QUESTION = """\
-Every reviewer of a review found the problems below in the pull request {pull_request}: {title}.
-Its branch, {branch}, is checked out at its head, {head}.
-
-Fix each finding. Read what each reviewer says of it: the place, what is wrong, and the fix that
-the reviewer proposes. Find the cause in the code, and fix the cause.
-
-- Keep the fix to what the findings need. Leave the rest of the pull request as it is.
-- Run the tests that cover what you change, when you can, and see them pass.
-- Do not skip, disable or delete a test to make a finding go away.
-- A finding that is wrong gets no change: say why in your summary.
-- Commit the fix on {branch}. The worker pushes it to the pull request.
-
-The findings, as JSON:
-
-```json
-{findings}
-```"""
-
-REWORK_QUESTION = """\
-A person read the reviews of the pull request {pull_request}: {title}. Its branch, {branch}, is
-checked out at its head, {head}. The pull request implements this task:
-
-{task}
-
-The person asks for a fix of each finding below. Each one holds the person's note: follow it
-where it says how.
-
-- Keep the fix to what the findings and their notes need. Leave the rest of the pull request as
-  it is.
-- Run the tests that cover what you change, when you can, and see them pass.
-- Do not skip, disable or delete a test to make a finding go away.
-- Commit the fix on {branch}. The worker pushes it to the pull request.
-
-The findings, as JSON:
-
-```json
-{findings}
-```"""
-
-QUESTIONS = {"review": REVIEW_QUESTION, "rework": REWORK_QUESTION}
-"""The question of ``multi-review-fix``, by its brief's ``kind``."""
-
-
 def _brief(task: Task) -> dict[str, Any]:
     inputs = task.inputs if isinstance(task.inputs, dict) else {}
     try:
@@ -140,27 +90,8 @@ def question(brief: dict[str, Any]) -> str:
     )
 
 
-def fix_question(brief: dict[str, Any]) -> str:
-    """What the agent of ``multi-review-fix`` reads after the code task's own instructions."""
-    asked = QUESTIONS.get(str(brief.get("kind")))
-    if asked is None:
-        raise ValueError(f"kind: expected one of {', '.join(QUESTIONS)}: {brief.get('kind')!r}")
-    findings = brief.get("findings")
-    if not isinstance(findings, list) or not findings:
-        raise ValueError("findings: expected one finding at least")
-    return asked.format(
-        pull_request=brief["pull_request"],
-        title=brief["title"],
-        branch=brief["branch"],
-        head=brief["head"],
-        task=str(brief.get("task") or ""),
-        findings=json.dumps(findings, indent=2, ensure_ascii=False),
-    )
-
-
-def code_task(brief: dict[str, Any], prompt: str | None = None) -> dict[str, Any]:
-    """The code task of a fix: the pull request's branch is both its base and its branch.
-    ``prompt`` is what its agent reads: the question of CI's failures without one."""
+def code_task(brief: dict[str, Any]) -> dict[str, Any]:
+    """The code task of a fix: the pull request's branch is both its base and its branch."""
     agent = AGENTS.get(str(brief.get("agent")))
     if agent is None:
         raise ValueError(f"agent: expected one of {', '.join(AGENTS)}: {brief.get('agent')!r}")
@@ -172,7 +103,7 @@ def code_task(brief: dict[str, Any], prompt: str | None = None) -> dict[str, Any
         "kind": "code",
         "repositories": [{"name": str(brief["repository"]), "base_branch": branch}],
         "branch": branch,
-        "prompt": question(brief) if prompt is None else prompt,
+        "prompt": question(brief),
         "harness": {"adapter_id": agent["harness"], "settings": {"reasoning_effort": effort}},
         "model": {"provider": agent["provider"], "model": agent["model"]},
     }
@@ -197,20 +128,3 @@ class CiFix(Runner):
             left = " It left changes without a commit." if result.get("uncommitted") else ""
             return Outcome(error=f"the agent committed no fix on {brief['branch']}.{left}")
         return outcome
-
-
-class ReviewFix(Runner):
-    """``multi-review-fix``: the fix of a review's findings, or of a person's rework, committed
-    by a code agent and pushed to the pull request.
-
-    An agent that commits nothing ends without an error, unlike a fix of CI: the flow reads
-    that the pull request did not move, and hands the findings to a person."""
-
-    async def run(self, task: Task, deadline: datetime) -> Outcome:
-        try:
-            brief = _brief(task)
-            asked = code_task(brief, fix_question(brief))
-        except (ValueError, KeyError, TypeError) as error:
-            return Outcome(error=f"the fix's brief: {error}")
-        agent = await the_runner(os.environ.get(AGENT) or "fabric-openshell")
-        return await agent.run(Task(id=task.id, inputs=asked, deadline=task.deadline), deadline)

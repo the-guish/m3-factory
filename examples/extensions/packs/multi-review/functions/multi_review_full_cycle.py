@@ -1,24 +1,28 @@
 """The Python tasks of the flow full_cycle_code_review and of its sub-flows, on m3-functions.
 
 full_cycle_code_review takes a task from its description to a pull request that a person calls
-ready (docs/full_cycle_code_review.md). A code agent implements the task on a branch of its own,
-``m3/<branch>``, which starts from the person's branch. Then ci_fix and two multi reviews run in
-nested loops, and the agent fixes the findings that every reviewer found. A person triages the
-rest. These handlers are the parts that need no agent, by the flow that runs them:
+ready (docs/full_cycle_code_review.md). Three loops nest: the person's, the deep review's and the
+quick review's. Every round of the innermost one starts with the code agent's work, on a branch
+of its own, ``m3/<branch>``, which starts from the person's branch. CI and the reviews follow
+it, and a person triages what is left. These handlers are the parts that need no agent, by the
+flow that runs them:
 
-- full_cycle_code_review: ``prepare``, ``work_branch``, ``start_from``, ``implement_deadline``,
-  ``pull_request``, ``approved`` and ``report``.
+- full_cycle_code_review: ``prepare``, ``approved`` and ``report``.
 - full_cycle_code_review_round, one round of the person's loop: ``ledger``, ``settled``,
-  ``triage_brief``, ``verdict``, ``rework_brief``, ``rework_deadline``, ``pushed``, ``record``
-  and ``round_outcome``.
-- deep_review_round, one round of the deep loop: ``settled``, ``gate`` and ``deep_outcome``.
-- quick_review_round, one round of the quick loop: ``ci_passed``.
-- review_and_fix, one multi review and the fix of what every reviewer found:
-  ``review_deadline``, ``agreed``, ``agreed_verdict``, ``fix_brief``, ``fix_deadline``,
-  ``pushed`` and ``outcome``.
+  ``triage_brief``, ``record`` and ``round_outcome``.
+- deep_review_round, one round of the deep loop: ``settled``, ``gate``, ``pull_request_of``,
+  ``review_deadline`` and ``deep_outcome``.
+- quick_review_round, one round of the quick loop: ``work``, ``work_kind``, ``base``,
+  ``prompt``, ``deadline``, ``pull_request``, ``review_gate``, ``review_deadline`` and
+  ``outcome``.
 
 A finding that every reviewer of a review found is **unanimous**, 3/3 with three reviewers. A
 finding that fewer found is **unsettled**. A fix takes the unanimous ones alone.
+
+The agent's **work** in a round follows from the rounds before it, which the flows read with
+``past.``: the fix of a review's unanimous findings, a person's rework, or the task's
+implementation when no round ran yet. Every piece of it is one code task, on the agent's branch.
+The pull request of that branch is read from GitHub where a step needs it.
 
 GitHub is read and written with the functions worker's own client and token, of
 ``m3_worker_basic.github``. ``prepare`` creates the person's branch, which takes
@@ -57,8 +61,8 @@ WORK_PREFIX = "m3/"
 """Where the agent's branch is: the code worker pushes to a branch under ``m3/`` alone."""
 
 AGENT, EFFORT = "claude", "high"
-"""The agent of the fixes and its effort, as ``multi_review_ci.AGENTS`` names them. The flows
-hold the same for the implementation and for ci_fix."""
+"""The agent and its effort, as ``multi_review_ci.AGENTS`` names them. The flows hold the same
+for the agent's code task and for ci_fix."""
 
 MAX_ROUNDS = 20
 """The rounds of the person's loop at most: the ``max_cycles`` of full_cycle_code_review."""
@@ -79,6 +83,48 @@ MOST_TASK_CHARS = 20_000
 MOST_DESCRIPTION_CHARS = 2000
 """The most of a finding's description that a round's outcome keeps. A loop hands every round's
 outcome to its exit condition, and a task's inputs fit in 1 MiB."""
+MOST_DETAIL_CHARS = 2000
+"""The most of a reviewer's detail, and of its fix, that a round's outcome keeps for the agent
+of the fix."""
+
+REVIEW_QUESTION = """\
+Every reviewer of a review found the problems below in the work on the branch {branch}, which is
+checked out.
+
+Fix each finding. Read what each reviewer says of it: the place, what is wrong, and the fix that
+the reviewer proposes. Find the cause in the code, and fix the cause.
+
+- Keep the fix to what the findings need. Leave the rest of the work as it is.
+- Run the tests that cover what you change, when you can, and see them pass.
+- Do not skip, disable or delete a test to make a finding go away.
+- A finding that is wrong gets no change: say why in your summary.
+- Commit the fix on {branch}. The worker pushes it to the pull request.
+
+The findings, as JSON:
+
+```json
+{findings}
+```"""
+
+REWORK_QUESTION = """\
+A person read the reviews of the work on the branch {branch}, which is checked out. The branch
+implements this task:
+
+{task}
+
+The person asks for a fix of each finding below. Each one holds the person's note: follow it
+where it says how.
+
+- Keep the fix to what the findings and their notes need. Leave the rest of the work as it is.
+- Run the tests that cover what you change, when you can, and see them pass.
+- Do not skip, disable or delete a test to make a finding go away.
+- Commit the fix on {branch}. The worker pushes it to the pull request.
+
+The findings, as JSON:
+
+```json
+{findings}
+```"""
 MOST_LEDGER_BYTES = 60_000
 """The most of the ledger's comment, in UTF-8. GitHub takes 65,536 characters in a comment, and
 refuses a longer one: the write would fail after the person's triage. A text holds no more
@@ -108,12 +154,12 @@ def _cut(text: str, most: int) -> str:
 # full_cycle_code_review
 
 
-async def prepare(repository: str, branch: str, task: str) -> dict[str, Any]:
-    """The run's inputs, checked, and the two branches of the work.
+async def prepare(repository: str, branch: str, task: str) -> str:
+    """The run's inputs, checked, and the agent's branch, ``m3/<branch>``: the branch of every
+    code task.
 
-    ``branch`` is the person's branch: GitHub gets it from ``main`` when it has none. The
-    agent's branch is ``m3/<branch>``. ``pull_request`` is the open pull request of the agent's
-    branch into the person's, which a run before left, or ``None``.
+    ``branch`` is the person's branch: GitHub gets it from ``main`` when it has none. An open
+    pull request of the agent's branch into another branch fails the run.
     """
     repository, branch = repository.strip(), branch.strip()
     if not _REPOSITORY.match(repository):
@@ -125,10 +171,9 @@ async def prepare(repository: str, branch: str, task: str) -> dict[str, Any]:
         )
     if not task.strip():
         raise ValueError("task: expected the task's description")
-    work = WORK_PREFIX + branch
+    own = WORK_PREFIX + branch
     owner = repository.split("/", 1)[0]
     async with GitHub() as github:
-        created = False
         if await _head_of_branch(github, repository, branch) is None:
             main = await _head_of_branch(github, repository, MAIN)
             if main is None:
@@ -136,26 +181,17 @@ async def prepare(repository: str, branch: str, task: str) -> dict[str, Any]:
             await github.post(
                 f"/repos/{repository}/git/refs", {"ref": f"refs/heads/{branch}", "sha": main}
             )
-            created = True
         found = await github.get(
-            f"/repos/{repository}/pulls", head=f"{owner}:{work}", state="open", per_page=10
+            f"/repos/{repository}/pulls", head=f"{owner}:{own}", state="open", per_page=10
         )
-    pull_request: str | None = None
     for pull in found if isinstance(found, list) else []:
         into = str(pull["base"]["ref"])
         if into != branch:
             raise RuntimeError(
-                f"{work} has an open pull request into {into}, {pull['html_url']}: close it, "
+                f"{own} has an open pull request into {into}, {pull['html_url']}: close it, "
                 f"or enter {into}"
             )
-        pull_request = str(pull["html_url"])
-    return {
-        "repository": repository,
-        "branch": branch,
-        "work_branch": work,
-        "created": created,
-        "pull_request": pull_request,
-    }
+    return own
 
 
 async def _head_of_branch(github: GitHub, repository: str, branch: str) -> str | None:
@@ -169,38 +205,18 @@ async def _head_of_branch(github: GitHub, repository: str, branch: str) -> str |
     return str(found["object"]["sha"])
 
 
-def work_branch(prepared: dict[str, Any]) -> str:
-    """The agent's branch, ``m3/<branch>``: the branch of the code task."""
-    return str(prepared["work_branch"])
-
-
-def start_from(prepared: dict[str, Any]) -> str:
-    """Where the agent starts: the person's branch, or the agent's own branch while its pull
-    request is open, so that a run after a failed one carries on. The base of the code task."""
-    return str(prepared["work_branch"] if prepared["pull_request"] else prepared["branch"])
-
-
-def implement_deadline(task: str) -> datetime:
-    """When the implementation's agent ends: ``MULTI_REVIEW_TASK_MINUTES`` from now."""
-    return datetime.now(UTC) + _minutes(TASK_MINUTES, 120)
-
-
-def pull_request(prepared: dict[str, Any], implemented: dict[str, Any]) -> str:
-    """The link of the flow's pull request: the draft that the code worker opened, or the one
-    that ``prepare`` found. No pull request fails the run: the agent committed nothing."""
-    drafts = implemented.get("pull_requests") if isinstance(implemented, dict) else None
-    if drafts:
-        return str(drafts[0]["url"])
-    if prepared["pull_request"]:
-        return str(prepared["pull_request"])
-    left = (
-        " It left changes without a commit."
-        if isinstance(implemented, dict) and implemented.get("uncommitted")
-        else ""
+async def _open_pull(github: GitHub, repository: str, work_branch: str) -> dict[str, Any] | None:
+    """The open pull request of the agent's branch into the person's, or ``None``. A run before
+    may have left it: the code worker opens it at the first push of the agent's branch."""
+    owner = repository.split("/", 1)[0]
+    found = await github.get(
+        f"/repos/{repository}/pulls",
+        head=f"{owner}:{work_branch}",
+        base=work_branch.removeprefix(WORK_PREFIX),
+        state="open",
     )
-    raise RuntimeError(
-        f"the agent committed nothing on {prepared['work_branch']}: no pull request.{left}"
-    )
+    opened: dict[str, Any] | None = found[0] if found else None
+    return opened
 
 
 def approved(rounds: list[dict[str, Any]], count: int) -> bool:
@@ -277,13 +293,14 @@ def _cell(text: str) -> str:
 # full_cycle_code_review_round
 
 
-async def ledger(pull_request: str, task: str) -> str:
+async def ledger(repository: str, work_branch: str, task: str) -> str:
     """What every reviewer of this round reads, as multi_review's ``instructions``: the task
     that the pull request implements, and the findings that a person ignored or deferred in the
-    rounds before, which the ledger keeps on the pull request."""
-    plan = multi_review_ci.plan(pull_request, AGENT, EFFORT)
+    rounds before, which the ledger keeps on the pull request. The first round of a new branch
+    has no pull request yet, and so no ledger."""
     async with GitHub() as github:
-        found = await _ledger_comment(github, plan)
+        opened = await _open_pull(github, repository, work_branch)
+        found = opened and await _ledger_comment(github, repository, int(opened["number"]))
     return instructions(task, entries_of(str(found["body"])) if found else [])
 
 
@@ -309,13 +326,11 @@ def instructions(task: str, entries: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-async def _ledger_comment(github: GitHub, plan: dict[str, Any]) -> dict[str, Any] | None:
+async def _ledger_comment(github: GitHub, repository: str, number: int) -> dict[str, Any] | None:
     """The ledger: the pull request's first comment that starts with ``LEDGER``."""
     for page in range(1, 11):
         listed = await github.get(
-            f"/repos/{plan['repository']}/issues/{plan['number']}/comments",
-            per_page=100,
-            page=page,
+            f"/repos/{repository}/issues/{number}/comments", per_page=100, page=page
         )
         for comment in listed:
             if str(comment.get("body") or "").startswith(LEDGER):
@@ -400,23 +415,23 @@ def settled(rounds: list[dict[str, Any]], count: int, most: int) -> bool:
     return rounds[-1]["state"] in ("clean", "stuck") or int(count) >= int(most)
 
 
-def triage_brief(pull_request: str, rounds: list[dict[str, Any]]) -> dict[str, Any]:
+def triage_brief(rounds: list[dict[str, Any]]) -> dict[str, Any]:
     """What the person's triage shows: how the reviews ended, and one card per finding that is
     left. The cards come from the round's last review: its unsettled findings, and its unanimous
-    ones too when a loop is stuck."""
+    ones too when a loop is stuck. ``rounds`` are the rounds of the deep loop."""
     last = rounds[-1]
     review = last["review"]
     stuck = last["state"] != "clean"
-    cards = (review["unanimous"] if stuck else []) + review["unsettled"]
+    unanimous = [{k: v for k, v in f.items() if k != "findings"} for f in review["unanimous"]]
+    cards = (unanimous if stuck else []) + review["unsettled"]
+    quick = [line for r in rounds for line in r["quick"]]
     counts = {
         "deep_reviews": sum(1 for r in rounds if r["deep"]),
-        "quick_reviews": sum(len(r["quick"]) for r in rounds),
-        "fixes": sum(
-            sum(1 for line in [*r["quick"], r["deep"]] if line and line["fixed"]) for r in rounds
-        ),
+        "quick_reviews": sum(1 for line in quick if line["state"] != "stuck"),
+        "fixes": sum(1 for line in quick if line["work"] == "review" and line["pushed"]),
     }
     return {
-        "pull_request": pull_request,
+        "pull_request": last["pull_request"],
         "state": "stuck" if stuck else "clean",
         "summary": _summary(last, cards, counts),
         "findings": cards,
@@ -438,15 +453,15 @@ def _summary(last: dict[str, Any], cards: list[dict[str, Any]], counts: dict[str
         )
         return f"The reviews are clean: no finding of every reviewer is left. {left} {ran}"
     agreed = _count(len(review["unanimous"]), "finding")
-    fix = review["fix"]
-    if fix and not fix["pushed"]:
+    # The quick loop's last round ran no review: its agent committed no fix.
+    if last["quick"][-1]["state"] == "stuck":
         return (
             f"The {tier} review is stuck: the agent committed no fix for its {agreed} of every "
             f"reviewer. Decide on each. {ran}"
         )
     return (
         f"The {tier} review is stuck: its last round still found {agreed} of every reviewer. "
-        f"The agent fixed them last, and no review read that fix. Decide on each. {ran}"
+        f"Decide on each. {ran}"
     )
 
 
@@ -471,86 +486,7 @@ def _decided(brief: dict[str, Any], triage: dict[str, Any]) -> list[dict[str, An
     ]
 
 
-def verdict(brief: dict[str, Any], triage: dict[str, Any]) -> str:
-    """The case of the round's switch rework: ``fix`` when the person pressed Rework with a
-    finding marked Fix, ``skip`` otherwise."""
-    marked = any(f["decision"] == "fix" for f in _decided(brief, triage))
-    return "fix" if triage["verdict"] == "rework" and marked else "skip"
-
-
-async def rework_brief(
-    pull_request: str, brief: dict[str, Any], triage: dict[str, Any], task: str
-) -> str:
-    """What ``multi-review-fix`` needs for the person's rework, as one string of JSON: the
-    findings that the person marked Fix, each with its note, and the task."""
-    marked = [f for f in _decided(brief, triage) if f["decision"] == "fix"]
-    return await _brief(pull_request, "rework", marked, task=_cut(task.strip(), MOST_TASK_CHARS))
-
-
-async def _brief(pull_request: str, kind: str, findings: list[dict[str, Any]], **more: Any) -> str:
-    """A brief of ``multi-review-fix``: the pull request, its branch and head as GitHub has
-    them now, the agent and its effort, and the findings to fix."""
-    plan = multi_review_ci.plan(pull_request, AGENT, EFFORT)
-    async with GitHub() as github:
-        head = await multi_review_ci.head_of(github, plan)
-    return json.dumps(
-        {
-            "kind": kind,
-            "pull_request": plan["pull_request"],
-            "repository": plan["repository"],
-            "branch": head["branch"],
-            "head": head["head"],
-            "title": head["title"],
-            "agent": plan["agent"],
-            "effort": plan["effort"],
-            "findings": findings,
-            **more,
-        },
-        ensure_ascii=False,
-    )
-
-
-def rework_deadline(brief: str) -> datetime:
-    """When the rework's agent ends: ``MULTI_REVIEW_TASK_MINUTES`` after its brief is ready."""
-    return datetime.now(UTC) + _minutes(TASK_MINUTES, 120)
-
-
-async def pushed(brief: str, fix: dict[str, Any]) -> dict[str, Any]:
-    """The fix, as the pull request holds it: waits until the pull request's head moves past
-    the one that the agent started from. A fix with no commit is ``pushed: False``: the agent
-    changed nothing, and the pull request stays where it was."""
-    told = json.loads(brief)
-    result = fix if isinstance(fix, dict) else {}
-    response = result.get("response")
-    answer: dict[str, Any] = {
-        "pushed": False,
-        "before": told["head"],
-        "after": told["head"],
-        "summary": str(response.get("summary", "")) if isinstance(response, dict) else "",
-        "usage": result.get("usage"),
-        "uncommitted": bool(result.get("uncommitted")),
-    }
-    if not result.get("pull_requests"):
-        return answer
-    plan = multi_review_ci.plan(told["pull_request"], told["agent"], told["effort"])
-    poll = min(float(os.environ.get(multi_review_ci.POLL) or 30), 10.0)
-    ends = time.monotonic() + multi_review_ci.PUSH_SECONDS
-    async with GitHub() as github:
-        while True:
-            head = await multi_review_ci.head_of(github, plan)
-            if head["head"] != told["head"]:
-                return {**answer, "pushed": True, "after": head["head"]}
-            if time.monotonic() > ends:
-                raise RuntimeError(
-                    f"{plan['pull_request']} is still at {told['head']}: the fix reached no "
-                    f"commit of {told['branch']}"
-                )
-            await asyncio.sleep(poll)
-
-
-async def record(
-    pull_request: str, brief: dict[str, Any], triage: dict[str, Any]
-) -> dict[str, Any]:
+async def record(brief: dict[str, Any], triage: dict[str, Any]) -> dict[str, Any]:
     """Writes the person's decisions that hold to the ledger: the findings ignored and deferred,
     each with its note. The ledger keeps the last decision of a finding, by its title, and the
     decisions that fit in one comment: ``dropped`` counts the oldest ones that left."""
@@ -565,9 +501,10 @@ async def record(
     }
     if not decided:
         return {**counts, "dropped": 0, "comment": None}
-    plan = multi_review_ci.plan(pull_request, AGENT, EFFORT)
+    plan = multi_review_ci.plan(brief["pull_request"], AGENT, EFFORT)
+    repository = plan["repository"]
     async with GitHub() as github:
-        found = await _ledger_comment(github, plan)
+        found = await _ledger_comment(github, repository, plan["number"])
         # A hand may have written a decision of any size: each one is cut as a new one is.
         kept = [
             _entry(
@@ -579,7 +516,6 @@ async def record(
         held = [*(e for e in kept if e["title"] not in titles), *decided]
         entries = fitting(held)
         body = {"body": ledger_body(entries)}
-        repository = plan["repository"]
         if found:
             written = await github.patch(f"/repos/{repository}/issues/comments/{found['id']}", body)
         else:
@@ -593,12 +529,12 @@ def round_outcome(
     rounds: list[dict[str, Any]],
     brief: dict[str, Any],
     triage: dict[str, Any],
-    rework: dict[str, Any] | None,
     recorded: dict[str, Any],
 ) -> dict[str, Any]:
     """The round of the person: how the reviews ended, each finding with the person's decision,
-    the rework when there is one, and Ready or Rework. The output of
-    full_cycle_code_review_round."""
+    and Ready or Rework. ``marked`` are the findings marked Fix, each with its note: on Rework,
+    the agent of the next round starts with them. The output of full_cycle_code_review_round."""
+    decided = _decided(brief, triage)
     return {
         "pull_request": brief["pull_request"],
         "verdict": triage["verdict"],
@@ -610,9 +546,9 @@ def round_outcome(
         # Without the descriptions: the person's loop hands every round to its exit condition.
         "findings": [
             {k: f[k] for k in ("key", "found", "severity", "title", "where", "decision", "note")}
-            for f in _decided(brief, triage)
+            for f in decided
         ],
-        "rework": rework,
+        "marked": [f for f in decided if f["decision"] == "fix"],
         "ledger": recorded,
     }
 
@@ -626,118 +562,218 @@ def gate(rounds: list[dict[str, Any]]) -> str:
     return "clean" if rounds[-1]["state"] == "clean" else "stuck"
 
 
+def pull_request_of(rounds: list[dict[str, Any]]) -> str:
+    """The pull request's link, as the quick loop's last round holds it: the deep review reads
+    it."""
+    return str(rounds[-1]["pull_request"])
+
+
 def deep_outcome(quick: list[dict[str, Any]], deep: dict[str, Any] | None) -> dict[str, Any]:
-    """One round of the deep loop: ``clean``, ``fixed`` or ``stuck``, with its last review.
-    That is the deep review, or the quick loop's last one when the quick loop is stuck. The
-    output of deep_review_round."""
-    review, tier = (deep, "deep") if deep else (quick[-1], "quick")
+    """One round of the deep loop: ``clean``, ``found`` or ``stuck``, with its last review and
+    that review's ``tier``. The output of deep_review_round.
+
+    ``deep`` is the deep review, and ``found`` is one with a unanimous finding: the agent of the
+    next round starts with their fix. ``deep`` is ``None`` after a quick loop that is not clean:
+    the round is stuck, and holds what the quick loop's last round holds.
+    """
+    last = quick[-1]
+    told = {
+        "pull_request": last["pull_request"],
+        "quick": [
+            {"work": q["work"], "pushed": q["pushed"], "state": q["state"], **_counts(q["review"])}
+            for q in quick
+        ],
+    }
+    if deep is None:
+        return {
+            **told,
+            "state": "stuck",
+            "tier": last["tier"],
+            "review": last["review"],
+            "deep": None,
+        }
+    review = agreed(deep)
+    state = "found" if review["unanimous"] else "clean"
     return {
-        "state": deep["state"] if deep else "stuck",
-        "tier": tier,
+        **told,
+        "state": state,
+        "tier": "deep",
         "review": review,
-        "quick": [_line(q) for q in quick],
-        "deep": _line(deep) if deep else None,
+        "deep": {"state": state, **_counts(review)},
     }
 
 
-def _line(review: dict[str, Any]) -> dict[str, Any]:
-    """A review of a round in a few words: its state, and the findings that its fix took."""
-    fix = review["fix"]
-    return {
-        "state": review["state"],
-        "unanimous": len(review["unanimous"]),
-        "unsettled": len(review["unsettled"]),
-        "fixed": [g["title"] for g in review["unanimous"]] if fix and fix["pushed"] else [],
-    }
+def _counts(review: dict[str, Any]) -> dict[str, int]:
+    return {"unanimous": len(review["unanimous"]), "unsettled": len(review["unsettled"])}
 
 
 # quick_review_round
 
 
-def ci_passed(ci: dict[str, Any]) -> str:
-    """The pull request's link, once ci_fix ended: the review reads it, and so runs after CI."""
-    return str(ci["pull_request"])
+def work(
+    rounds: list[dict[str, Any]],
+    deep_rounds: list[dict[str, Any]],
+    quick_rounds: list[dict[str, Any]],
+) -> str:
+    """What the agent does in a round of the quick loop, as one string of JSON with a ``kind``.
+    It follows from the rounds before this one, the nearest loop first:
+
+    - ``review``: a quick review, or else a deep review, found unanimous findings. The agent
+      fixes them. ``review`` is that review, and ``tier`` says which one.
+    - ``rework``: a person pressed Rework. The agent fixes the ``findings`` marked Fix.
+    - ``none``: a person pressed Rework with no finding marked Fix. The reviews read the branch
+      as it stands.
+    - ``implement``: no round ran yet. The agent implements the task.
+    """
+    told: dict[str, Any] = {"kind": "implement"}
+    if quick_rounds:
+        told = {"kind": "review", "tier": "quick", "review": quick_rounds[-1]["review"]}
+    elif deep_rounds:
+        told = {"kind": "review", "tier": "deep", "review": deep_rounds[-1]["review"]}
+    elif rounds:
+        marked = rounds[-1]["marked"]
+        told = {"kind": "rework", "findings": marked} if marked else {"kind": "none"}
+    return json.dumps(told, ensure_ascii=False)
 
 
-# review_and_fix
+def work_kind(work: str) -> str:
+    """The case of the round's switch implementer: ``none`` when the agent has nothing to do,
+    ``work`` otherwise."""
+    return "none" if json.loads(work)["kind"] == "none" else "work"
 
 
-def review_deadline(pull_request: str) -> datetime:
-    """When the multi review ends: ``MULTI_REVIEW_REVIEW_MINUTES`` from now."""
+async def base(repository: str, work_branch: str) -> str:
+    """Where the agent starts, the base of its code task: the person's branch, or the agent's
+    own branch once its pull request is open. So a fix commits on the pull request's branch,
+    and a run after a failed one carries on."""
+    async with GitHub() as github:
+        opened = await _open_pull(github, repository, work_branch)
+    return work_branch if opened else work_branch.removeprefix(WORK_PREFIX)
+
+
+def prompt(work: str, task: str, work_branch: str) -> str:
+    """What the agent reads: the task itself for the implementation, and a question with the
+    findings for a fix. A review's fix holds its unanimous findings alone, each with every
+    reviewer's place, detail and fix. A person's rework holds the findings marked Fix, each with
+    its note, and the task."""
+    told = json.loads(work)
+    if told["kind"] == "implement":
+        return task
+    review = told["kind"] == "review"
+    return (REVIEW_QUESTION if review else REWORK_QUESTION).format(
+        branch=work_branch,
+        task=_cut(task.strip(), MOST_TASK_CHARS),
+        findings=json.dumps(
+            told["review"]["unanimous"] if review else told["findings"],
+            indent=2,
+            ensure_ascii=False,
+        ),
+    )
+
+
+def deadline(work: str) -> datetime:
+    """When the agent's work ends, from now: ``MULTI_REVIEW_FIX_MINUTES`` for a review's
+    findings, ``MULTI_REVIEW_TASK_MINUTES`` for the implementation and for a person's rework."""
+    review = json.loads(work)["kind"] == "review"
+    return datetime.now(UTC) + (
+        _minutes(FIX_MINUTES, 60) if review else _minutes(TASK_MINUTES, 120)
+    )
+
+
+async def pull_request(repository: str, work_branch: str, done: dict[str, Any] | None) -> str:
+    """The link of the agent's pull request, once it holds the head of the agent's branch: the
+    code worker pushed, and GitHub moves the pull request after the branch. ``done`` is the
+    code task's result, or ``None`` when the agent had nothing to do. No pull request fails the
+    run: the agent committed nothing."""
+    result = done if isinstance(done, dict) else {}
+    poll = min(float(os.environ.get(multi_review_ci.POLL) or 30), 10.0)
+    ends = time.monotonic() + multi_review_ci.PUSH_SECONDS
+    async with GitHub() as github:
+        while True:
+            opened = await _open_pull(github, repository, work_branch)
+            if opened is None and not result.get("pull_requests"):
+                left = " It left changes without a commit." if result.get("uncommitted") else ""
+                raise RuntimeError(
+                    f"the agent committed nothing on {work_branch}: no pull request.{left}"
+                )
+            head = await _head_of_branch(github, repository, work_branch)
+            if opened and opened["head"]["sha"] == head:
+                return str(opened["html_url"])
+            if time.monotonic() > ends:
+                raise RuntimeError(f"the pull request of {work_branch} does not hold {head}")
+            await asyncio.sleep(poll)
+
+
+def review_gate(work: str, done: dict[str, Any] | None) -> str:
+    """The case of the round's switch reviewers: ``stuck`` when the agent committed no fix for
+    a review's findings, ``review`` otherwise. The same code would get the same findings, so a
+    stuck round runs no review. A rework with no commit still gets its reviews: the reviewers
+    of this round read the person's new decisions."""
+    return "stuck" if json.loads(work)["kind"] == "review" and not _committed(done) else "review"
+
+
+def _committed(done: dict[str, Any] | None) -> bool:
+    """Whether the code worker pushed a commit of the agent's: a code task's result names its
+    pull request then."""
+    return isinstance(done, dict) and bool(done.get("pull_requests"))
+
+
+def review_deadline(after: Any) -> datetime:
+    """When the multi review ends: ``MULTI_REVIEW_REVIEW_MINUTES`` from now. ``after`` is what
+    the review waits for."""
     return datetime.now(UTC) + _minutes(REVIEW_MINUTES, 60)
 
 
 def agreed(review: dict[str, Any]) -> dict[str, Any]:
-    """The merged findings of a multi review, split: ``unanimous`` are those that every
-    reviewer's findings link to, ``unsettled`` the others. Each holds its reviewers' own
-    findings, which the fix's agent reads."""
+    """A multi review as a round keeps it, its merged findings split. ``unanimous`` are those
+    that every reviewer's findings link to, each with its reviewers' own findings, which the
+    fix's agent reads. ``unsettled`` are the others. The long texts are cut: a loop hands every
+    round's outcome to its exit condition, and a task's inputs fit in 1 MiB."""
     total = len(review["reviewers"])
     split: dict[str, list[dict[str, Any]]] = {"unanimous": [], "unsettled": []}
     for group in review["findings"]:
-        own = [
-            {
-                "reviewer": reviewer,
-                **{
-                    k: review["reviews"][reviewer]["findings"][link["finding"] - 1][k]
-                    for k in ("severity", "title", "file", "line", "detail", "fix")
-                },
-            }
-            for reviewer, link in sorted(group["links"].items())
-        ]
+        own = []
+        for reviewer, link in sorted(group["links"].items()):
+            found = review["reviews"][reviewer]["findings"][link["finding"] - 1]
+            own.append(
+                {
+                    "reviewer": reviewer,
+                    **{k: found[k] for k in ("severity", "title", "file", "line")},
+                    "detail": _cut(str(found["detail"]), MOST_DETAIL_CHARS),
+                    "fix": _cut(str(found["fix"]), MOST_DETAIL_CHARS),
+                }
+            )
         places = [f["file"] + (f":{f['line']}" if f["line"] else "") for f in own]
-        split["unanimous" if len(own) == total else "unsettled"].append(
-            {
-                "key": group["key"],
-                "found": f"{len(own)}/{total}",
-                "severity": group["severity"],
-                "title": group["title"],
-                "description": group["description"],
-                "where": ", ".join(dict.fromkeys(places)),
-                "findings": own,
-            }
-        )
-    return {"pull_request": review["pull_request"], "reviewers": review["reviewers"], **split}
+        card = {
+            "key": group["key"],
+            "found": f"{len(own)}/{total}",
+            "severity": group["severity"],
+            "title": group["title"],
+            "description": _cut(group["description"], MOST_DESCRIPTION_CHARS),
+            "where": ", ".join(dict.fromkeys(places)),
+        }
+        if len(own) == total:
+            split["unanimous"].append({**card, "findings": own})
+        else:
+            split["unsettled"].append(card)
+    return {"reviewers": review["reviewers"], **split}
 
 
-def agreed_verdict(agreed: dict[str, Any]) -> str:
-    """The case of the switch fix: ``fix`` with a unanimous finding, ``clean`` without."""
-    return "fix" if agreed["unanimous"] else "clean"
+def outcome(
+    work: str, done: dict[str, Any] | None, pull_request: str, review: dict[str, Any] | None
+) -> dict[str, Any]:
+    """One round of the quick loop: the agent's work, then ``clean``, ``found`` or ``stuck``,
+    with its review and that review's ``tier``. The output of quick_review_round.
 
-
-async def fix_brief(pull_request: str, agreed: dict[str, Any]) -> str:
-    """What ``multi-review-fix`` needs to fix a review's findings, as one string of JSON: the
-    unanimous findings alone, each with every reviewer's place, detail and fix."""
-    return await _brief(pull_request, "review", agreed["unanimous"])
-
-
-def fix_deadline(brief: str) -> datetime:
-    """When the fix's agent ends: ``MULTI_REVIEW_FIX_MINUTES`` after its brief is ready."""
-    return datetime.now(UTC) + _minutes(FIX_MINUTES, 60)
-
-
-def outcome(agreed: dict[str, Any], fix: dict[str, Any] | None) -> dict[str, Any]:
-    """One multi review with its fix: ``clean`` without a unanimous finding, ``fixed`` once the
-    pull request holds the fix, ``stuck`` when the agent committed none. The output of
-    review_and_fix."""
-    state = "clean" if fix is None else "fixed" if fix["pushed"] else "stuck"
-    return {
-        "pull_request": agreed["pull_request"],
-        "state": state,
-        "reviewers": agreed["reviewers"],
-        "unanimous": [_card(g) for g in agreed["unanimous"]],
-        "unsettled": [_card(g) for g in agreed["unsettled"]],
-        "fix": fix,
-    }
-
-
-def _card(group: dict[str, Any]) -> dict[str, Any]:
-    """A merged finding as a round keeps it, and as the triage shows it: without its
-    reviewers' own findings."""
-    return {
-        "key": group["key"],
-        "found": group["found"],
-        "severity": group["severity"],
-        "title": group["title"],
-        "description": _cut(group["description"], MOST_DESCRIPTION_CHARS),
-        "where": group["where"],
-    }
+    ``done`` is the code task's result, and ``review`` the quick review. ``found`` is a review
+    with a unanimous finding: the agent of the next round starts with their fix. ``review`` is
+    ``None`` in a stuck round, whose agent committed no fix for a review's findings: the round
+    holds that review, which a person triages.
+    """
+    told = json.loads(work)
+    did = {"pull_request": pull_request, "work": told["kind"], "pushed": _committed(done)}
+    if review is None:
+        return {**did, "state": "stuck", "tier": told["tier"], "review": told["review"]}
+    kept = agreed(review)
+    state = "found" if kept["unanimous"] else "clean"
+    return {**did, "state": state, "tier": "quick", "review": kept}
