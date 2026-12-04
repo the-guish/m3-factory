@@ -51,7 +51,11 @@ class Task(_Model):
     inputs: Annotated[dict[str, JsonValue], AfterValidator(_storable)]
     deadline: AwareDatetime
     id: str | None = None
-    """The queue's id of the task, such as a random UUID."""
+    """The queue's id of the task, such as a random UUID, or neorc's id of the task."""
+    run_id: str | None = None
+    """The id of the run that holds the task, such as neorc's id of the flow's run."""
+    attempt: int | None = None
+    """The task's attempt, from 1: a task that runs again after a lost lease counts up."""
 
 
 class Lease(_Model):
@@ -64,10 +68,16 @@ class Lease(_Model):
 
 
 class Outcome(_Model):
-    """How a run ended: with a result, or with an error, and never with both."""
+    """How a run ended: with a result, or with an error, and never with both.
+
+    ``usage`` holds what the run's agent used, its tokens and its cost, beside either one.
+    """
 
     result: Json = None
     error: Annotated[str, StringConstraints(min_length=1), AfterValidator(_storable)] | None = None
+    usage: Json = None
+    """What the run's agent used: ``m3_worker.usage`` holds its shape. ``None`` without an
+    agent, or before its first answer."""
 
     @model_validator(mode="after")
     def _one_alone(self) -> Self:

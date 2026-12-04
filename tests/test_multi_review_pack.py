@@ -35,7 +35,12 @@ PULL_REQUEST = "https://github.com/example/web/pull/7"
 ACKNOWLEDGEMENTS = "review-ack"
 
 sys.path.insert(0, str(PACK / "runners"))
-from multi_review import Consolidation, majority, problems_of  # noqa: E402
+from multi_review import (  # noqa: E402
+    Consolidation,
+    MultiReviewConsolidate,
+    majority,
+    problems_of,
+)
 from multi_review_functions import plan  # noqa: E402
 from packs_testing import code_location, forget_modules  # noqa: E402
 
@@ -253,6 +258,58 @@ def test_the_runner_finds_every_problem_of_a_consolidation() -> None:
         "reviewer-1's finding 2 is in no group",
         "reviewer-2's finding 1 is in 2 groups",
     ]
+
+
+async def test_a_consolidation_asked_twice_hands_on_its_task_and_both_usages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wrong: JsonValue = {"findings": []}
+    right: JsonValue = {
+        "findings": [
+            {
+                "key": "G1",
+                "title": "t",
+                "description": "d",
+                "severity": "blocker",
+                "links": {"reviewer-2": {"finding": 1, "severity": "blocker"}},
+            }
+        ]
+    }
+    answers = iter([wrong, right])
+    asked: list[Task] = []
+
+    class Agent(Runner):
+        async def run(self, task: Task, deadline: datetime) -> Outcome:
+            asked.append(task)
+            invocation: JsonValue = {"seq": 1, "input_tokens": 5, "cost_usd": 0.25}
+            usage: JsonValue = {"task_id": task.id, "invocations": [invocation], "total": {}}
+            return Outcome(result={"response": next(answers), "usage": None}, usage=usage)
+
+    monkeypatch.setenv("MULTI_REVIEW_AGENT", "stand-in-agent")
+    use_runner(Agent(), "stand-in-agent")
+    finding = {"finding": 1, "severity": "blocker", "title": "t", "file": "f", "line": 1}
+    reviews = [{"reviewer": "reviewer-2", "findings": [{**finding, "detail": "d"}]}]
+    brief = json.dumps({"reviews": reviews})
+    task = Task(
+        id="task-1",
+        run_id="run-1",
+        attempt=2,
+        inputs={"pull_request": PULL_REQUEST, "prompt": brief},
+        deadline=datetime(2100, 1, 1, tzinfo=UTC),
+    )
+    try:
+        outcome = await MultiReviewConsolidate().run(task, task.deadline)
+    finally:
+        use_runner(None, "stand-in-agent")
+
+    assert outcome.error is None
+    # The agent's two tasks are this task, with its run and its attempt.
+    assert [(a.id, a.run_id, a.attempt) for a in asked] == [("task-1", "run-1", 2)] * 2
+    usage: Any = outcome.usage
+    assert usage["task_id"] == "task-1"
+    assert [entry["seq"] for entry in usage["invocations"]] == [1, 2]
+    assert usage["total"]["input_tokens"] == 10
+    assert usage["total"]["cost_usd"] == 0.5
 
 
 def test_the_pack_brings_its_two_runners() -> None:

@@ -2,7 +2,8 @@
 
 A handler of the code location builds the task's inputs from its flow's, and calls
 ``run_task``. The runner's result is the neorc task's result. The runner's error fails the neorc
-task.
+task. The runner's usage is the neorc task's metadata, as ``{"usage": ...}``, whether the task
+succeeds or fails: an ETL reads it from neorc, with the task's run.
 
 A task may name its runner, by one of the names this worker offers
 (docs/architecture/ports-and-adapters.md, "A runner of your own"):
@@ -40,7 +41,9 @@ from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Any
 
-from m3_core import AdapterNotFoundError, M3Error, Runner, Task, adapters
+from neorc_core import TaskFailedError, TaskResult
+
+from m3_core import AdapterNotFoundError, M3Error, Outcome, Runner, Task, adapters
 
 RUNNERS_ENV = "M3_RUNNERS"
 """The image's own runners, as ``name=module:attribute``, split by commas."""
@@ -54,8 +57,18 @@ _runners: dict[str | None, Runner] = {}
 _making = asyncio.Lock()
 
 
-class RunFailedError(M3Error):
-    """The run of the task ended with an error. neorc fails the task with the message."""
+class RunFailedError(M3Error, TaskFailedError):
+    """The run of the task ended with an error. neorc fails the task with the message.
+
+    ``usage`` is what the run spent before it failed, and neorc stores it as the task's metadata.
+    neorc's error names the class before the message, as it names any other exception.
+    """
+
+    def __init__(self, error: str, *, usage: Any = None) -> None:
+        TaskFailedError.__init__(self, error, metadata=_metadata(usage))
+        self.usage = usage
+        # The error that neorc stores: str() of the exception stays the bare error.
+        self.message = f"{type(self).__name__}: {error}"
 
 
 class RunnerRefusedError(RunFailedError):
@@ -202,19 +215,51 @@ async def run_task(
     run_id: str,
     deadline: datetime,
     runner: str | None = None,
-    failed: type[M3Error] = RunFailedError,
+    failed: type[RunFailedError] = RunFailedError,
+    task_id: str = "",
+    attempt: int = 1,
 ) -> Any:
     """Run the task with these inputs on the runner that ``runner`` names, and return its result.
 
     ``runner`` is a name this worker offers (``runner_names``); ``None`` or empty is the runner
-    of ``M3_RUNNER``. ``run_id`` is the neorc run's id, and names the task. A task that runs
-    twice, after a lost lease, has the same id. ``deadline`` ends the run.
+    of ``M3_RUNNER``. ``run_id`` is the neorc run's id. ``task_id`` is the neorc task's id, and
+    names the task: an empty one is the run's id. ``attempt`` counts the task's runs, from 1: a
+    task that runs twice, after a lost lease, has the same id and the next attempt.
+    ``deadline`` ends the run.
 
-    Raises ``failed``, ``RunFailedError`` by default, with the run's error, and
+    A run that reports its usage returns its result in neorc's ``TaskResult``, with the usage as
+    the task's metadata. A run without usage returns the bare result.
+
+    Raises ``failed``, ``RunFailedError`` by default, with the run's error and its usage, and
     ``RunnerRefusedError`` for a runner the worker does not offer.
     """
-    task = Task(id=run_id, inputs=inputs, deadline=deadline)
-    outcome = await (await the_runner(runner)).run(task, deadline)
+    outcome = await run_outcome(
+        inputs, run_id=run_id, deadline=deadline, runner=runner, task_id=task_id, attempt=attempt
+    )
     if outcome.error is not None:
-        raise failed(outcome.error)
-    return outcome.result
+        raise failed(outcome.error, usage=outcome.usage)
+    if outcome.usage is None:
+        return outcome.result
+    return TaskResult(outcome.result, metadata=_metadata(outcome.usage))
+
+
+async def run_outcome(
+    inputs: Any,
+    *,
+    run_id: str,
+    deadline: datetime,
+    runner: str | None = None,
+    task_id: str = "",
+    attempt: int = 1,
+) -> Outcome:
+    """Run the task as ``run_task`` does, and return the runner's whole outcome: its result or
+    its error, and its usage."""
+    task = Task(
+        id=task_id or run_id, run_id=run_id, attempt=attempt, inputs=inputs, deadline=deadline
+    )
+    return await (await the_runner(runner)).run(task, deadline)
+
+
+def _metadata(usage: Any) -> Any:
+    """The neorc task's metadata of a run's usage: none without usage."""
+    return None if usage is None else {"usage": usage}

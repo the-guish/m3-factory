@@ -80,6 +80,8 @@ The worker runs each task with NeMo Fabric, in an OpenShell sandbox that the wor
   the task's inputs. A handler that does not fit stops the start.
 - A run's error fails the neorc task, with the error as the task's error. A result becomes the
   task's result, and the run's output.
+- The flow passes the handler `neorc.task_id` and `neorc.attempts`, beside `neorc.flow_run_id`.
+  The task's id names the task, and the usage of its agent holds all three ("The usage").
 - The flow's input `branch` names the task's branch. A task that neorc runs twice pushes over the
   branch of its first run.
 - A refused secret stops neorc's worker, and ends the task in hand: neorc's rule.
@@ -140,6 +142,44 @@ The `fabric-openshell` runner takes seven steps for a task.
 - A cancelled run stops its agent while the agent works, and frees its workspace. Fabric answers
   a cancellation only once an invocation has ended, so the worker stops the runtime itself.
 
+### The usage
+
+The outcome of a run holds the usage of its agent, beside the result or the error.
+
+```json
+{
+  "run_id": "...", "task_id": "...", "attempt": 1,
+  "harness": "nvidia.fabric.claude", "provider": "anthropic", "model": "claude-opus-5-5",
+  "invocations": [
+    {"seq": 1, "status": "succeeded", "session_id": "...",
+     "input_tokens": 12, "output_tokens": 500, "cache_read_tokens": 3000,
+     "cache_write_tokens": 800, "cost_usd": 0.42, "num_turns": 3, "duration_ms": 1200,
+     "model_usage": {}}
+  ],
+  "total": {"input_tokens": 12, "output_tokens": 500, "cache_read_tokens": 3000,
+            "cache_write_tokens": 800, "cost_usd": 0.42}
+}
+```
+
+- `invocations` holds an entry for each invocation of the harness, in order. An answer that the
+  worker refuses and asks again for adds a second one.
+- A count holds Anthropic's meaning for every harness. `input_tokens` excludes the cache's reads,
+  and the cache's writes that the harness counts apart.
+- `cost_usd` is the invocation's cost that the harness reports, at the API's list prices. The
+  worker computes no price.
+- A field that the harness does not report is `null`. Codex and OpenCode report no cost.
+- `total` sums each count that the invocations report. Its `cost_usd` is `null` when an
+  invocation's cost is.
+- The usage stays on a failed run whose agent answered: a refused answer, a failed invocation, a
+  failed draft, or a deadline after the answer.
+- A run whose agent never answered has no usage: a refused task, failed executables, or a
+  deadline or a cancellation before the first answer.
+- `m3_worker.usage` holds the record's code. A runner of a pack that asks its agent more than
+  once combines the records with `combined`.
+- neorc stores the usage as its task's metadata, `{"usage": ...}`, on a succeeded task and on a
+  failed one. An ETL reads it from neorc's tasks, by run (`GET /runs/{run_id}/tasks`).
+  m3-factory keeps no store of the usage.
+
 ### The tasks
 
 A task of an agent is a code task or a review task. Both name their harness and their model as
@@ -197,7 +237,8 @@ A code task ends in draft pull requests.
   pushes each branch that holds commits, and opens its draft pull request.
 - A draft takes the subject of the branch's last commit as its title. Its description is the
   agent's response.
-- The result holds `response`, `usage`, `pull_requests`, `uncommitted` and `failed`.
+- The result holds `response`, `usage`, `pull_requests`, `uncommitted` and `failed`. Its `usage`
+  is Fabric's usage of the last invocation: the outcome's usage holds every invocation.
   `pull_requests` lists each draft's repository, branch and link, and `uncommitted` names the
   repositories where the agent left changes without a commit.
 - A draft that fails leaves the other drafts open. `failed` then lists the repository, its

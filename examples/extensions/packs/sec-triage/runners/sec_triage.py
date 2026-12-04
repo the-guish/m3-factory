@@ -132,20 +132,29 @@ class StructuredReview(Runner):
         }
         # The agent is the code worker's: its sandbox serves the three runners.
         agent = await the_runner(os.environ.get(AGENT) or "fabric-openshell")
-        outcome = await agent.run(Task(id=task.id, inputs=asked, deadline=task.deadline), deadline)
+        # The agent's task is this task, with its run and its attempt: its usage names them.
+        asks = Task(
+            id=task.id,
+            run_id=task.run_id,
+            attempt=task.attempt,
+            inputs=asked,
+            deadline=task.deadline,
+        )
+        outcome = await agent.run(asks, deadline)
         if outcome.error is not None:
             return outcome
         response = outcome.result.get("response") if isinstance(outcome.result, dict) else None
         try:
             answer = self.answer.model_validate(response)
         except ValidationError as error:
-            return Outcome(error=f"the agent's answer does not fit: {error}")
+            return Outcome(error=f"the agent's answer does not fit: {error}", usage=outcome.usage)
         return Outcome(
             result={
                 **answer.model_dump(mode="json"),
                 "model": self.model,
                 "effort": self.effort or None,
-            }
+            },
+            usage=outcome.usage,
         )
 
 

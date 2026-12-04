@@ -12,8 +12,11 @@ from m3_core import Outcome, Runner, Task
 
 
 class ReceiptRunner(Runner):
-    """Prints ``task received``, with the task's id when the task has one."""
+    """Prints ``task received``, with the task's id and its run's id when the task has them."""
 
     async def run(self, task: Task, deadline: datetime) -> Outcome:
-        print("task received" if task.id is None else f"task received {task.id}", flush=True)
+        said = "task received" if task.id is None else f"task received {task.id}"
+        if task.run_id is not None:
+            said += f" of the run {task.run_id}"
+        print(said, flush=True)
         return Outcome(result="received")

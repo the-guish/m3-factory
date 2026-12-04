@@ -21,3 +21,9 @@ async def test_the_runner_prints_the_tasks_id(capsys: pytest.CaptureFixture[str]
 async def test_a_task_without_an_id_is_received_too(capsys: pytest.CaptureFixture[str]) -> None:
     await ReceiptRunner().run(Task(inputs={}, deadline=DEADLINE), DEADLINE)
     assert capsys.readouterr().out == "task received\n"
+
+
+async def test_the_runner_prints_the_tasks_run(capsys: pytest.CaptureFixture[str]) -> None:
+    task = Task(id="t1", run_id="r1", attempt=1, inputs={}, deadline=DEADLINE)
+    await ReceiptRunner().run(task, DEADLINE)
+    assert capsys.readouterr().out == "task received t1 of the run r1\n"

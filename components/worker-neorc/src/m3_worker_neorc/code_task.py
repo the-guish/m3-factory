@@ -64,12 +64,15 @@ async def run_code_task(
     model: str,
     deadline: datetime,
     runner: str = "",
+    task_id: str = "",
+    attempt: int = 1,
 ) -> Any:
     """Run the code task, and return its result: its drafts, the agent's response, the usage.
 
-    ``run_id`` is the neorc run's id, and names the task. ``branch`` is the branch of the task's
-    work, under ``m3/``: a task that runs twice, after a lost lease, pushes over the branch of
-    its first run.
+    ``run_id`` is the neorc run's id, and ``task_id`` the neorc task's: it names the task, and
+    an empty one is the run's id. ``attempt`` counts the task's runs, from 1. ``branch`` is the
+    branch of the task's work, under ``m3/``: a task that runs twice, after a lost lease, pushes
+    over the branch of its first run.
 
     ``runner`` names one of the runners this worker offers, such as ``fabric-openshell`` or a
     runner of the image's own; empty is the runner of ``M3_RUNNER`` (``runs.py``).
@@ -87,5 +90,11 @@ async def run_code_task(
         model=model,
     )
     return await run_task(
-        inputs, run_id=run_id, deadline=deadline, runner=runner, failed=CodeTaskFailedError
+        inputs,
+        run_id=run_id,
+        deadline=deadline,
+        runner=runner,
+        failed=CodeTaskFailedError,
+        task_id=task_id,
+        attempt=attempt,
     )

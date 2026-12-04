@@ -19,7 +19,9 @@ the neorc worker receives it, claims it, and calls the handler with the run's in
 
 | input | holds |
 |---|---|
-| `run_id` | the run's id, from `neorc.flow_run_id`: it names the task |
+| `run_id` | the run's id, from `neorc.flow_run_id` |
+| `task_id` | the task's id, from `neorc.task_id`: it names the task, and is the run's id when empty |
+| `attempt` | the task's attempt, from `neorc.attempts`: 1 at first, and more after a lost lease |
 | `repository`, `base_branch` | the repository, as `owner/name`, and the branch the agent starts from |
 | `branch` | the task's branch, under `m3/`: the worker pushes it by force and opens its draft from it |
 | `prompt` | the task's description |
@@ -33,6 +35,15 @@ The handler builds a code task's inputs from them (docs/architecture/components.
 and hands the task to the runner it names. The runner's result becomes the neorc task's result,
 and the run's output. The runner's error fails the neorc task, with the error.
 
+- `task_id` and `attempt` have defaults, so a flow that passes neither still loads. Each flow of
+  m3-factory passes both.
+- The runner's outcome holds the usage of the task's agent, with the run's id, the task's id and
+  its attempt (docs/architecture/components.md, "The usage"). `run_outcome` returns the whole
+  outcome, usage included.
+- The usage is the neorc task's metadata, as `{"usage": ...}`, whether the task succeeds or
+  fails. A run with usage returns its result in neorc's `TaskResult`, and its error raises a
+  `RunFailedError` that carries the usage.
+
 ## A review task
 
 The handler `m3_tasks:review_task` serves the flows of extensions (docs/architecture/extensions.md).
@@ -41,6 +52,7 @@ It reads a pull request, and answers: a review, or the answer to a runner's ques
 | input | holds |
 |---|---|
 | `run_id` | the run's id, from `neorc.flow_run_id` |
+| `task_id`, `attempt` | the task's id and its attempt, from `neorc.task_id` and `neorc.attempts`, as a code task's |
 | `pull_request` | the link of the pull request |
 | `deadline` | when the task ends, as a datetime |
 | `runner` | a runner the worker offers, or empty for its default |
@@ -116,4 +128,5 @@ neorc runs the flow in one process, with the stand-in runner:
           "model_provider": "anthropic", "model": "claude-opus-5-5",
           "deadline": {"$datetime": "2100-01-01T00:00:00+00:00"}}'
 
-It prints `task received` with the run's id, then the run's output, `"received"`.
+It prints `task received` with the task's id and the run's id, then the run's output,
+`"received"`.

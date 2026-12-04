@@ -58,6 +58,20 @@ async def test_the_task_runs_on_its_runner_and_its_error_fails_it() -> None:
         )
         assert result == {"verdict": "no_issues"}
         assert recorder.tasks[0].inputs == {"kind": "review", "pull_request": PULL_REQUEST}
+        assert (recorder.tasks[0].id, recorder.tasks[0].run_id) == ("r1", "r1")
+        await run_review_task(
+            run_id="r1",
+            pull_request=PULL_REQUEST,
+            deadline=DEADLINE,
+            runner="receipt",
+            task_id="t2",
+            attempt=3,
+        )
+        assert (recorder.tasks[1].id, recorder.tasks[1].run_id, recorder.tasks[1].attempt) == (
+            "t2",
+            "r1",
+            3,
+        )
         recorder.outcome = Outcome(error="no pull request")
         with pytest.raises(ReviewTaskFailedError, match=r"^no pull request$"):
             await run_review_task(

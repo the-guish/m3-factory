@@ -112,7 +112,8 @@ async def test_a_code_task_from_the_console_reaches_the_runner(
     assert run.status is RunStatus.SUCCEEDED, run.reason
     assert run.output == {"response": "done: Add a health endpoint at /healthz, with a test."}
     [task] = runner.tasks
-    assert task.id == started["run_id"]
+    assert task.run_id == started["run_id"]
+    assert task.attempt == 1
     assert started["branch"] == task.inputs["branch"] == "m3/healthz"
     assert task.deadline == NOW + timedelta(minutes=60)
     assert task.inputs["repositories"] == [{"name": "acme/web", "base_branch": "release/1.x"}]

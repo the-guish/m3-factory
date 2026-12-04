@@ -21,7 +21,15 @@ def test_a_task_keeps_any_json_inputs() -> None:
         Task(inputs=inputs, deadline=datetime(2030, 1, 1, tzinfo=UTC)).model_dump_json()
     )
     assert task.inputs == inputs
-    assert task.id is None
+    assert (task.id, task.run_id, task.attempt) == (None, None, None)
+
+
+def test_a_task_names_its_run_and_its_attempt() -> None:
+    task = Task(
+        id="t1", run_id="r1", attempt=2, inputs={}, deadline=datetime(2030, 1, 1, tzinfo=UTC)
+    )
+    assert Task.model_validate_json(task.model_dump_json()) == task
+    assert (task.id, task.run_id, task.attempt) == ("t1", "r1", 2)
 
 
 def test_a_deadline_needs_a_time_zone() -> None:
@@ -38,7 +46,25 @@ def test_an_outcome_is_json() -> None:
     assert Outcome(result={"branch": "m3/task"}).to_json() == {
         "result": {"branch": "m3/task"},
         "error": None,
+        "usage": None,
     }
+
+
+def test_an_outcome_holds_the_usage_beside_a_result_or_an_error() -> None:
+    usage: JsonValue = {
+        "invocations": [{"seq": 1, "input_tokens": 3}],
+        "total": {"cost_usd": None},
+    }
+    assert Outcome(result="ok", usage=usage).usage == usage
+    assert Outcome(error="deadline", usage=usage).to_json() == {
+        "result": None,
+        "error": "deadline",
+        "usage": usage,
+    }
+    with pytest.raises(ValidationError, match="a result or an error, and one alone"):
+        Outcome(usage=usage)
+    with pytest.raises(ValidationError, match="not finite"):
+        Outcome(result="ok", usage={"cost_usd": float("nan")})
 
 
 @pytest.mark.parametrize(

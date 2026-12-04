@@ -59,7 +59,8 @@ from m3_worker_neorc import run_code_task
 
 
 async def code_task(run_id, repository, base_branch, branch, prompt, harness,
-                    reasoning_effort, model_provider, model, deadline):
+                    reasoning_effort, model_provider, model, deadline, runner="",
+                    task_id="", attempt=1):
     return await run_code_task(run_id=run_id, repository=repository, ...)
 ```
 
@@ -69,8 +70,10 @@ async def code_task(run_id, repository, base_branch, branch, prompt, harness,
   calls `m3_worker_neorc` inside its body.
 - `run_code_task` builds the inputs of a code task from the flow's flat inputs, and hands the task
   to the `Runner`. An error of the run raises, and fails the neorc task with the error.
-- The run's id names the task. The flow's input `branch` names its branch, under `m3/`. A task
-  that neorc runs twice, after a lost lease, pushes over the branch of its first run.
+- neorc's id of the task names the task, from `neorc.task_id`. The task also holds its run's id
+  and its attempt, from `neorc.flow_run_id` and `neorc.attempts`.
+- The flow's input `branch` names the task's branch, under `m3/`. A task that neorc runs twice,
+  after a lost lease, pushes over the branch of its first run.
 - `M3_RUNNER` names the runner, as for the worker's own loop. The process makes one runner at its
   first task, and keeps it: the runner keeps the worker's sandbox between two tasks.
 - A handler may name a runner of its own instead ("A runner of your own", below). The process then
@@ -101,6 +104,10 @@ async def shout(task: Task, deadline: datetime) -> Outcome:
   something, such as a sandbox or a client, is a `Runner` subclass, and ends it in `close()`.
   `m3_core.runner(function)` makes the class of a function.
 - `run` returns an `Outcome`: a result, or an error. An error fails the task with it.
+- An `Outcome` may hold `usage` beside either one: what the task's agent used, its tokens and
+  its cost. The `fabric-openshell` runner fills it ([components.md](components.md), "The usage").
+- A `Task` holds its `id`, and the `run_id` and the `attempt` of a neorc task. A runner that
+  hands its task on to another runner hands on all three, so the usage names the task.
 - `run` ends by `deadline`. Nothing stops a runner that does not.
 
 ### Naming it
@@ -124,6 +131,10 @@ The worker's image chooses its runners, and a task picks one of them by name.
   runners is installed with `uv pip install`, and registers under `m3.runners`.
 - `run_task` returns the runner's result, which is the neorc task's result. The runner's error
   raises `RunFailedError`, or the error that `failed` names, and fails the neorc task.
+- The runner's usage is the neorc task's metadata, on a result and on an error alike.
+  `RunFailedError` is neorc's `TaskFailedError` too, so neorc keeps the usage of a failed task.
+- `run_outcome` runs the task as `run_task` does, and returns the runner's whole `Outcome`, its
+  usage included.
 - A runner that does not load fails the task, and the next task that names it tries again.
 - A pack's runner offers a name of its own: a name another runner offers, or a module another
   pack holds, stops the worker's runners from loading. `M3_RUNNERS` may replace an installed one.

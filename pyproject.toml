@@ -24,8 +24,8 @@ tracklink = { workspace = true }
 # runs the handlers of components/worker-neorc/. neorc is not on PyPI, so uv builds it from a
 # commit of its repository. m3-factory takes neorc's HTTP clients alone, which need no
 # oneberth-access: that sits in neorc's manager extra.
-neorc = { git = "https://github.com/open-shipyard/neorc", rev = "374df6a041083eaefd22097666c86f2e526363f3", subdirectory = "python/neorc" }
-neorc-core = { git = "https://github.com/open-shipyard/neorc", rev = "374df6a041083eaefd22097666c86f2e526363f3", subdirectory = "python/neorc-core" }
+neorc = { git = "https://github.com/the-guish/neorc", rev = "95cc00cb8a7b813d923a64c001b145028a63d048", subdirectory = "python/neorc" }
+neorc-core = { git = "https://github.com/the-guish/neorc", rev = "95cc00cb8a7b813d923a64c001b145028a63d048", subdirectory = "python/neorc-core" }
 # The console signs people in with oneberth-access, at the commit that neorc's lock pins.
 oneberth-access = { git = "https://github.com/open-shipyard/oneberth", rev = "952ee920e9c9adfbb3e1007ed7cb3e5b31766240", subdirectory = "python/oneberth-access" }
 

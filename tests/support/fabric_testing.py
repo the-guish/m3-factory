@@ -274,15 +274,15 @@ class LocalSandbox(Sandbox):
 
     async def run_agent(
         self, config: FabricConfig, text: str, again: Again | None = None
-    ) -> RunResult:
+    ) -> list[RunResult]:
         self.configs.append(config)
         self.inputs.append(text)
-        ended = await self.agent(config, text)
-        more = None if again is None else again(ended)
+        ended = [await self.agent(config, text)]
+        more = None if again is None else again(ended[0])
         if more is not None:
             # The same harness answers once more, as a sandbox has it.
             self.inputs.append(more)
-            ended = await self.agent(config, more)
+            ended.append(await self.agent(config, more))
         return ended
 
     async def close(self) -> None:
