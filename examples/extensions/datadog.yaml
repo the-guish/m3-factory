@@ -1,0 +1,66 @@
+# Datadog on top of compose.yaml and agent.yaml: the traces and metrics of the code worker, Claude
+# Code and Codex, and each container's metrics, go to Datadog through the Datadog Agent.
+#
+#     docker compose -f compose.yaml -f agent.yaml -f datadog.yaml \
+#         --env-file test.env --env-file .env up
+#
+# .env, which git ignores, holds the API key, and may name the site and the environment:
+#
+#     DD_API_KEY=...       a Datadog API key
+#     DD_SITE=...          optional: the Datadog site, datadoghq.com by default
+#     DD_ENV=...           optional: the environment of every trace and metric, local by default
+#
+# The code worker sends each task's trace and its metrics over OTLP to the agent
+# (components/worker/src/m3_worker/telemetry.py). Datadog shows them under the service
+# m3-code-worker: the traces in APM, and the metrics as m3.tasks, m3.task.duration,
+# m3.tasks.running and m3.agent.tokens. The agent reads the Docker socket for each container's
+# CPU, memory and network, the sandboxes' included.
+#
+# Claude Code and Codex in the sandbox send their own traces and metrics to the agent: their spans
+# join each task's trace, under m3.agent.run. Claude Code's service is claude-code, with its
+# metrics claude_code.*; Codex's is codex-app-server, with codex.*, on a ChatGPT plan. Codex's
+# metrics need its analytics, which also go to OpenAI (README.md, "Datadog"). No logs go: neither
+# harness sends its events, and the agent collects no container's logs. The sandbox reaches the
+# agent through openshell/sandbox-policy-telemetry.yaml.
+# A sandbox keeps the policy it was made with: delete the worker's sandbox after adding this file
+# (README.md, "Datadog").
+
+services:
+  datadog-agent:
+    image: gcr.io/datadoghq/agent:7.86.0
+    environment:
+      DD_API_KEY: ${DD_API_KEY:?pass --env-file .env, with DD_API_KEY}
+      DD_SITE: ${DD_SITE:-datadoghq.com}
+      DD_ENV: ${DD_ENV:-local}
+      # The OTLP receiver, for the code worker's traces and metrics, on the Compose network.
+      DD_OTLP_CONFIG_RECEIVER_PROTOCOLS_HTTP_ENDPOINT: 0.0.0.0:4318
+      DD_OTLP_CONFIG_LOGS_ENABLED: "false"
+      DD_LOGS_ENABLED: "false"
+      DD_APM_ENABLED: "true"
+    ports:
+      # The sandbox's supervisor runs on the host's network: Claude Code's telemetry reaches the
+      # agent on this port of the host's loopback.
+      - "127.0.0.1:4318:4318"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /sys/fs/cgroup/:/host/sys/fs/cgroup:ro
+    healthcheck:
+      test: ["CMD", "agent", "health"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  worker:
+    depends_on:
+      datadog-agent:
+        condition: service_healthy
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://datadog-agent:4318
+      OTEL_SERVICE_NAME: m3-code-worker
+      OTEL_RESOURCE_ATTRIBUTES: deployment.environment=${DD_ENV:-local}
+      # Datadog takes counters and histograms as deltas.
+      OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: delta
+      # The collector of Claude Code and Codex, as the sandbox reaches it.
+      M3_AGENT_OTLP_ENDPOINT: http://host.openshell.internal:4318
+    volumes:
+      - ./openshell/sandbox-policy-telemetry.yaml:/etc/m3/openshell/sandbox-policy.yaml:ro

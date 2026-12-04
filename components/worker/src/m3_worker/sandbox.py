@@ -271,8 +271,10 @@ class OpenShellSandbox(Sandbox):
 
         Fabric binds an environment to one workspace folder. So the sandbox is attached once
         for each workspace's folder, and the runs in that folder start their runtimes there.
+        Fabric hands a runtime the variables of the attachment it starts in, which are its first
+        run's: each run starts in a copy with the variables of its own config.
         """
-        attached = await self._attachment(config)
+        attached = _with_run_env(await self._attachment(config), config)
         runtime: Runtime | None = None
         try:
             async with self._lifecycle:
@@ -366,3 +368,12 @@ class OpenShellSandbox(Sandbox):
         await self._token.revoke()
         if name:
             await asyncio.to_thread(delete_provider, self._gateway(), self._workspace, name)
+
+
+def _with_run_env(attached: EnvironmentHandle, config: FabricConfig) -> EnvironmentHandle:
+    """The attachment, with the variables of this run's config. Fabric finds the sandbox by its
+    gateway, workspace and id, which stay."""
+    assert config.environment is not None
+    return EnvironmentHandle.from_mapping(
+        {**attached.to_mapping(), "env": dict(config.environment.env)}
+    )

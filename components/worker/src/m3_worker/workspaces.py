@@ -260,6 +260,17 @@ class Workspaces:
                 f"{_tail(done.stdout + done.stderr)}"
             )
 
+    async def configure_codex(self, tables: str) -> None:
+        """Write these tables of Codex's config file, in place of the file's own. Codex reads them
+        as its process starts. A failure ends the task."""
+        done = await self._run(
+            ["python3", "-c", CODEX_CONFIG_SCRIPT], COMMAND_SECONDS, stdin=tables.encode()
+        )
+        if done.exit_code != 0:
+            raise TaskFailedError(
+                f"the worker could not write Codex's telemetry: {_tail(done.stderr + done.stdout)}"
+            )
+
     async def change(self, workspace: Workspace, repository: Repository) -> Change:
         """What the agent left in the repository's worktree."""
         said = await self._script(
@@ -387,6 +398,37 @@ class Workspaces:
             if not running.cancelled():
                 running.exception()
             raise
+
+
+CODEX_CONFIG_SCRIPT = """
+import os, sys, tempfile
+tables = sys.stdin.read()
+ours = {line.strip().strip("[]").split(".")[0].strip()
+        for line in tables.splitlines() if line.strip().startswith("[")}
+home = os.environ.get("CODEX_HOME") or "/sandbox/.codex"
+os.makedirs(home, mode=0o700, exist_ok=True)
+path = os.path.join(home, "config.toml")
+try:
+    lines = open(path).read().splitlines()
+except FileNotFoundError:
+    lines = []
+kept, skipping = [], False
+for line in lines:
+    header = line.strip()
+    if header.startswith("["):
+        skipping = header.strip("[]").split(".")[0].strip() in ours
+    if not skipping:
+        kept.append(line)
+text = "\\n".join(kept).rstrip()
+text = (text + "\\n\\n" if text else "") + tables
+handle, written = tempfile.mkstemp(dir=home, prefix=".config.toml.")
+with os.fdopen(handle, "w") as file:
+    file.write(text)
+os.replace(written, path)
+"""
+"""Writes the tables of stdin into Codex's ``config.toml``, in place of the file's tables of the
+same names and their sub-tables, and keeps the rest of the file. Two runs at once each write a
+whole file."""
 
 
 def _tail(output: str) -> str:

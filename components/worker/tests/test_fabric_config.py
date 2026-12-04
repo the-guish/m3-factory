@@ -14,6 +14,7 @@ from nemo_fabric import Fabric, FabricConfig
 from m3_worker.fabric import FabricOpenShellRunner, check, fabric_config, write_descriptors
 from m3_worker.settings import SETTINGS_VARIABLE, Settings
 from m3_worker.tasks import TaskRefusedError, from_inputs
+from m3_worker.telemetry import AgentTelemetry
 
 WORKSPACE = "/sandbox/workspaces/workspace-2"
 
@@ -86,6 +87,28 @@ def test_the_agent_starts_in_its_workspace_in_the_workers_sandbox(tmp_path: Path
         "policy_yaml": POLICY,
         "task_discovery_paths": ["/opt/opencode/node_modules/nemo-fabric-adapters-opencode"],
     }
+    # A run without telemetry has no variables of its own.
+    assert environment.env == {}
+
+
+def test_the_agents_telemetry_reaches_its_run(tmp_path: Path) -> None:
+    setup = settings(tmp_path)
+    write_descriptors(setup, tmp_path)
+    telemetry = AgentTelemetry(
+        env={"TRACEPARENT": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"}
+    )
+    made = fabric_config(
+        from_inputs(code(CODEX, "openai")),
+        setup,
+        name="m3-task-6f1c0d4e",
+        workspace=WORKSPACE,
+        timeout_seconds=900.0,
+        descriptors=tmp_path,
+        telemetry=telemetry,
+    )
+    assert made.environment is not None
+    assert made.environment.env == telemetry.env
+    check(made)
 
 
 def test_a_harness_outside_the_settings_is_refused(tmp_path: Path) -> None:

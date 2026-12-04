@@ -50,6 +50,7 @@ from m3_worker.tasks import (
     TaskRefusedError,
     from_inputs,
 )
+from m3_worker.telemetry import AgentTelemetry, agent_telemetry, span
 from m3_worker.workspaces import PullRequest, Workspace, Workspaces
 
 MAX_BODY = 60_000
@@ -73,8 +74,12 @@ def fabric_config(
     timeout_seconds: float,
     descriptors: Path,
     home: str = HOME,
+    telemetry: AgentTelemetry | None = None,
 ) -> FabricConfig:
     """Fabric's config of this task's agent: its harness, its model and its workspace.
+
+    ``telemetry`` holds the variables of the agent's run that turn its telemetry on. Fabric
+    serializes them into the run's plan, so they hold no secret.
 
     The harness and the model's provider come from the task, and their setup from the settings.
     A harness or a provider outside the settings raises ``TaskRefusedError``.
@@ -117,6 +122,7 @@ def fabric_config(
             control_location="in_env_control",
             workspace=workspace,
             artifacts=f"{home}/artifacts",
+            env=dict(telemetry.env) if telemetry else {},
             connection=dict(settings.connection),
             settings=environment_settings(settings),
         ),
@@ -356,7 +362,12 @@ class FabricOpenShellRunner(Runner):
         check(self._config(task, "m3-task", f"{self._sandbox.home}/workspaces", 1.0))
 
     def _config(
-        self, task: CodeTask | ReviewTask, name: str, workspace: str, seconds: float
+        self,
+        task: CodeTask | ReviewTask,
+        name: str,
+        workspace: str,
+        seconds: float,
+        telemetry: AgentTelemetry | None = None,
     ) -> FabricConfig:
         return fabric_config(
             task,
@@ -366,48 +377,62 @@ class FabricOpenShellRunner(Runner):
             timeout_seconds=seconds,
             descriptors=Path(self._descriptors.name),
             home=self._sandbox.home,
+            telemetry=telemetry,
         )
 
     async def _run(self, task: CodeTask | ReviewTask, deadline: datetime, job: str) -> Outcome:
-        workspace = await self._workspaces.reserve()
+        with span("m3.workspace.reserve"):
+            workspace = await self._workspaces.reserve()
         code_task = isinstance(task, CodeTask)
         branch = task.branch if isinstance(task, CodeTask) else ""
         try:
             if isinstance(task, CodeTask):
                 for repository in task.repositories:
-                    await self._workspaces.check_out(workspace, repository, branch)
+                    with span("m3.workspace.check_out", **{"m3.repository": repository.name}):
+                        await self._workspaces.check_out(workspace, repository, branch)
                 text = code_input(task, workspace, branch)
             else:
-                pull_request = await self._workspaces.check_out_pull_request(
-                    workspace, task.repository, task.number
-                )
+                with span("m3.workspace.check_out", **{"m3.repository": task.repository}):
+                    pull_request = await self._workspaces.check_out_pull_request(
+                        workspace, task.repository, task.number
+                    )
                 text = review_input(task, workspace, pull_request)
             # A code task's workspace is set up and its tests pass before its agent starts. A
             # review's executables are the pull request's own code, so its agent runs them.
             for field in ("prepare_env_exec", "run_tests_exec") if code_task else ():
                 path = getattr(task, field)
                 if path is not None:
-                    await self._workspaces.execute(workspace, field, path, _left(deadline))
+                    with span("m3.workspace.execute", **{"m3.executable": field}):
+                        await self._workspaces.execute(workspace, field, path, _left(deadline))
             # The sign-in that the settings ask of the model's provider, as late as can be: it
             # takes the sandbox's placeholders as they are now.
             access = self._settings.harnesses[task.harness.adapter_id].models[task.model.provider]
             if access.sign_in_exec:
-                await self._workspaces.sign_in(
-                    access.sign_in_exec, task.model.provider, min(_left(deadline), SIGN_IN_SECONDS)
-                )
+                with span("m3.agent.sign_in"):
+                    await self._workspaces.sign_in(
+                        access.sign_in_exec,
+                        task.model.provider,
+                        min(_left(deadline), SIGN_IN_SECONDS),
+                    )
             # The agent ends before the deadline, by the time that its drafts take.
             seconds = _left(deadline) - _kept(task)
             if seconds <= 0:
                 raise TimeoutError
-            config = self._config(task, f"m3-task-{job}", workspace.folder, seconds)
             # The agent answers a second time, when its first answer is refused.
             schema = None if isinstance(task, CodeTask) else task.answer_schema
             again = asks_again(summary=code_task, schema=schema)
-            ended = await self._sandbox.run_agent(config, text, again)
+            with span("m3.agent.run", **{"m3.harness": task.harness.adapter_id}):
+                # The agent's telemetry, when it is on, joins this span's trace.
+                telemetry = agent_telemetry(task.harness.adapter_id, job)
+                if telemetry.codex_config:
+                    await self._workspaces.configure_codex(telemetry.codex_config)
+                config = self._config(task, f"m3-task-{job}", workspace.folder, seconds, telemetry)
+                ended = await self._sandbox.run_agent(config, text, again)
             outcome = outcome_of(ended, summary=code_task, schema=schema)
             if outcome.error is not None or not isinstance(task, CodeTask):
                 return outcome
-            return await self._open_drafts(task, workspace, branch, outcome)
+            with span("m3.drafts.open"):
+                return await self._open_drafts(task, workspace, branch, outcome)
         finally:
             await self._finish(self._leave(task, workspace, branch))
 
@@ -463,11 +488,12 @@ class FabricOpenShellRunner(Runner):
             if isinstance(task, CodeTask)
             else [task.repository]
         )
-        try:
-            for repository in named:
-                await self._workspaces.leave(workspace, repository, branch)
-        finally:
-            await self._workspaces.free(workspace)
+        with span("m3.workspace.leave"):
+            try:
+                for repository in named:
+                    await self._workspaces.leave(workspace, repository, branch)
+            finally:
+                await self._workspaces.free(workspace)
 
     async def _finish(self, leaving: Coroutine[Any, Any, None]) -> None:
         """Carry the leaving through, even when the run is cancelled while it goes on."""
