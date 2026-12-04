@@ -13,8 +13,9 @@
 #     M3_GATEWAY_PORT     the gateway's port, 17670 by default, as in agent.yaml
 #
 # With an OPENROUTER_API_KEY in .env, the settings add Codex and OpenCode, on the models of
-# OpenRouter, and the gateway's provider m3-openrouter. The script reads whether .env holds a key,
-# and writes no key.
+# OpenRouter, and the gateway's provider m3-openrouter. With the M3_CHATGPT_ACCESS_TOKEN that
+# chatgpt.sh writes, they add Codex on the ChatGPT plan, and the gateway's provider m3-chatgpt. The
+# script reads whether .env holds a key, and writes no key.
 set -eu
 
 cd "$(dirname "$0")"
@@ -34,6 +35,17 @@ if [ -f .env ] && grep -q '^OPENROUTER_API_KEY=..*' .env; then
     providers="$providers, \"m3-openrouter\""
     openrouter=yes
 fi
+chatgpt=no
+if [ -f .env ] && grep -q '^M3_CHATGPT_ACCESS_TOKEN=..*' .env; then
+    providers="$providers, \"m3-chatgpt\""
+    chatgpt=yes
+    account=$(sed -n 's/^M3_CHATGPT_ACCOUNT_ID=//p' .env)
+    plan=$(sed -n 's/^M3_CHATGPT_PLAN=//p' .env)
+    if [ -z "$account" ] || [ -z "$plan" ]; then
+        printf '.env holds M3_CHATGPT_ACCESS_TOKEN with no account or plan: run ./chatgpt.sh token\n' >&2
+        exit 1
+    fi
+fi
 mkdir -p worker
 cat >worker/settings.toml <<TOML
 # The settings of the worker's fabric-openshell runner. make-sandbox.sh wrote this file.
@@ -48,7 +60,8 @@ gateway = "http://openshell-gateway:${M3_GATEWAY_PORT:-17670}"
 # The image $image, by its id.
 image = "$id"
 # The gateway's providers of the tokens of .env, which openshell-setup makes. The sandbox holds
-# a placeholder of each, and the gateway swaps it on its way to GitHub, Anthropic or OpenRouter.
+# a placeholder of each, and the gateway swaps it on its way to GitHub, Anthropic, OpenRouter or
+# ChatGPT.
 providers = [$providers]
 task_discovery_paths = ["/opt/opencode/node_modules/nemo-fabric-adapters-opencode"]
 
@@ -69,16 +82,32 @@ settings = { permission_mode = "bypassPermissions" }
 # No key: Claude Code signs in with the subscription of CLAUDE_CODE_OAUTH_TOKEN.
 [harnesses."nvidia.fabric.claude".models.anthropic]
 TOML
+if [ "$openrouter" = yes ] || [ "$chatgpt" = yes ]; then
+    cat >>worker/settings.toml <<'TOML'
+
+# Codex runs every command without its own sandbox, as Claude Code does with bypassPermissions:
+# OpenShell's sandbox holds them all.
+[harnesses."nvidia.fabric.codex"]
+settings = { sandbox = "danger-full-access" }
+TOML
+fi
+if [ "$chatgpt" = yes ]; then
+    cat >>worker/settings.toml <<TOML
+
+# No key: Codex signs in to the ChatGPT plan from its auth.json, which the sandbox's
+# m3-codex-chatgpt-sign-in writes before each run, with the placeholder of M3_CHATGPT_ACCESS_TOKEN.
+# The gateway swaps it on its way to chatgpt.com.
+[harnesses."nvidia.fabric.codex".models.openai]
+sign_in_exec = ["m3-codex-chatgpt-sign-in", "$account", "$plan"]
+TOML
+    printf 'The settings add Codex on the ChatGPT plan of .env.\n'
+fi
 if [ "$openrouter" = yes ]; then
     cat >>worker/settings.toml <<'TOML'
 
 # Codex and OpenCode reach the models of OpenRouter, with the placeholder of OPENROUTER_API_KEY,
 # which the gateway swaps on its way to openrouter.ai. Codex speaks OpenAI's Responses API there,
-# and OpenCode its chat completions. Codex runs every command without its own sandbox, as Claude
-# Code does with bypassPermissions: OpenShell's sandbox holds them all.
-[harnesses."nvidia.fabric.codex"]
-settings = { sandbox = "danger-full-access" }
-
+# and OpenCode its chat completions.
 [harnesses."nvidia.fabric.codex".models.openrouter]
 api_key_env = "OPENROUTER_API_KEY"
 base_url = "https://openrouter.ai/api/v1"

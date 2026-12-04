@@ -18,7 +18,7 @@ effort, when it does not. The run ends with a report of the findings, in Markdow
 | `packs/sec-triage/flows/` | `sec_triage`: triage, pick_reviewer, review and report; and `queues.toml` |
 | `packs/sec-triage/ui/` | the screen "Security triage", which takes a pull request's link |
 | `packs/multi-review/` | several reviewers of a pull request in parallel, and their findings merged by majority vote; `review_with_report` then waits for a person to acknowledge the report, on an external queue; `ci_fix` has a code agent fix a pull request's CI until it passes; `full_cycle_code_review` takes a task to a pull request that a person calls ready, through CI, two reviews and their fixes: its [README](packs/multi-review/README.md) |
-| `agent.yaml`, `openshell/`, `make-sandbox.sh` | the real agent: Claude Code in an OpenShell sandbox |
+| `agent.yaml`, `openshell/`, `make-sandbox.sh`, `chatgpt.sh` | the real agent: Claude Code, Codex and OpenCode in an OpenShell sandbox |
 | `neorc/` | neorc's image for this host, and its manager's settings |
 | `test.env` | the fixed secrets of the tests |
 | `.env` | your tokens, which git ignores |
@@ -57,6 +57,7 @@ This folder runs alone, with one Compose file: build every image, then run them.
     GITHUB_TOKEN=...              pushes to the repositories and opens pull requests
     CLAUDE_CODE_OAUTH_TOKEN=...   a Claude subscription, from `claude setup-token`
     OPENROUTER_API_KEY=...        optional: an OpenRouter API key, for Codex and OpenCode
+    M3_CHATGPT_ACCESS_TOKEN=...   optional: Codex on your ChatGPT plan, which chatgpt.sh writes
 
     ./build.sh
     M3_REPOSITORIES=owner/name ./make-sandbox.sh
@@ -67,6 +68,9 @@ This folder runs alone, with one Compose file: build every image, then run them.
 - With `OPENROUTER_API_KEY` in `.env`, the settings add Codex and OpenCode, on the models of
   OpenRouter that `catalog.toml` lists. Codex speaks OpenAI's Responses API to OpenRouter, and
   OpenCode its chat completions. Run `make-sandbox.sh` again after adding or removing the key.
+- With `M3_CHATGPT_ACCESS_TOKEN` in `.env`, the settings add Codex on your ChatGPT plan, on the
+  models of the provider `openai` that `catalog.toml` lists. "Codex on a ChatGPT plan" below
+  says how.
 - The gateway makes each sandbox as a container of this host, through the Docker socket, which
   gives it root on the host. It takes Docker 28 or later: Docker 26, as Debian packages it,
   refuses the gateway's copies into a container whose user is `uid:gid`. Docker's own packages
@@ -93,6 +97,32 @@ Only OpenShell's gateway holds the tokens. The worker and the agent hold placeho
 - The sandbox's `fabric-agent-ctl` writes the Claude placeholder in Claude Code's credentials
   file, since Fabric's adapter hands Claude Code no `CLAUDE_CODE_OAUTH_TOKEN`.
 - The console reads `GITHUB_TOKEN` itself, to list the repositories.
+
+### Codex on a ChatGPT plan
+
+Codex runs on your ChatGPT plan, as it does on your computer, with no token of the plan in the
+sandbox.
+
+    ./build.sh
+    ./chatgpt.sh login
+    ./chatgpt.sh token
+    M3_REPOSITORIES=owner/name ./make-sandbox.sh
+    docker compose -f compose.yaml -f agent.yaml --env-file test.env --env-file .env up
+
+- `chatgpt.sh login` signs Codex in, with a code that you enter at auth.openai.com, into
+  `M3_CODEX_HOME`, `~/.codex` by default. ChatGPT's security settings may ask you to allow sign-in
+  by code for Codex first. The sign-in, with its refresh token, stays there.
+- `chatgpt.sh token` writes the access token, the account's id and the plan to `.env`, and gives
+  the token to the gateway as the provider `m3-chatgpt`, of `openshell/chatgpt.yaml`. The gateway
+  swaps its placeholder on the way to `chatgpt.com` alone.
+- The access token lasts 10 days. `chatgpt.sh token` refreshes it when it ends within 3 days, as
+  Codex does, and gives the gateway the new one: run it once a day, such as from cron.
+- Before each run of Codex on the provider `openai`, the worker runs the sandbox's
+  `m3-codex-chatgpt-sign-in`, from the settings' `sign_in_exec`. It writes Codex's `auth.json`
+  with the placeholder, a stand-in ID token that names the account and the plan, and no refresh
+  token. Each new token of the gateway has a new placeholder, so the file is written again for
+  each run.
+- Each task on the plan counts against its limits, whoever starts it.
 
 ## The builds
 

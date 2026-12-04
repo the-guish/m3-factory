@@ -26,6 +26,7 @@ from fabric_testing import (
     result,
     review,
     settings,
+    settings_file,
 )
 from nemo_fabric import FabricConfig, RunResult
 
@@ -33,6 +34,7 @@ from m3_core import Outcome, Task
 from m3_worker import fabric
 from m3_worker.answers import CODE_ANSWER, REVIEW_ANSWER, structured_answer
 from m3_worker.fabric import FabricOpenShellRunner
+from m3_worker.settings import Settings
 from m3_worker.tasks import from_inputs
 
 PREPARE = "m3-factory/scripts/prepare.sh"
@@ -424,6 +426,59 @@ async def test_an_executable_that_the_workspace_lacks_fails_the_task(
     outcome = await runner.run(task(run_tests_exec="m3-factory/scripts/none.sh"), in_an_hour())
     assert outcome.error is not None
     assert sandbox.inputs == []
+
+
+# A provider's sign-in, of the settings.
+
+SIGN_IN = 'sign_in_exec = ["sh", "-c", "echo signed-in >> $HOME/sign-in.log"]\n'
+
+
+def signing_in(
+    tmp_path: Path, github: GitHub, sandbox: LocalSandbox, line: str
+) -> FabricOpenShellRunner:
+    """A runner whose settings give Codex's provider ``openai`` this line of a sign-in."""
+    file = settings_file(tmp_path, github)
+    header = f'[harnesses."{CODEX}".models.openai]\n'
+    file.write_text(file.read_text().replace(header, header + line))
+    return FabricOpenShellRunner(Settings.from_file(file), workspaces=2, sandbox=sandbox)
+
+
+async def test_a_providers_sign_in_runs_in_the_sandbox_before_each_run_of_its_models(
+    tmp_path: Path, github: GitHub, sandbox: LocalSandbox
+) -> None:
+    runner = signing_in(tmp_path, github, sandbox, SIGN_IN)
+    signed = Path(sandbox.home) / "sign-in.log"
+
+    async def agent(config: FabricConfig, text: str) -> RunResult:
+        # Each run of Codex finds its own sign-in done when the harness starts.
+        assert config.harness is not None
+        runs = [c for c in sandbox.configs if c.harness and c.harness.adapter_id == CODEX]
+        if config.harness.adapter_id == CODEX:
+            assert signed.read_text().count("signed-in") == len(runs)
+        return result(status="succeeded", output={"response": DONE})
+
+    sandbox.agent = agent
+    for _ in range(2):
+        assert (await runner.run(task(code(CODEX, "openai")), in_an_hour())).error is None
+    assert signed.read_text() == "signed-in\nsigned-in\n"
+    # Another harness on the same provider, and another provider, run no sign-in.
+    await runner.run(task(code(OPENCODE, "openai")), in_an_hour())
+    await runner.run(task(code(CLAUDE, "anthropic")), in_an_hour())
+    assert signed.read_text() == "signed-in\nsigned-in\n"
+
+
+async def test_a_failed_sign_in_fails_the_task_before_its_agent_starts(
+    tmp_path: Path, github: GitHub, sandbox: LocalSandbox
+) -> None:
+    line = 'sign_in_exec = ["sh", "-c", "echo no placeholder >&2; exit 3"]\n'
+    runner = signing_in(tmp_path, github, sandbox, line)
+    outcome = await runner.run(task(code(CODEX, "openai")), in_an_hour())
+    assert outcome == Outcome(error="the sign-in to openai ended with 3: no placeholder")
+    assert sandbox.inputs == []
+    # The workspace is free again: the next task takes the same one.
+    await runner.run(task(code(CLAUDE, "anthropic")), in_an_hour())
+    [config] = sandbox.configs
+    assert workspace_of(config) == Path(sandbox.home) / "workspaces/workspace-1"
 
 
 async def test_what_a_task_set_up_stays_for_the_next_task_in_its_workspace(

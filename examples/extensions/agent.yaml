@@ -11,6 +11,7 @@
 #     GITHUB_TOKEN=...              pushes to the repositories and opens pull requests
 #     CLAUDE_CODE_OAUTH_TOKEN=...   a Claude subscription, from `claude setup-token`
 #     OPENROUTER_API_KEY=...        optional: an OpenRouter API key, for Codex and OpenCode
+#     M3_CHATGPT_ACCESS_TOKEN=...   optional: Codex on your ChatGPT plan, which chatgpt.sh writes
 #
 # Only the gateway holds them, among the agent's parts. openshell-setup gives each to the gateway
 # as a provider, and the sandbox holds placeholders. The gateway swaps a placeholder for its token
@@ -22,6 +23,10 @@
 # OpenRouter. The gateway holds the key as the provider m3-openrouter, and swaps its placeholder on
 # the way to openrouter.ai alone. make-sandbox.sh reads .env for it: run it again after adding or
 # removing the key.
+#
+# With M3_CHATGPT_ACCESS_TOKEN, Codex runs on a ChatGPT plan too: `./chatgpt.sh login`, then
+# `./chatgpt.sh token`, which writes the token to .env and gives it to the gateway as the provider
+# m3-chatgpt. The gateway swaps its placeholder on the way to chatgpt.com alone.
 
 services:
   worker:
@@ -100,10 +105,12 @@ services:
       GITHUB_TOKEN: ${GITHUB_TOKEN:?pass --env-file .env, with GITHUB_TOKEN}
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?pass --env-file .env, with CLAUDE_CODE_OAUTH_TOKEN}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      M3_CHATGPT_ACCESS_TOKEN: ${M3_CHATGPT_ACCESS_TOKEN:-}
     volumes:
       - ./openshell/github.yaml:/etc/m3/openshell/github.yaml:ro
       - ./openshell/claude.yaml:/etc/m3/openshell/claude.yaml:ro
       - ./openshell/openrouter.yaml:/etc/m3/openshell/openrouter.yaml:ro
+      - ./openshell/chatgpt.yaml:/etc/m3/openshell/chatgpt.yaml:ro
 
 # The token of .env, as a file of the functions worker.
 secrets:

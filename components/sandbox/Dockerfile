@@ -59,7 +59,8 @@ COPY --from=opencode /opt/opencode /opt/opencode
 RUN mv /opt/fabric/bin/fabric-agent-ctl /opt/fabric/bin/fabric-agent-ctl-real
 COPY --chmod=0755 <<'EOF' /usr/local/bin/fabric-agent-ctl
 #!/bin/sh
-export PATH="/opt/fabric/bin:$PATH" ADAPTER_PYTHON=/opt/fabric/bin/python TMPDIR=/sandbox/tmp
+export PATH="/opt/fabric/bin:$PATH" ADAPTER_PYTHON=/opt/fabric/bin/python TMPDIR=/sandbox/tmp \
+    CODEX_HOME=/sandbox/.codex
 if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
     export CLAUDE_CONFIG_DIR=/sandbox/.claude
     mkdir -p "$CLAUDE_CONFIG_DIR"
@@ -72,10 +73,66 @@ fi
 exec /opt/fabric/bin/fabric-agent-ctl-real "$@"
 EOF
 RUN cp /usr/local/bin/fabric-agent-ctl /opt/fabric/bin/fabric-agent-ctl
+# Codex signs in to a ChatGPT plan from the auth.json of its CODEX_HOME, when its model's provider
+# is openai with no key: Fabric's adapter then keeps the CODEX_HOME that fabric-agent-ctl sets.
+# m3-codex-chatgpt-sign-in writes that file, and a worker's settings run it before each run of
+# Codex, in sign_in_exec. The file holds the gateway's placeholder of the access token, from
+# M3_CHATGPT_ACCESS_TOKEN, and the gateway swaps it on its way to chatgpt.com. The placeholder
+# changes with each token that the gateway gets, so the file is written again for each run.
+COPY --chmod=0755 <<'EOF' /usr/local/bin/m3-codex-chatgpt-sign-in
+#!/usr/local/bin/python3
+"""Write Codex's sign-in to a ChatGPT plan, with the gateway's placeholder of its access token.
+
+    m3-codex-chatgpt-sign-in ACCOUNT_ID PLAN
+
+The file holds no secret. The ID token is a stand-in: Codex reads the plan and the account from
+its claims, and checks no signature. The refresh token is none: the gateway gets each new access
+token. last_refresh is now, so Codex never refreshes by itself.
+"""
+
+import base64
+import json
+import os
+import sys
+import tempfile
+from datetime import UTC, datetime
+
+
+def part(value: dict) -> str:
+    return base64.urlsafe_b64encode(json.dumps(value).encode()).decode().rstrip("=")
+
+
+if len(sys.argv) != 3 or not all(sys.argv[1:]):
+    sys.exit("usage: m3-codex-chatgpt-sign-in ACCOUNT_ID PLAN")
+account, plan = sys.argv[1:]
+placeholder = os.environ.get("M3_CHATGPT_ACCESS_TOKEN", "")
+if not placeholder:
+    sys.exit("M3_CHATGPT_ACCESS_TOKEN holds no placeholder: the sandbox lacks the provider m3-chatgpt")
+claims = {"https://api.openai.com/auth": {"chatgpt_account_id": account, "chatgpt_plan_type": plan}}
+auth = {
+    "auth_mode": "chatgpt",
+    "OPENAI_API_KEY": None,
+    "tokens": {
+        "id_token": ".".join([part({"alg": "none", "typ": "JWT"}), part(claims), "m3"]),
+        "access_token": placeholder,
+        "refresh_token": "",
+        "account_id": account,
+    },
+    "last_refresh": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+}
+home = os.environ.get("CODEX_HOME") or "/sandbox/.codex"
+os.makedirs(home, mode=0o700, exist_ok=True)
+# Two runs at once each write a whole file.
+handle, written = tempfile.mkstemp(dir=home, prefix=".auth.json.")
+with os.fdopen(handle, "w") as file:
+    json.dump(auth, file)
+os.replace(written, os.path.join(home, "auth.json"))
+EOF
 # The same environment, for a container that Docker starts by itself.
 ENV PATH=/opt/fabric/bin:$PATH \
     ADAPTER_PYTHON=/opt/fabric/bin/python \
-    TMPDIR=/sandbox/tmp
+    TMPDIR=/sandbox/tmp \
+    CODEX_HOME=/sandbox/.codex
 LABEL org.nvidia.nemo-fabric.runtime-server.interface="2"
 WORKDIR /sandbox
 USER sandbox:sandbox
