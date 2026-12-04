@@ -4,7 +4,7 @@ Several agents review one pull request in parallel. Then one more agent merges t
 into one list, and grades each merged finding by the reviewers' majority vote.
 
 The pack has two flows, two ways to use the same review, a flow that fixes a pull request's
-CI, and a flow that takes a task through all of it:
+CI, a flow that takes a task through all of it, and a flow that takes over an open pull request:
 
 | flow | what |
 |---|---|
@@ -12,6 +12,7 @@ CI, and a flow that takes a task through all of it:
 | `review_with_report` | `multi_review` as a sub-flow, then a task for a person to acknowledge the report, on neorc's external queue `review-ack`. The screen "Review with report" starts it |
 | `ci_fix` | waits for CI on a pull request, has a code agent fix what fails, and loops until CI passes. Each round is a run of the sub-flow `ci_fix_round`. neorc's UI starts it |
 | `full_cycle_code_review` | takes a task from its description to a pull request that a person calls ready: a code agent implements it, `ci_fix` and two multi reviews run in nested loops with the fixes of what every reviewer found, and a person triages the rest on neorc's external queue `review-triage`. neorc's UI starts it |
+| `take_over_pr` | reads a person's open pull request as it stands: its conflicts with its base, CI on its head, and a multi review. A person triages the findings, and on Rework `full_cycle_code_review` takes the rest on `m3/<branch>`. neorc's UI starts it |
 
 ## The form
 
@@ -347,6 +348,32 @@ quick_review_round:            the agent's work (switch) ──► ci (ci_fix) �
 Start a run in neorc's UI, on the flow's page, as `ada` in `examples/extensions`. The console
 has no screen for it yet.
 
+## The flow, `take_over_pr`
+
+`take_over_pr` takes over a person's pull request that is already open.
+[docs/take_over_pr.md](docs/take_over_pr.md) draws the flow, and holds its rules.
+
+| input | what |
+|---|---|
+| `pull_request` | the link of the person's pull request |
+| `reviewers` | a JSON list of rows of model and effort. Empty for 2 Sonnet and 1 Opus at `xhigh` |
+| `task` | what the pull request does. Empty for its title and description |
+
+```
+take_over_pr:  prepare ──► mergeable, ci ──► review (multi_review) ──► triage (review-triage, switch) ──► take_over (full_cycle_code_review, switch) ──► report
+```
+
+- **The flow pushes nothing to the person's branch.** It reads the pull request, and the agent
+  works on `m3/<branch>`, with a draft pull request into the person's branch.
+- **A pull request with nothing to do needs no person.** No finding, CI passed and no conflict
+  end the run as `clean`.
+- **Rework hands the agent** the findings marked Fix, CI's failures and the conflicts, as the
+  task of `full_cycle_code_review`.
+- **A failed check of sign-offs or signatures fails the run**: no agent mends the person's own
+  commits.
+
+Start a run in neorc's UI, on the flow's page, as `ada` in `examples/extensions`.
+
 ## The run's output
 
 `report` returns `multi_review`'s output, which is also `review_with_report`'s:
@@ -381,12 +408,13 @@ where the report comes once the reviewers end. The run's output is read in neorc
 | `flows/review_with_report.yaml` | the review, then a person's acknowledgement |
 | `flows/ci_fix.yaml`, `flows/ci_fix_round.yaml` | CI fixed until it passes, and one round of it |
 | `flows/full_cycle_code_review.yaml`, `full_cycle_code_review_round.yaml`, `deep_review_round.yaml`, `quick_review_round.yaml` | a task to a ready pull request, and the rounds of its three loops |
-| `flows/triage.form.json` | the form of the task `triage`: a card per finding, then Ready or Rework |
+| `flows/take_over_pr.yaml` | a person's open pull request, read, triaged, then taken over |
+| `flows/triage.form.json` | the form of the triages: a card per finding, then Ready or Rework |
 | `flows/queues.toml` | the worker queue `m3-functions`, of every pack's functions, and the external queues `review-ack` and `review-triage` |
 | `runners/` | `multi-review`, `multi-review-consolidate` and `multi-review-ci-fix`, which `runners.toml` lists |
-| `functions/` | `multi_review_functions.py`, with `plan`, `collect` and `report`; `multi_review_ci.py`, with `ci_fix`'s CI reads; and `multi_review_full_cycle.py`, with the tasks of `full_cycle_code_review`. The functions worker runs them |
+| `functions/` | `multi_review_functions.py`, with `plan`, `collect` and `report`; `multi_review_ci.py`, with `ci_fix`'s CI reads; `multi_review_full_cycle.py`, with the tasks of `full_cycle_code_review`; and `multi_review_take_over.py`, with the tasks of `take_over_pr`. The functions worker runs them |
 | `ui/` | the screen "Review with report", which starts `review_with_report`; and "Acknowledge a review", off the menu, which completes the task `acknowledge` |
-| `docs/` | `full_cycle_code_review.md`: the flow's diagrams, rules and decisions |
+| `docs/` | `full_cycle_code_review.md` and `take_over_pr.md`: the flows' diagrams, rules and decisions |
 
 ## Why it is built this way
 

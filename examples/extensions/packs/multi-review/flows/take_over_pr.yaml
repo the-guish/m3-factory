@@ -1,0 +1,187 @@
+# A person's pull request, read as it stands, then taken over by full_cycle_code_review where a
+# person asks for it. docs/take_over_pr.md draws the flow.
+#
+# 1. prepare: checks the inputs and the pull request: open, on a branch of its own repository.
+# 2. mergeable, ci: whether it merges into its base with no conflict, and how CI ended on its
+#    head. Both read the pull request alone: m3-factory pushes nothing to a person's branch.
+# 3. review: the sub-flow multi_review on the pull request, after CI, with the run's reviewers.
+# 4. triage: a person decides Fix, Ignore or Defer on each finding, then Rework or Ready. A pull
+#    request with no finding, CI passed and no conflict needs no person: the run ends clean.
+# 5. take_over: on Rework, full_cycle_code_review, with the conflicts, CI's failures and the
+#    findings marked Fix as its task. Its agent works on m3/<branch>, with a draft pull request
+#    into the person's branch, which the person squashes after Ready.
+# 6. report: the run's output.
+name: take_over_pr
+version: 1.0.0
+
+inputs:
+  # The link of the person's pull request, such as https://github.com/example/web/pull/7.
+  pull_request: string
+  # The reviewers, as multi_review takes them: a JSON list of rows such as
+  # [{"model": "sonnet", "effort": "xhigh"}]. Empty for 2 Sonnet and 1 Opus at xhigh.
+  reviewers: string
+  # What the pull request does, as the reviewers and the agent read it. Empty for its title and
+  # its description.
+  task: string
+
+output: tasks.report
+
+steps:
+  prepare:
+    queue: m3-functions
+    handler: multi_review_take_over:prepare
+    params:
+      pull_request: inputs.pull_request
+      reviewers: inputs.reviewers
+      task: inputs.task
+
+  # The values of the plan that the sub-flows take, one each.
+  pull_request:
+    queue: m3-functions
+    handler: multi_review_take_over:link
+    params:
+      plan: tasks.prepare
+
+  reviewers:
+    queue: m3-functions
+    handler: multi_review_take_over:reviewers_of
+    params:
+      plan: tasks.prepare
+
+  # The task, and the findings that a person ignored or deferred in an earlier run, from the
+  # ledger of m3/<branch>'s pull request when one is open.
+  instructions:
+    queue: m3-functions
+    handler: multi_review_take_over:instructions
+    params:
+      plan: tasks.prepare
+
+  mergeable:
+    queue: m3-functions
+    handler: multi_review_take_over:mergeable
+    params:
+      plan: tasks.prepare
+
+  # As ci_fix waits, with no fix: the failures go to the agent on Rework. A failed check of
+  # sign-offs or signatures fails the run: it reads the person's commits.
+  ci:
+    queue: m3-functions
+    handler: multi_review_take_over:wait_ci
+    params:
+      plan: tasks.prepare
+
+  # The review's time limit, MULTI_REVIEW_REVIEW_MINUTES from when CI ended. It puts the review
+  # after CI.
+  review_deadline:
+    queue: m3-functions
+    handler: multi_review_take_over:review_deadline
+    params:
+      after: tasks.ci
+
+  review:
+    flow: multi_review
+    params:
+      pull_request: tasks.pull_request
+      reviewers: tasks.reviewers
+      instructions: tasks.instructions
+      deadline: tasks.review_deadline
+
+  triage_brief:
+    queue: m3-functions
+    handler: multi_review_take_over:triage_brief
+    params:
+      plan: tasks.prepare
+      merge: tasks.mergeable
+      ci: tasks.ci
+      review: flows.review
+
+  # clean or triage, the case of the switch.
+  gate:
+    queue: m3-functions
+    handler: multi_review_take_over:gate
+    params:
+      brief: tasks.triage_brief
+
+  triage:
+    switch:
+      on: tasks.gate
+      cases:
+        triage:
+          steps:
+            # The form of full_cycle_code_review_round's triage: a card per finding, then
+            # Rework or Ready. The summary names the conflicts and CI's failures, which Rework
+            # hands the agent too.
+            decide:
+              queue: review-triage
+              handler: Decide on each finding of the review, then press Rework for the agent to take over, or Ready.
+              params:
+                brief: tasks.triage_brief
+              form: triage.form.json
+
+            # A switch's on cannot read a task with a form: this one is the case's output.
+            decisions:
+              queue: m3-functions
+              handler: multi_review_take_over:decided
+              params:
+                brief: tasks.triage_brief
+                triage: tasks.decide
+          output: tasks.decisions
+        clean:
+          steps: {}
+          output: null
+
+  # fix or done, the case of the switch.
+  next_step:
+    queue: m3-functions
+    handler: multi_review_take_over:next_step
+    params:
+      brief: tasks.triage_brief
+      decided: switches.triage
+
+  take_over:
+    switch:
+      on: tasks.next_step
+      cases:
+        fix:
+          steps:
+            task:
+              queue: m3-functions
+              handler: multi_review_take_over:task_of
+              params:
+                plan: tasks.prepare
+                brief: tasks.triage_brief
+                decided: switches.triage
+
+            branch:
+              queue: m3-functions
+              handler: multi_review_take_over:branch_of
+              params:
+                plan: tasks.prepare
+
+            repository:
+              queue: m3-functions
+              handler: multi_review_take_over:repository_of
+              params:
+                plan: tasks.prepare
+
+            # As it is: the agent implements the task on m3/<branch>, then the quick and the
+            # deep loops, ci_fix and the person's triages, until a person presses Ready.
+            full_cycle:
+              flow: full_cycle_code_review
+              params:
+                task: tasks.task
+                branch: tasks.branch
+                repository: tasks.repository
+          output: flows.full_cycle
+        done:
+          steps: {}
+          output: null
+
+  report:
+    queue: m3-functions
+    handler: multi_review_take_over:report
+    params:
+      plan: tasks.prepare
+      brief: tasks.triage_brief
+      decided: switches.triage
+      fixed: switches.take_over

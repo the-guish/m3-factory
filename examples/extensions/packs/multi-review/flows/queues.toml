@@ -7,8 +7,8 @@
 # - review-ack is an external queue, of review_with_report: no worker serves it, and
 #   a person completes its tasks in neorc's UI, on the queue's page. Its pending tasks are the
 #   reports nobody has acknowledged yet.
-# - review-triage is an external queue, of full_cycle_code_review_round: a person decides on the
-#   findings that its reviews left, in neorc's UI, on the task's form. Its pending tasks are the
+# - review-triage is an external queue, of full_cycle_code_review_round and take_over_pr: a
+#   person decides on the findings that their reviews left, in neorc's UI, on the task's form. Its pending tasks are the
 #   pull requests that wait for a person.
 [queues.m3-functions]
 kind = "worker"
