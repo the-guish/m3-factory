@@ -356,7 +356,8 @@ flowchart TD
      when CI passed. It puts the review after CI.
 6. **outcome** is the round: the agent's work, then `clean`, `found` or `stuck`, with the
    review. `found` is a review with a 3/3 finding, and sends the quick loop around. A stuck
-   round holds the review whose findings got no fix.
+   round holds the review whose findings got no fix. `fixes` names the review that the agent's
+   fix answers, by the id of its run. It is `null` for the task and for a person's rework.
 
 The agent of a review's fix reads the 3/3 findings alone. It never sees an unsettled finding.
 
@@ -395,6 +396,10 @@ Two buttons end the form, Rework and Ready. The person decides on every card fir
 - The unsettled findings of the reviews before it are left out: the last review read the code
   after them.
 - A round with no finding left still waits for the person, with no card: Ready or Rework.
+- A decision is on a review of a commit. The task's brief names that review under `review`: the
+  `id` of its run of `multi_review`, its `tier`, and the `commits` that its reviewers read. The
+  round's outcome keeps it, so the run's output says which review of which code each decision
+  is about.
 
 ## The rules
 

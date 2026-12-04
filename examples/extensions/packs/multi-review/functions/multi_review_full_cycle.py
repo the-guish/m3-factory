@@ -434,6 +434,9 @@ def triage_brief(rounds: list[dict[str, Any]]) -> dict[str, Any]:
         "pull_request": last["pull_request"],
         "state": "stuck" if stuck else "clean",
         "summary": _summary(last, cards, counts),
+        # The review that the cards are of, and the commits that it read: a person's decision
+        # on G1 is a decision on that review's G1.
+        "review": {"id": review.get("id"), "tier": last["tier"], "commits": review.get("commits")},
         "findings": cards,
         "counts": counts,
     }
@@ -539,6 +542,8 @@ def round_outcome(
         "pull_request": brief["pull_request"],
         "verdict": triage["verdict"],
         "state": brief["state"],
+        # The review that the person triaged, with its commits.
+        "review": brief.get("review"),
         "counts": brief["counts"],
         "deep_rounds": [
             {"state": r["state"], "quick": r["quick"], "deep": r["deep"]} for r in rounds
@@ -756,7 +761,13 @@ def agreed(review: dict[str, Any]) -> dict[str, Any]:
             split["unanimous"].append({**card, "findings": own})
         else:
             split["unsettled"].append(card)
-    return {"reviewers": review["reviewers"], **split}
+    return {
+        # Which review, of which commits: a finding's key, such as G1, is its own in that review.
+        "id": review.get("id"),
+        "commits": review.get("commits"),
+        "reviewers": review["reviewers"],
+        **split,
+    }
 
 
 def outcome(
@@ -771,7 +782,14 @@ def outcome(
     holds that review, which a person triages.
     """
     told = json.loads(work)
-    did = {"pull_request": pull_request, "work": told["kind"], "pushed": _committed(done)}
+    did = {
+        "pull_request": pull_request,
+        "work": told["kind"],
+        "pushed": _committed(done),
+        # The review whose unanimous findings the agent fixed, by its id: the review of this
+        # round then reads the fix.
+        "fixes": told["review"].get("id") if told["kind"] == "review" else None,
+    }
     if review is None:
         return {**did, "state": "stuck", "tier": told["tier"], "review": told["review"]}
     kept = agreed(review)

@@ -7,7 +7,8 @@
 # 3. collect: the reviews, as the brief of the consolidation.
 # 4. consolidate: one agent merges the findings into groups G1, G2, ..., links each group to its
 #    reviewers' findings, and grades it by their majority vote.
-# 5. report: the groups and the reviews, with a report in Markdown: the run's output.
+# 5. report: the groups and the reviews, with a report in Markdown: the run's output. It names
+#    the run, and the commits that the reviewers read.
 #
 # review and consolidate run on the code worker (queue m3-code), with m3-factory's handler of
 # review tasks, on the pack's runners (runners/multi_review.py). A brief goes to its runner as
@@ -18,7 +19,7 @@
 # It has no screen of its own: other flows call it as a sub-flow, such as review_with_report of
 # this pack, whose screen starts the runs.
 name: multi_review
-version: 1.0.1
+version: 1.1.0
 
 inputs:
   # The link of the pull request, such as https://github.com/example/web/pull/7. The code worker
@@ -81,3 +82,5 @@ steps:
       pull_request: inputs.pull_request
       reviews: tasks.review
       consolidation: tasks.consolidate
+      # The run's own id: the report names it, beside the commits that the reviewers read.
+      run_id: neorc.flow_run_id

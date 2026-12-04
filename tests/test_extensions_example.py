@@ -215,8 +215,9 @@ def test_the_functions_worker_serves_m3_functions_with_a_caller_of_its_own() -> 
     assert service["environment"]["M3_NEORC_TOKEN_FILE"] == "/run/secrets/neorc-functions"
     assert service["secrets"] == ["neorc-functions"]
     variable = oneberth["callers"]["m3-functions"]["secret_env"]
+    # Its queue's work, and the runs: multi-review's review_dataset_backup reads them.
     assert roles["m3-functions"] == {
-        "permissions": [f"neorc/queues/{FUNCTIONS_QUEUE}:work"],
+        "permissions": [f"neorc/queues/{FUNCTIONS_QUEUE}:work", "neorc/runs:read"],
         "applications": ["m3-functions"],
     }
     assert compose["secrets"]["neorc-functions"] == {"environment": variable}

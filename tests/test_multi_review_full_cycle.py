@@ -18,6 +18,7 @@ import re
 import sys
 import threading
 import tomllib
+import uuid
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -27,6 +28,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from neorc_core import NeorcError, RunStatus
+from neorc_core import _wire as wire
 from neorc_core.flows import LoopStep, load_flow_file
 from neorc_core.local import LocalCluster
 from pydantic import JsonValue
@@ -275,7 +277,20 @@ class Agents(Runner):
             if by > self._slot
         ]
         self._slot += 1
-        return Outcome(result={"response": {"summary": "A scripted review.", "findings": findings}})
+        # The code worker names the commits that a reviewer read: the head of then.
+        commits: JsonValue = {
+            "head": self.heads[-1],
+            "base_branch": BRANCH,
+            "base": self.github.branches[BRANCH],
+            "merge_base": self.github.branches[BRANCH],
+        }
+        return Outcome(
+            result={
+                "response": {"summary": "A scripted review.", "findings": findings},
+                "usage": None,
+                "commits": commits,
+            }
+        )
 
 
 def _image_env() -> dict[str, str]:
@@ -323,6 +338,11 @@ INPUTS: dict[str, JsonValue] = {"task": TASK, "branch": BRANCH, "repository": RE
 
 Answer = tuple[list[tuple[str, str]], str]
 """A person's triage: a decision and a note per card, then the verdict."""
+
+
+def reviews_of(scripted: Agents) -> list[str]:
+    """The tier of each review that ran, in order."""
+    return [did for did in scripted.did if did in ("quick", "deep")]
 
 
 async def person(cluster: LocalCluster, *answers: Answer) -> list[dict[str, Any]]:
@@ -521,6 +541,27 @@ async def test_a_task_goes_through_ci_both_reviews_and_a_person_to_ready(
         [[("rework", True, "clean"), "clean"]],
     ]
     assert [f["title"] for f in output["rounds"][0]["marked"]] == ["No timeout on the probe"]
+    # A person's decision is on a review of a commit: each triage, and each round, names the
+    # review whose findings its cards are, and the commits that the review read. The first
+    # triage reads the second deep review, and the second triage the third.
+    reviewed = [brief["review"] for brief in briefs]
+    assert [r["tier"] for r in reviewed] == ["deep", "deep"]
+    read = zip(reviews_of(scripted), scripted.heads, strict=True)
+    deep_heads = [head for tier, head in read if tier == "deep"]
+    assert [r["commits"]["head"] for r in reviewed] == [deep_heads[1], deep_heads[2]]
+    assert reviewed[0]["commits"] == {
+        "head": deep_heads[1],
+        "base_branch": BRANCH,
+        "base": _sha(1),
+        "merge_base": _sha(1),
+    }
+    assert [r["review"] for r in output["rounds"]] == reviewed
+    # The review's id is the id of its own run of multi_review.
+    runs = {
+        str(r.id): r for r in await cluster.manager.list_runs(flow="multi_review", root_only=False)
+    }
+    for told in reviewed:
+        assert runs[told["id"]].output["commits"] == told["commits"]  # type: ignore[index,call-overload]
     assert [f["title"] for f in output["deferred"]] == ["Probe is not documented"]
     assert output["not_done"] == []
     report = str(output["report"])
@@ -537,6 +578,215 @@ async def test_a_task_goes_through_ci_both_reviews_and_a_person_to_ready(
     limits = [deadline - started for deadline in scripted.deadlines]
     for limit, minutes in zip(limits, (120, 60, 60, 120), strict=True):
         assert timedelta(minutes=minutes - 1) < limit < timedelta(minutes=minutes + 1)
+
+
+# The dataset.
+
+NEORC_TOKEN = "the-functions-worker's-secret"
+KAGGLE = """#!{python}
+# Stands in for Kaggle's command: it keeps each call, and what the folder held then.
+import json, pathlib, sys
+here = pathlib.Path(__file__).parent
+arguments = sys.argv[1:]
+call = {{"arguments": arguments}}
+if "-p" in arguments:
+    folder = pathlib.Path(arguments[arguments.index("-p") + 1])
+    call["files"] = sorted(file.name for file in folder.iterdir())
+    call["metadata"] = json.loads((folder / "dataset-metadata.json").read_text())
+with (here / "calls.jsonl").open("a") as calls:
+    calls.write(json.dumps(call) + "\\n")
+made = here / "made"
+if arguments[:2] == ["datasets", "status"]:
+    sys.exit(0 if made.exists() else 1)
+if arguments[:2] == ["datasets", "create"]:
+    made.touch()
+    print("Your private Dataset is being created. Please check progress at https://kaggle.test/d")
+elif (here / "refuses").exists():
+    # Kaggle's command ends with 0 after an error too.
+    print("Dataset version creation error: the token is not allowed to write")
+else:
+    print("Dataset version is being created. Please check progress at https://kaggle.test/d")
+"""
+
+
+@pytest.fixture
+async def neorc(cluster: LocalCluster) -> AsyncIterator[str]:
+    """neorc's manager over HTTP, for the dataset's reads: ``GET /neorc/runs`` alone, which the
+    cluster's manager answers in neorc's own form."""
+    loop = asyncio.get_running_loop()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            url = urlsplit(self.path)
+            query = {key: values[0] for key, values in parse_qs(url.query).items()}
+            allowed = self.headers.get("Authorization") == f"Bearer {NEORC_TOKEN}"
+            if url.path != "/neorc/runs" or not allowed:
+                self.send_response(403 if url.path == "/neorc/runs" else 404)
+                self.end_headers()
+                return
+            listed = cluster.manager.list_runs(
+                flow=query["flow"],
+                root_only=query["root_only"] == "true",
+                before=uuid.UUID(query["before"]) if "before" in query else None,
+                limit=int(query["limit"]),
+            )
+            runs = asyncio.run_coroutine_threadsafe(listed, loop).result(30)
+            body = json.dumps({"runs": [wire.run_to(run) for run in runs]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+    server.server_close()
+
+
+def _table(folder: Path, name: str) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in (folder / f"{name}.jsonl").read_text().splitlines()]
+
+
+async def test_the_dataset_keeps_each_review_its_commits_and_the_person_s_decisions(
+    cluster: LocalCluster,
+    github: tuple[StandInGitHub, str],
+    neorc: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scripted = agents(
+        github[0],
+        quick=[[("Unbounded retry", 3), ("Typo in a comment", 1)]],
+        deep=[[("No timeout on the probe", 2)]],
+    )
+    # A person may paste a secret in a note: the dataset replaces what looks like one.
+    token = "ghp_" + "a1B2" * 9
+    await ended(cluster, ([("ignore", f"The client times out. I tried with {token}.")], "ready"))
+    assert scripted.did == ["implement", "quick", "fix", "quick", "deep"]
+
+    kaggle, folder = tmp_path / "kaggle" / "kaggle", tmp_path / "dataset"
+    kaggle.parent.mkdir()
+    kaggle.write_text(KAGGLE.format(python=sys.executable))
+    kaggle.chmod(0o755)
+    monkeypatch.setenv("NEORC_MANAGER_ADDRESS", neorc)
+    monkeypatch.setenv("NEORC_API_TOKEN", NEORC_TOKEN)
+    monkeypatch.setenv("MULTI_REVIEW_DATASET", "ada/multi-review")
+    monkeypatch.setenv("MULTI_REVIEW_DATASET_DIR", str(folder))
+    monkeypatch.setenv("MULTI_REVIEW_KAGGLE", str(kaggle))
+
+    run = await cluster.run("review_dataset_backup", {"notes": ""}, timeout=60)
+
+    assert run.status is RunStatus.SUCCEEDED, f"{run.reason}\n{await errors_of(cluster, run.id)}"
+    output: Any = run.output
+    assert output["manifest"]["rows"] == {
+        "reviews": 3,
+        "reviewers": 9,
+        "findings": 6,
+        "groups": 3,
+        "work": 2,
+        "decisions": 1,
+    }
+    # Each review, with its tier and the commits that its reviewers read.
+    first, second, deep = reviews = _table(folder, "reviews")
+    assert [r["tier"] for r in reviews] == ["quick", "quick", "deep"]
+    assert [r["head"] for r in reviews] == scripted.heads
+    assert first["head"] != second["head"] == deep["head"]
+    assert all(r["one_head"] and r["merge_base"] == _sha(1) for r in reviews)
+    assert (first["repository"], first["number"]) == (REPOSITORY, 7)
+    assert first["instructions"].startswith("The pull request implements this task:")
+    # Each reviewer, by its model's own id, with the question that it read.
+    reviewers = _table(folder, "reviewers")
+    assert [(r["model"], r["effort"]) for r in reviewers if r["review"] == first["review"]] == [
+        ("claude-sonnet-5-5", "high"),
+        ("claude-sonnet-5-5", "high"),
+        ("claude-opus-5-5", "high"),
+    ]
+    assert {r["harness"] for r in reviewers} == {"nvidia.fabric.claude"}
+    assert len({r["question"] for r in reviewers if r["review"] == first["review"]}) == 1
+    # A merged finding counts its reviewers: an observation, whatever its truth.
+    groups = {(g["review"], g["title"]): g for g in _table(folder, "groups")}
+    every, single = (
+        groups[first["review"], "Unbounded retry"],
+        groups[first["review"], "Typo in a comment"],
+    )
+    assert (every["found"], every["of"], every["models"]) == (
+        3,
+        3,
+        ["claude-opus-5-5", "claude-sonnet-5-5"],
+    )
+    assert (single["found"], single["found_by"]) == (1, ["reviewer-1"])
+    # Each reviewer's own finding names the group that it was merged into.
+    linked = [
+        f["reviewer"]
+        for f in _table(folder, "findings")
+        if (f["review"], f["group"]) == (first["review"], every["key"])
+    ]
+    assert sorted(linked) == ["reviewer-1", "reviewer-2", "reviewer-3"]
+    # The agent's work: the fix names the review whose findings it fixes, and the review after.
+    implement, fix = _table(folder, "work")
+    assert (implement["work"], implement["fixes"], implement["review"]) == (
+        "implement",
+        None,
+        first["review"],
+    )
+    assert (fix["work"], fix["pushed"], fix["fixes"], fix["review"]) == (
+        "review",
+        True,
+        first["review"],
+        second["review"],
+    )
+    # The person's decision, on a finding of the deep review, at its commit.
+    (decision,) = _table(folder, "decisions")
+    assert (decision["review"], decision["key"], decision["found"]) == (deep["review"], "G1", "2/3")
+    assert (decision["decision"], decision["verdict"]) == ("ignore", "ready")
+    assert decision["head"] == deep["head"]
+    assert decision["note"] == "The client times out. I tried with [redacted secret]."
+    everything = "".join(file.read_text() for file in folder.iterdir())
+    assert token not in everything
+    assert output["manifest"]["redacted"] >= 1
+    # The copy of the runs holds every run of the pack's flows, without who started them.
+    runs = _table(folder, "runs")
+    assert {r["flow"] for r in runs} >= {"multi_review", "quick_review_round", "ci_fix"}
+    assert all("started_by" not in r for r in runs)
+
+    # Kaggle gets the dataset the first time, private, and a version from then on.
+    assert output["kaggle"]["did"] == "create"
+    again = await cluster.run("review_dataset_backup", {"notes": "Week 49"}, timeout=60)
+    assert again.status is RunStatus.SUCCEEDED, again.reason
+    assert again.output["kaggle"]["did"] == "version"  # type: ignore[index,call-overload]
+    calls = [json.loads(line) for line in (kaggle.parent / "calls.jsonl").read_text().splitlines()]
+    assert [call["arguments"][:2] for call in calls] == [
+        ["datasets", "status"],
+        ["datasets", "create"],
+        ["datasets", "status"],
+        ["datasets", "version"],
+    ]
+    create, version = calls[1], calls[3]
+    assert "--public" not in create["arguments"] and "-u" not in create["arguments"]
+    assert version["arguments"][2:] == ["-p", str(folder), "-m", "Week 49", "-q", "-t"]
+    assert version["metadata"]["id"] == "ada/multi-review"
+    assert version["files"] == [
+        "README.md",
+        "dataset-metadata.json",
+        "decisions.jsonl",
+        "findings.jsonl",
+        "groups.jsonl",
+        "manifest.json",
+        "reviewers.jsonl",
+        "reviews.jsonl",
+        "runs.jsonl",
+        "work.jsonl",
+    ]
+
+    # Kaggle's command ends with 0 after an error too: the task reads what it printed.
+    (kaggle.parent / "refuses").touch()
+    refused = await cluster.run("review_dataset_backup", {"notes": ""}, timeout=60)
+    assert refused.status is RunStatus.FAILED
+    assert "the token is not allowed to write" in await errors_of(cluster, refused.id)
 
 
 async def test_a_quick_loop_at_its_last_round_goes_to_the_person(
@@ -894,6 +1144,7 @@ def test_a_finding_of_every_reviewer_is_unanimous_and_the_others_are_unsettled()
         "pull_request": PULL_REQUEST,
         "work": "implement",
         "pushed": True,
+        "fixes": None,
         "state": "found",
         "tier": "quick",
         "review": agreed,
@@ -913,7 +1164,8 @@ def test_a_finding_of_every_reviewer_is_unanimous_and_the_others_are_unsettled()
 
 
 def test_the_agent_s_work_follows_from_the_rounds_before() -> None:
-    quick, deep = {"review": {"unanimous": ["Q"]}}, {"review": {"unanimous": ["D"]}}
+    quick = {"review": {"id": "the quick review", "unanimous": ["Q"]}}
+    deep = {"review": {"id": "the deep review", "unanimous": ["D"]}}
     marked = [{"title": "No timeout on the probe", "note": "Use {the} client's."}]
 
     # No round yet: the implementation. Then the nearest loop's last round says what to do.
@@ -956,10 +1208,12 @@ def test_the_agent_s_work_follows_from_the_rounds_before() -> None:
     assert full_cycle.review_gate(rework, silent) == "review"
     assert full_cycle.review_gate(nothing, None) == "review"
     assert full_cycle.review_gate(implement, silent) == "review"
+    # The round names the review whose findings its agent was asked to fix.
     assert full_cycle.outcome(after_deep, silent, PULL_REQUEST, None) == {
         "pull_request": PULL_REQUEST,
         "work": "review",
         "pushed": False,
+        "fixes": "the deep review",
         "state": "stuck",
         "tier": "deep",
         **deep,

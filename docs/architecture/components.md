@@ -210,6 +210,9 @@ A review task ends with the review.
   head out in the workspace.
 - The agent reads the request's title and its base branch. The task's result holds the agent's
   response and the usage.
+- A pull request moves after its review. The result names the commits that the agent read,
+  under `commits`: `head`, `base_branch`, `base`, and `merge_base`, where the head left the
+  base branch. The worker reads them from the workspace, after the checkout.
 - The worker runs neither executable of a review. Both are the pull request's own code, so the
   agent reads their paths, and runs them when the review needs them.
 

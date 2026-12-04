@@ -47,7 +47,8 @@ permissions = [
 ]
 applications = ["m3-console"]
 
-# The functions worker, with every pack's functions/, on the queue of their tasks alone.
+# The functions worker, with every pack's functions/, on the queue of their tasks alone. It
+# reads the runs too: multi-review's review_dataset_backup writes its dataset from them.
 [roles.m3-functions]
-permissions = ["neorc/queues/m3-functions:work"]
+permissions = ["neorc/queues/m3-functions:work", "neorc/runs:read"]
 applications = ["m3-functions"]

@@ -195,6 +195,20 @@ def review_input(task: ReviewTask, workspace: Workspace, pull_request: PullReque
     )
 
 
+def commits_of(pull_request: PullRequest) -> dict[str, Any]:
+    """The commits that a review read, as its result names them. A pull request moves, and its
+    link alone does not say which code a review is about.
+
+    ``merge_base`` is ``None`` when the head and the base branch share no commit.
+    """
+    return {
+        "head": pull_request.head,
+        "base_branch": pull_request.base_branch,
+        "base": pull_request.base,
+        "merge_base": pull_request.merge_base or None,
+    }
+
+
 def _tests(task: CodeTask, workspace: Workspace) -> str:
     if task.run_tests_exec is None:
         return ""
@@ -369,6 +383,7 @@ class FabricOpenShellRunner(Runner):
         workspace = await self._workspaces.reserve()
         code_task = isinstance(task, CodeTask)
         branch = task.branch if isinstance(task, CodeTask) else ""
+        pull_request: PullRequest | None = None
         try:
             if isinstance(task, CodeTask):
                 for repository in task.repositories:
@@ -395,9 +410,12 @@ class FabricOpenShellRunner(Runner):
             again = asks_again(summary=code_task, schema=schema)
             ended = await self._sandbox.run_agent(config, text, again)
             outcome = outcome_of(ended, summary=code_task, schema=schema)
-            if outcome.error is not None or not isinstance(task, CodeTask):
+            if outcome.error is not None:
                 return outcome
-            return await self._open_drafts(task, workspace, branch, outcome)
+            if isinstance(task, CodeTask):
+                return await self._open_drafts(task, workspace, branch, outcome)
+            assert isinstance(outcome.result, dict) and pull_request is not None
+            return Outcome(result={**outcome.result, "commits": commits_of(pull_request)})
         finally:
             await self._finish(self._leave(task, workspace, branch))
 

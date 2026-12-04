@@ -79,6 +79,17 @@ def commits(changes: dict[str, str], summary: str = "I steadied the test.") -> A
     return agent
 
 
+def read_commits(github: GitHub, number: int) -> dict[str, Any]:
+    """The commits that a review of this pull request reads: its head, off the head of main."""
+    main = github.head("the-guish/m3-factory", "main")
+    return {
+        "head": github.head("the-guish/m3-factory", f"refs/pull/{number}/head"),
+        "base_branch": "main",
+        "base": main,
+        "merge_base": main,
+    }
+
+
 def in_an_hour() -> datetime:
     return datetime.now(UTC) + timedelta(hours=1)
 
@@ -373,7 +384,13 @@ async def test_a_review_takes_a_json_object_and_asks_again_for_one(
     sandbox.agent = answers("It lacks a date.", '{"review": "It lacks a date."}')
     outcome = await runner.run(task(review()), in_an_hour())
     # A review's answer needs no summary.
-    assert outcome == Outcome(result={"response": {"review": "It lacks a date."}, "usage": None})
+    assert outcome == Outcome(
+        result={
+            "response": {"review": "It lacks a date."},
+            "usage": None,
+            "commits": read_commits(github, 7),
+        }
+    )
     assert sandbox.inputs[1] == (
         'Your answer is refused: it is no JSON. It began: "It lacks a date.". ' + REVIEW_ANSWER
     )
@@ -461,8 +478,13 @@ async def test_a_review_task_ends_with_the_review(
     sandbox.agent = reviews
     asked = task(review(), prepare_env_exec=PREPARE, run_tests_exec=TESTS)
     outcome = await runner.run(asked, in_an_hour())
+    # The result names the commits that the agent read: the pull request moves after it.
     assert outcome == Outcome(
-        result={"response": {"review": "The changelog lacks a date."}, "usage": None}
+        result={
+            "response": {"review": "The changelog lacks a date."},
+            "usage": None,
+            "commits": read_commits(github, 7),
+        }
     )
     # The agent read the pull request's head, and the worker pushed and opened nothing.
     assert seen == ["0.2\n"]
@@ -490,7 +512,13 @@ async def test_a_review_starts_its_agent_whatever_the_pull_requests_tests_do(
     red = task(review(), run_tests_exec="m3-factory/scripts/red.sh")
     outcome = await runner.run(red, in_an_hour())
     # Red tests fail a code task. A review leaves them to its agent.
-    assert outcome == Outcome(result={"response": {"summary": "Done."}, "usage": None})
+    assert outcome == Outcome(
+        result={
+            "response": {"summary": "Done."},
+            "usage": None,
+            "commits": read_commits(github, 7),
+        }
+    )
     assert len(sandbox.inputs) == 1
 
 
@@ -664,7 +692,13 @@ async def test_a_question_with_a_schema_runs_nothing_and_takes_a_fitting_answer(
 
     outcome = await runner.run(task(asked, run_tests_exec=TESTS), in_an_hour())
 
-    assert outcome == Outcome(result={"response": {"touches_security": False}, "usage": None})
+    assert outcome == Outcome(
+        result={
+            "response": {"touches_security": False},
+            "usage": None,
+            "commits": read_commits(github, 7),
+        }
+    )
     workspace = Path(sandbox.home) / "workspaces/workspace-1"
     assert sandbox.inputs[0] == (
         "The pull request https://github.com/the-guish/m3-factory/pull/7: Add the changelog\n\n"

@@ -212,6 +212,23 @@ async def test_a_review_checks_the_pull_requests_head_out(
     assert (found.title, found.base_branch) == ("Add the changelog", "main")
     assert (worktree / "CHANGES.md").read_text() == "0.2\n"
     assert git(worktree, "diff", "--name-only", "origin/main...HEAD") == "CHANGES.md"
+    # The commits that the review reads, as the worktree holds them.
+    assert found.head == git(worktree, "rev-parse", "HEAD")
+    assert found.base == git(worktree, "rev-parse", "origin/main")
+    assert found.merge_base == found.base != found.head
+
+
+async def test_a_review_names_where_its_head_left_a_base_branch_that_moved_on(
+    workspaces: Workspaces, github: GitHub
+) -> None:
+    github.pull_request("the-guish/m3-factory", 7, "Add the changelog", {"CHANGES.md": "0.2\n"})
+    before = github.head("the-guish/m3-factory", "main")
+    github.commit("the-guish/m3-factory", "main", {"NEWS.md": "later\n"}, "Add the news")
+    workspace = await workspaces.reserve()
+    found = await workspaces.check_out_pull_request(workspace, "the-guish/m3-factory", 7)
+    # The base branch moved on after the pull request left it: the diff starts where it left.
+    assert found.base == github.head("the-guish/m3-factory", "main") != before
+    assert found.merge_base == before
 
 
 async def test_a_pull_request_that_github_lacks_fails_the_task(workspaces: Workspaces) -> None:

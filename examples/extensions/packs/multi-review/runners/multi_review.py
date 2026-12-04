@@ -15,11 +15,12 @@ the pull request's.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from collections import Counter
 from datetime import datetime
-from typing import Annotated, Any, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
@@ -196,6 +197,22 @@ def _pull_request(task: Task) -> str:
     return pull_request
 
 
+class _Asked(NamedTuple):
+    """An agent's answer, with what the code worker says of its run."""
+
+    answer: _Answer
+    usage: JsonValue
+    """The tokens and the cost of the run, as Fabric counts them, or ``None``."""
+    commits: JsonValue
+    """The commits that the agent read: the pull request's head, its base branch, that branch's
+    commit, and where the head left it. ``None`` from an agent that names none."""
+    agent: dict[str, JsonValue]
+    """Who answered, in full: the harness, the provider, the model's own id and the effort. A
+    name such as ``opus`` names another model one day."""
+    question: str
+    """The SHA-256 of the question: two reviews compare when their reviewers read the same."""
+
+
 class _Asks(Runner):
     """Asks a code agent one question about a pull request, for an answer in a schema."""
 
@@ -203,7 +220,7 @@ class _Asks(Runner):
 
     async def ask(
         self, task: Task, deadline: datetime, question: str, model: str, effort: str
-    ) -> _Answer | Outcome:
+    ) -> _Asked | Outcome:
         asked: dict[str, Any] = {
             "kind": "review",
             "pull_request": _pull_request(task),
@@ -216,11 +233,19 @@ class _Asks(Runner):
         outcome = await agent.run(Task(id=task.id, inputs=asked, deadline=task.deadline), deadline)
         if outcome.error is not None:
             return outcome
-        response = outcome.result.get("response") if isinstance(outcome.result, dict) else None
+        said = outcome.result if isinstance(outcome.result, dict) else {}
         try:
-            return self.answer.model_validate(response)
+            answer = self.answer.model_validate(said.get("response"))
         except ValidationError as error:
             return Outcome(error=f"the agent's answer does not fit: {error}")
+        who: dict[str, JsonValue] = {
+            "harness": HARNESS,
+            "provider": PROVIDER,
+            "model": MODELS[model],
+            "effort": effort,
+        }
+        asked_for = hashlib.sha256(question.encode()).hexdigest()
+        return _Asked(answer, said.get("usage"), said.get("commits"), who, asked_for)
 
 
 class MultiReview(_Asks):
@@ -239,9 +264,10 @@ class MultiReview(_Asks):
         question = REVIEW_QUESTION
         if instructions := str(brief.get("instructions") or "").strip():
             question += f"\n\nThe person who asked for this review adds:\n\n{instructions}"
-        answer = await self.ask(task, deadline, question, model, effort)
-        if isinstance(answer, Outcome):
-            return answer
+        asked = await self.ask(task, deadline, question, model, effort)
+        if isinstance(asked, Outcome):
+            return asked
+        answer = asked.answer
         assert isinstance(answer, Review)
         findings: list[JsonValue] = [
             {"finding": number, **finding.model_dump(mode="json")}
@@ -254,6 +280,12 @@ class MultiReview(_Asks):
                 "effort": effort,
                 "summary": answer.summary,
                 "findings": findings,
+                # What the review is about, who wrote it and what it cost: a pull request
+                # moves after it.
+                "commits": asked.commits,
+                "usage": asked.usage,
+                "agent": asked.agent,
+                "question": asked.question,
             }
         )
 
@@ -283,20 +315,24 @@ class MultiReviewConsolidate(_Asks):
         ]
         question = f"{CONSOLIDATE_QUESTION}\n\n```json\n{json.dumps(shown, indent=2)}\n```"
         model, effort = CONSOLIDATOR
-        answer = await self.ask(task, deadline, question, model, effort)
-        if isinstance(answer, Outcome):
-            return answer
+        asked = await self.ask(task, deadline, question, model, effort)
+        if isinstance(asked, Outcome):
+            return asked
+        answer = asked.answer
         assert isinstance(answer, Consolidation)
+        usages = [asked.usage]
         # A wrong answer gets one more question, with what is wrong in it.
         if problems := problems_of(answer, reviews):
             again = (
                 f"{question}\n\nA previous answer got this wrong, fix every point:\n\n"
                 + "\n".join(f"- {problem}" for problem in problems)
             )
-            answer = await self.ask(task, deadline, again, model, effort)
-            if isinstance(answer, Outcome):
-                return answer
+            asked = await self.ask(task, deadline, again, model, effort)
+            if isinstance(asked, Outcome):
+                return asked
+            answer = asked.answer
             assert isinstance(answer, Consolidation)
+            usages.append(asked.usage)
             if problems := problems_of(answer, reviews):
                 return Outcome(error="the consolidation is wrong: " + "; ".join(problems))
         return Outcome(
@@ -304,5 +340,9 @@ class MultiReviewConsolidate(_Asks):
                 "model": model,
                 "effort": effort,
                 "findings": [group.model_dump(mode="json") for group in answer.findings],
+                # One usage per question: two when the first answer was wrong.
+                "commits": asked.commits,
+                "usages": usages,
+                "agent": asked.agent,
             }
         )

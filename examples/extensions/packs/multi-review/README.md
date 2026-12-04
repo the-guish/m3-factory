@@ -4,7 +4,8 @@ Several agents review one pull request in parallel. Then one more agent merges t
 into one list, and grades each merged finding by the reviewers' majority vote.
 
 The pack has two flows, two ways to use the same review, a flow that fixes a pull request's
-CI, and a flow that takes a task through all of it:
+CI, a flow that takes a task through all of it, and a flow that keeps every review as a
+dataset:
 
 | flow | what |
 |---|---|
@@ -12,6 +13,7 @@ CI, and a flow that takes a task through all of it:
 | `review_with_report` | `multi_review` as a sub-flow, then a task for a person to acknowledge the report, on neorc's external queue `review-ack`. The screen "Review with report" starts it |
 | `ci_fix` | waits for CI on a pull request, has a code agent fix what fails, and loops until CI passes. Each round is a run of the sub-flow `ci_fix_round`. neorc's UI starts it |
 | `full_cycle_code_review` | takes a task from its description to a pull request that a person calls ready: a code agent implements it, `ci_fix` and two multi reviews run in nested loops with the fixes of what every reviewer found, and a person triages the rest on neorc's external queue `review-triage`. neorc's UI starts it |
+| `review_dataset_backup` | writes every review of the pack as a dataset, and uploads it to Kaggle as a new version. A cron outside neorc starts it, once a week |
 
 ## The form
 
@@ -77,6 +79,12 @@ pack's own question. It answers:
   agent answers the list alone.
 - `severity` is one of `blocker`, `high`, `medium` and `low`.
 - A reviewer may find nothing: `findings` is then empty.
+- A reviewer's result also names what it read and what it cost. `commits` holds the pull
+  request's head, its base branch, that branch's commit and their merge base, as the code
+  worker checked them out. `usage` holds the tokens and the cost, as Fabric counts them.
+- A reviewer's result names who answered. `agent` holds the harness, the provider, the model's
+  own id and the effort. `question` is the SHA-256 of the question that the agent read: two
+  reviewers with one `question` read the same text.
 
 ### The consolidation
 
@@ -125,6 +133,8 @@ It answers, for example:
   severity is the majority of its links. A wrong answer gets one more question, with what is
   wrong in it. A second wrong answer fails the task, with the reason.
 - The consolidation runs on Opus 5.5, at medium effort.
+- Its result counts the questions it took: `usages` holds one usage per question, two when the
+  first answer was wrong. `agent` and `commits` are a reviewer's.
 
 ## The flow, `review_with_report`
 
@@ -347,21 +357,86 @@ quick_review_round:            the agent's work (switch) ──► ci (ci_fix) �
 Start a run in neorc's UI, on the flow's page, as `ada` in `examples/extensions`. The console
 has no screen for it yet.
 
+## The flow, `review_dataset_backup`
+
+`review_dataset_backup` keeps the pack's reviews as a dataset, to study how well each reviewer
+does. [docs/reviewer_study.md](docs/reviewer_study.md) holds the study: its questions, how a
+finding is scored, and the dataset's tables.
+
+```
+backup
+```
+
+1. **backup**, a function of `functions/multi_review_dataset.py`, reads every run of the pack's
+   flows from neorc's manager. It writes them as a folder of tables, and uploads the folder to
+   Kaggle as a new version of one dataset.
+
+| input | what |
+|---|---|
+| `notes` | the notes of the version on Kaggle; empty for the date of the backup |
+
+- **neorc starts no run on a schedule.** A cron outside it starts a run once a week, with the
+  secret of a caller that may start runs:
+
+      7 3 * * 1  curl -fsS -X POST "$NEORC/neorc/flows/review_dataset_backup/runs" \
+                     -H "Authorization: Bearer $SECRET" -H 'Content-Type: application/json' \
+                     -d '{"inputs": {"notes": ""}}'
+
+- **Each version is the whole dataset.** The tables are made again from the runs, every time.
+  So neorc's database stays the source, and Kaggle holds a copy of each week.
+- **The dataset is private.** The task creates it the first time, with Kaggle's default. A
+  person makes a dataset public, on Kaggle.
+- **A text that looks like a secret is replaced**, and the manifest counts them. The list of
+  shapes is a net: a secret of another shape passes.
+- **The person who started a run stays out** of the dataset.
+- **The functions worker reads the runs.** Its role holds `neorc/runs:read` in
+  `examples/extensions/neorc/roles.toml`. Every pack's functions share that caller, and
+  Kaggle's token.
+- **The functions worker's image holds Kaggle's command.** A deployment adds the package
+  `kaggle` to its own image, the `BASE` of `components/worker-basic/extensions/Dockerfile`.
+  `examples/extensions` adds none, and sets no dataset.
+- **Without `MULTI_REVIEW_DATASET` the task writes the folder alone**, and runs no command of
+  Kaggle's.
+- **A refused upload fails the run.** Kaggle's command ends with 0 after some errors, so the
+  task reads what the command printed.
+
+| variable of the functions worker | default | what |
+|---|---|---|
+| `MULTI_REVIEW_DATASET` | none | the dataset on Kaggle, as `owner/slug` |
+| `MULTI_REVIEW_DATASET_TITLE` | `multi-review: reviewers of pull requests` | the dataset's title, 6 to 50 characters |
+| `MULTI_REVIEW_DATASET_DIR` | a temporary folder | where the folder is written, and kept |
+| `MULTI_REVIEW_KAGGLE` | `kaggle` | Kaggle's command |
+| `KAGGLE_API_TOKEN` | none | Kaggle's token, which its command reads |
+| `NEORC_MANAGER_ADDRESS`, `NEORC_API_TOKEN` | the worker's own | neorc's manager and the worker's secret |
+
+The run's output holds the manifest: the runs, the lines of each table, and how many texts were
+replaced. `kaggle` says what the command did, `create` or `version`.
+
 ## The run's output
 
 `report` returns `multi_review`'s output, which is also `review_with_report`'s:
 
 ```json
 {
+  "id": "<the run of multi_review>",
   "pull_request": "https://github.com/owner/name/pull/7",
+  "commits": {"head": "<commit>", "base_branch": "main", "base": "<commit>",
+              "merge_base": "<commit>"},
   "reviewers": {
     "reviewer-1": {"model": "haiku", "effort": "medium", "findings": 3},
     "reviewer-2": {"model": "sonnet", "effort": "medium", "findings": 2},
     "reviewer-3": {"model": "opus", "effort": "medium", "findings": 4}
   },
   "consolidated_by": {"model": "opus", "effort": "medium"},
+  "consolidation": {"agent": {"...": "..."}, "questions": 1, "commits": {"...": "..."},
+                    "usages": [{"...": "..."}]},
   "findings": [{"key": "G1", "...": "..."}],
-  "reviews": {"reviewer-1": {"summary": "...", "findings": ["..."]}},
+  "reviews": {"reviewer-1": {"summary": "...", "findings": ["..."],
+                             "agent": {"harness": "nvidia.fabric.claude",
+                                       "provider": "anthropic", "model": "<the model's id>",
+                                       "effort": "medium"},
+                             "question": "<SHA-256>",
+                             "commits": {"...": "..."}, "usage": {"...": "..."}}},
   "report": "## Multi review of ...\n..."
 }
 ```
@@ -369,6 +444,20 @@ has no screen for it yet.
 `findings` is the consolidation's answer, most severe first, and `reviews` keeps each reviewer's
 own findings, so a link can be followed to its finding. `report` is the same in Markdown: each
 group, with a table of its links and where each finding is.
+
+- **A pull request moves, so a review names its commits.** `id` is the run's own, and a
+  finding's key, such as `G1`, is its own in that run. `commits` is the code that the reviewers
+  read: the pull request's `head`, its `base_branch`, that branch's commit as `base`, and
+  `merge_base`, where the head left the base branch.
+- **Each reviewer checks the pull request out on its own.** A push between two checkouts gives
+  two reviewers two heads, and a finding that 2 of 3 found says little then. `commits` is
+  `null` for such a review, and the report says which reviewer read which head. Each
+  reviewer's own commits stay under `reviews`.
+- `commits` is `null` too when the agent names none, as the stand-in agent does.
+- `reviews` keeps each reviewer's `usage`, and `consolidation` the consolidation's: the tokens
+  and the cost of each agent, where Fabric counts them.
+- **A model's short name moves to another model one day.** `reviewers` holds the row's name,
+  such as `opus`. `reviews` holds each reviewer's `agent`, with the model's own id.
 
 The screen starts a run of `review_with_report`, and sends the person to the console's My Queue,
 where the report comes once the reviewers end. The run's output is read in neorc's UI. The console offers a screen no way to read a run yet.
@@ -381,12 +470,13 @@ where the report comes once the reviewers end. The run's output is read in neorc
 | `flows/review_with_report.yaml` | the review, then a person's acknowledgement |
 | `flows/ci_fix.yaml`, `flows/ci_fix_round.yaml` | CI fixed until it passes, and one round of it |
 | `flows/full_cycle_code_review.yaml`, `full_cycle_code_review_round.yaml`, `deep_review_round.yaml`, `quick_review_round.yaml` | a task to a ready pull request, and the rounds of its three loops |
+| `flows/review_dataset_backup.yaml` | the dataset of the reviews, written and uploaded to Kaggle |
 | `flows/triage.form.json` | the form of the task `triage`: a card per finding, then Ready or Rework |
 | `flows/queues.toml` | the worker queue `m3-functions`, of every pack's functions, and the external queues `review-ack` and `review-triage` |
 | `runners/` | `multi-review`, `multi-review-consolidate` and `multi-review-ci-fix`, which `runners.toml` lists |
-| `functions/` | `multi_review_functions.py`, with `plan`, `collect` and `report`; `multi_review_ci.py`, with `ci_fix`'s CI reads; and `multi_review_full_cycle.py`, with the tasks of `full_cycle_code_review`. The functions worker runs them |
+| `functions/` | `multi_review_functions.py`, with `plan`, `collect` and `report`; `multi_review_ci.py`, with `ci_fix`'s CI reads; `multi_review_full_cycle.py`, with the tasks of `full_cycle_code_review`; and `multi_review_dataset.py`, with `backup`. The functions worker runs them |
 | `ui/` | the screen "Review with report", which starts `review_with_report`; and "Acknowledge a review", off the menu, which completes the task `acknowledge` |
-| `docs/` | `full_cycle_code_review.md`: the flow's diagrams, rules and decisions |
+| `docs/` | `full_cycle_code_review.md`: the flow's diagrams, rules and decisions. `reviewer_study.md`: the study of the reviewers, and the dataset's tables |
 
 ## Why it is built this way
 

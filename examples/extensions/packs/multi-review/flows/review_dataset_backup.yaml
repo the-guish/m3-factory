@@ -1,0 +1,29 @@
+# The dataset of the pack's reviews, copied to Kaggle (docs/reviewer_study.md, "The dataset").
+#
+# backup reads every run of the pack's flows from neorc's manager, writes them as a folder of
+# tables, and uploads the folder to Kaggle as a new version of one dataset. Each version is the
+# whole dataset.
+#
+# neorc starts no run on a schedule. A cron outside it starts a run once a week, with the secret
+# of a caller that may start runs:
+#
+#     7 3 * * 1  curl -fsS -X POST "$NEORC/neorc/flows/review_dataset_backup/runs" \
+#                    -H "Authorization: Bearer $SECRET" -H 'Content-Type: application/json' \
+#                    -d '{"inputs": {"notes": ""}}'
+name: review_dataset_backup
+version: 1.0.0
+
+inputs:
+  # The notes of the version on Kaggle; empty for the date of the backup.
+  notes: string
+
+output: tasks.backup
+
+steps:
+  # The functions worker's caller reads the runs, with neorc/runs:read, and its image holds
+  # Kaggle's command. Without MULTI_REVIEW_DATASET the task writes the folder alone.
+  backup:
+    queue: m3-functions
+    handler: multi_review_dataset:backup
+    params:
+      notes: inputs.notes

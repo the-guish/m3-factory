@@ -142,6 +142,10 @@ class GitHub:
         git(bare, "update-ref", f"refs/pull/{number}/head", head)
         self.existing[name, number] = {"title": title, "base": {"ref": base}, "number": number}
 
+    def head(self, name: str, ref: str) -> str:
+        """The commit of a ref of the repository: a branch, or ``refs/pull/7/head``."""
+        return git(self._folder / "remotes" / f"{name}.git", "rev-parse", ref)
+
     def read(self, name: str, branch: str, path: str) -> str:
         """A file of the repository, as a branch holds it."""
         return git(self._folder / "remotes" / f"{name}.git", "show", f"{branch}:{path}")

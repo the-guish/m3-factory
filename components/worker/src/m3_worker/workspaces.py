@@ -107,6 +107,16 @@ git -C "$worktree" status --porcelain | wc -l
 git -C "$worktree" log -1 --format=%s
 """
 
+# The head is the worktree's own commit, so the three name what the agent reads, whatever GitHub
+# holds by then. Two branches with no commit in common have no merge base: its line stays empty.
+_COMMITS = """
+set -eu
+worktree=$1 base=$2
+git -C "$worktree" rev-parse HEAD
+git -C "$worktree" rev-parse "origin/$base"
+git -C "$worktree" merge-base HEAD "origin/$base" || true
+"""
+
 _PUSH = """
 set -eu
 worktree=$1 branch=$2
@@ -149,8 +159,17 @@ class Change(NamedTuple):
 
 
 class PullRequest(NamedTuple):
+    """A pull request as a review's workspace holds it: what the agent reads."""
+
     title: str
     base_branch: str
+    head: str
+    """The commit that the worktree holds: the pull request's head, as the worker fetched it."""
+    base: str
+    """The commit of the base branch, as the worker fetched it."""
+    merge_base: str
+    """The commit where the head left the base branch, or empty when the two share none. The
+    diff of the pull request starts there."""
 
 
 class Workspaces:
@@ -228,18 +247,28 @@ class Workspaces:
         url = f"{self._settings.github.api_url}/repos/{repository}/pulls/{number}"
         found = await self._api("GET", url)
         try:
-            pull_request = PullRequest(str(found["title"]), str(found["base"]["ref"]))
+            title, base_branch = str(found["title"]), str(found["base"]["ref"])
         except (KeyError, TypeError):
             raise TaskFailedError(f"GitHub's answer on {url} holds no title and base") from None
         await self._fetch(repository, pull_request=number)
+        worktree = self._worktree(workspace, repository)
         await self._script(
             f"check the pull request {number} of {repository} out",
             _CHECKOUT,
-            self._worktree(workspace, repository),
+            worktree,
             f"refs/m3/pull/{number}",
             "",
         )
-        return pull_request
+        # A push may land between GitHub's answer and the fetch, so the commits are read from
+        # the worktree: the ones that the agent reads.
+        said = await self._script(
+            f"read the commits of the pull request {number} of {repository}",
+            _COMMITS,
+            worktree,
+            base_branch,
+        )
+        head, base, *merge_base = said.splitlines()
+        return PullRequest(title, base_branch, head, base, merge_base[0] if merge_base else "")
 
     async def execute(self, workspace: Workspace, field: str, path: str, seconds: float) -> None:
         """Run an executable of the task from the workspace's folder. A failure ends the task."""

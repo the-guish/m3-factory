@@ -36,7 +36,7 @@ ACKNOWLEDGEMENTS = "review-ack"
 
 sys.path.insert(0, str(PACK / "runners"))
 from multi_review import Consolidation, majority, problems_of  # noqa: E402
-from multi_review_functions import plan  # noqa: E402
+from multi_review_functions import commits_of, plan  # noqa: E402
 from packs_testing import code_location, forget_modules  # noqa: E402
 
 
@@ -154,6 +154,178 @@ async def test_each_reviewer_asks_its_own_model_at_its_effort_with_the_instructi
     assert consolidation["model"] == {"provider": "anthropic", "model": "claude-opus-5-5"}
     assert consolidation["harness"]["settings"] == {"reasoning_effort": "medium"}
     assert '"reviewer": "reviewer-2"' in consolidation["prompt"]
+
+
+def _commits(head: str) -> dict[str, JsonValue]:
+    """The commits of a review that read ``head``, as the code worker names them."""
+    return {"head": head, "base_branch": "main", "base": "b" * 40, "merge_base": "c" * 40}
+
+
+class Reads(Runner):
+    """An agent that names the commits it read and what it spent, as the code worker does.
+
+    ``heads`` gives each reviewer's head, by its model. ``wrong`` consolidations come first:
+    each links no finding, which the runner refuses.
+    """
+
+    def __init__(self, heads: dict[str, str], wrong: int = 0) -> None:
+        self.heads = heads
+        self.wrong = wrong
+
+    async def run(self, task: Task, deadline: datetime) -> Outcome:
+        inputs: Any = task.inputs
+        usage: JsonValue = {"input_tokens": 1200, "output_tokens": 300, "cost_usd": 0.02}
+        if "summary" in inputs["answer_schema"]["properties"]:
+            model = inputs["model"]["model"]
+            finding: JsonValue = {
+                "severity": "high",
+                "title": "Unbounded retry",
+                "file": "app/client.py",
+                "line": 12,
+                "detail": "The loop retries for ever.",
+                "fix": "Cap the retries.",
+            }
+            return Outcome(
+                result={
+                    "response": {"summary": "A review.", "findings": [finding]},
+                    "usage": usage,
+                    "commits": _commits(self.heads[model]),
+                }
+            )
+        answer: JsonValue = {"findings": []}
+        if self.wrong:
+            self.wrong -= 1
+        else:
+            links: dict[str, JsonValue] = {
+                key: {"finding": 1, "severity": "high"} for key in ("reviewer-1", "reviewer-2")
+            }
+            group: dict[str, JsonValue] = {
+                "key": "G1",
+                "title": "Unbounded retry",
+                "description": "It never ends.",
+                "severity": "high",
+                "links": links,
+            }
+            answer = {"findings": [group]}
+        return Outcome(result={"response": answer, "usage": usage, "commits": _commits("a" * 40)})
+
+
+TWO = (("sonnet", "medium"), ("opus", "medium"))
+OPUS_AT_MEDIUM = {
+    "harness": "nvidia.fabric.claude",
+    "provider": "anthropic",
+    "model": "claude-opus-5-5",
+    "effort": "medium",
+}
+
+
+async def test_a_review_names_its_run_and_the_commits_that_its_reviewers_read(
+    cluster: LocalCluster,
+) -> None:
+    use_runner(
+        Reads({"claude-sonnet-5-5": "a" * 40, "claude-opus-5-5": "a" * 40}), "stand-in-agent"
+    )
+
+    run = await cluster.run("multi_review", review_of(*TWO), timeout=60)
+
+    assert run.status is RunStatus.SUCCEEDED, run.reason
+    report: Any = run.output
+    # A pull request moves: the run and the commits say which review of which code this is.
+    assert report["id"] == str(run.id)
+    assert report["commits"] == _commits("a" * 40)
+    usage = {"input_tokens": 1200, "output_tokens": 300, "cost_usd": 0.02}
+    for reviewer in ("reviewer-1", "reviewer-2"):
+        assert report["reviews"][reviewer]["commits"] == _commits("a" * 40)
+        assert report["reviews"][reviewer]["usage"] == usage
+    # Who answered, in full: a name such as sonnet names another model one day.
+    assert report["reviews"]["reviewer-1"]["agent"] == {
+        "harness": "nvidia.fabric.claude",
+        "provider": "anthropic",
+        "model": "claude-sonnet-5-5",
+        "effort": "medium",
+    }
+    # Two reviewers of one review read the same question.
+    questions = {report["reviews"][r]["question"] for r in ("reviewer-1", "reviewer-2")}
+    assert len(questions) == 1 and len(questions.pop()) == 64
+    assert report["consolidation"] == {
+        "agent": OPUS_AT_MEDIUM,
+        "questions": 1,
+        "commits": _commits("a" * 40),
+        "usages": [usage],
+    }
+    assert f"The reviewers read `{'a' * 12}`, against `main` at `{'b' * 12}`." in report["report"]
+    # The reviewers' rows stay as they were.
+    assert report["reviewers"]["reviewer-1"] == {
+        "model": "sonnet",
+        "effort": "medium",
+        "findings": 1,
+    }
+
+
+async def test_a_review_whose_reviewers_read_two_heads_names_no_commits(
+    cluster: LocalCluster,
+) -> None:
+    # A push landed between the two reviewers' checkouts.
+    use_runner(
+        Reads({"claude-sonnet-5-5": "a" * 40, "claude-opus-5-5": "d" * 40}), "stand-in-agent"
+    )
+
+    run = await cluster.run("multi_review", review_of(*TWO), timeout=60)
+
+    assert run.status is RunStatus.SUCCEEDED, run.reason
+    report: Any = run.output
+    assert report["commits"] is None
+    assert [report["reviews"][r]["commits"]["head"] for r in ("reviewer-1", "reviewer-2")] == [
+        "a" * 40,
+        "d" * 40,
+    ]
+    assert (
+        f"The reviewers read different commits: reviewer-1 `{'a' * 12}`, reviewer-2 `{'d' * 12}`."
+        in report["report"]
+    )
+
+
+async def test_a_consolidation_asked_twice_counts_both_questions(cluster: LocalCluster) -> None:
+    heads = {"claude-sonnet-5-5": "a" * 40, "claude-opus-5-5": "a" * 40}
+    use_runner(Reads(heads, wrong=1), "stand-in-agent")
+
+    run = await cluster.run("multi_review", review_of(*TWO), timeout=60)
+
+    assert run.status is RunStatus.SUCCEEDED, run.reason
+    consolidation: Any = run.output["consolidation"]  # type: ignore[index,call-overload]
+    assert consolidation["questions"] == 2
+    assert len(consolidation["usages"]) == 2
+
+
+async def test_an_agent_that_names_no_commits_leaves_the_review_without_them(
+    cluster: LocalCluster,
+) -> None:
+    # The stand-in agent checks nothing out, as a runner of one's own may.
+    run = await cluster.run("multi_review", review_of(*THREE), timeout=60)
+
+    assert run.status is RunStatus.SUCCEEDED, run.reason
+    report: Any = run.output
+    assert report["id"] == str(run.id)
+    assert report["commits"] is None
+    assert report["reviews"]["reviewer-1"]["commits"] is None
+    assert report["consolidation"] == {
+        "agent": OPUS_AT_MEDIUM,
+        "questions": 1,
+        "commits": None,
+        "usages": [None],
+    }
+    assert "The reviewers read" not in report["report"]
+
+
+def test_the_review_s_commits_are_the_ones_that_every_reviewer_read() -> None:
+    one, other = _commits("a" * 40), _commits("d" * 40)
+    assert commits_of([{"commits": one}, {"commits": dict(one)}]) == one
+    assert commits_of([{"commits": one}, {"commits": other}]) is None
+    # The same head from a base branch that moved between two checkouts is another diff.
+    assert commits_of([{"commits": one}, {"commits": {**one, "base": "e" * 40}}]) is None
+    assert commits_of([{"commits": one}, {"commits": None}]) is None
+    assert commits_of([{}, {}]) is None
+    assert commits_of([]) is None
 
 
 async def test_a_reviewer_off_the_lists_fails_the_plan(cluster: LocalCluster) -> None:

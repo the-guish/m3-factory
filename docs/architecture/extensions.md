@@ -415,7 +415,7 @@ The folder holds all it runs, and is the Compose project of the tests too:
 | file | holds |
 |---|---|
 | `compose.yaml` | the services; `worker`, the code worker; `functions-worker`, the functions worker; and `ext-<queue>` for a pack's own worker |
-| `neorc/oneberth.toml`, `neorc/roles.toml` | neorc's callers and roles: m3-factory's, with `m3-functions`, whose role works `m3-functions` alone; and `worker-<queue>` for a pack's own worker |
+| `neorc/oneberth.toml`, `neorc/roles.toml` | neorc's callers and roles: m3-factory's, with `m3-functions`, whose role works `m3-functions` and reads the runs; and `worker-<queue>` for a pack's own worker |
 | `test.env` | the secrets of every caller, for the tests alone |
 | `keycloak/realm.json`, `catalog.toml`, `shell.toml` | Keycloak's realm, the lists of "+ Code Task", the shell's rail |
 
