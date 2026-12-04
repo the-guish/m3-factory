@@ -168,7 +168,7 @@ CI on the fix. It loops until CI passes.
 | input | what |
 |---|---|
 | `pull_request` | its link, such as `https://github.com/owner/name/pull/7` |
-| `agent` | `claude`, Claude Code on Opus 5.5; or `codex`, Codex on `gpt-5` |
+| `agent` | `claude`, Claude Code on Opus 5.5; or `codex`, Codex on GPT-6.2 Sol, through OpenRouter |
 | `effort` | `low`, `medium`, `high`, `xhigh` or `max` for `claude`; `low`, `medium` or `high` for `codex` |
 
 The run has no deadline. A round waits as long as CI runs, and each fix's agent works for

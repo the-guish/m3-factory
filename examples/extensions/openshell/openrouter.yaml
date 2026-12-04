@@ -1,0 +1,28 @@
+# The provider profile of an OpenRouter API key, for Codex and OpenCode. The sandbox holds a
+# placeholder in OPENROUTER_API_KEY, and the gateway swaps it in the Bearer header of a request to
+# openrouter.ai alone.
+#
+# setup.sh imports this profile, and makes the provider m3-openrouter of the key in .env, when .env
+# holds one.
+id: m3-openrouter
+display_name: m3-factory OpenRouter
+description: The OpenRouter API key of m3-factory's sandbox, for Codex and OpenCode
+category: inference
+credentials:
+  - name: api_key
+    description: An OpenRouter API key, from https://openrouter.ai/settings/keys
+    env_vars: [OPENROUTER_API_KEY]
+    required: true
+    auth_style: bearer
+    header_name: authorization
+endpoints:
+  - host: openrouter.ai
+    port: 443
+    protocol: rest
+    access: read-write
+    enforcement: enforce
+# The programs that call OpenRouter, as components/sandbox/Dockerfile installs them: Codex, as
+# Fabric's Codex adapter bundles it, and Bun, which runs Fabric's OpenCode adapter and OpenCode.
+binaries:
+  - /opt/fabric/lib/python3.12/site-packages/codex_cli_bin/bin/codex
+  - /usr/local/bin/bun

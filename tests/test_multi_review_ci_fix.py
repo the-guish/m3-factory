@@ -339,7 +339,7 @@ async def test_failed_ci_gets_a_fix_on_the_pull_request_s_branch_until_it_passes
         "adapter_id": "nvidia.fabric.codex",
         "settings": {"reasoning_effort": "medium"},
     }
-    assert first["model"] == {"provider": "openai", "model": "gpt-5"}
+    assert first["model"] == {"provider": "openrouter", "model": "openai/gpt-6.2-sol"}
     prompt = first["prompt"]
     assert f"CI fails on the pull request {PULL_REQUEST}: Fix the login." in prompt
     assert f"is checked out at\nits head, {_sha(1)}." in prompt

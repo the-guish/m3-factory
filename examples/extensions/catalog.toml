@@ -31,19 +31,53 @@ provider = "anthropic"
 model = "claude-haiku-4-5"
 label = "Claude Haiku 4.5"
 
+# Codex and OpenCode reach their models through OpenRouter: with agent.yaml, the worker runs them
+# when .env holds an OPENROUTER_API_KEY. A model is OpenRouter's id of it.
 [[agents]]
 harness = "nvidia.fabric.codex"
 label = "Codex"
 efforts = ["low", "medium", "high"]
 
 [[agents.models]]
-provider = "openai"
-model = "gpt-5"
+provider = "openrouter"
+model = "openai/gpt-6.2-sol"
+label = "GPT-6.2 Sol"
+
+[[agents.models]]
+provider = "openrouter"
+model = "openai/gpt-6.1-terra"
+label = "GPT-6.1 Terra"
 
 [[agents]]
 harness = "nvidia.fabric.opencode"
 label = "OpenCode"
 
 [[agents.models]]
-provider = "openai"
-model = "gpt-5"
+provider = "openrouter"
+model = "nvidia/nemotron-3-ultra-550b-a55b"
+label = "Nemotron 3 Ultra"
+
+[[agents.models]]
+provider = "openrouter"
+model = "nvidia/nemotron-3.5-super-vl"
+label = "Nemotron 3.5 Super VL"
+
+[[agents.models]]
+provider = "openrouter"
+model = "nvidia/nemotron-3.5-lightning"
+label = "Nemotron 3.5 Lightning"
+
+[[agents.models]]
+provider = "openrouter"
+model = "google/gemini-4-neon"
+label = "Gemini 4 Neon"
+
+[[agents.models]]
+provider = "openrouter"
+model = "google/gemini-4-hydrogen"
+label = "Gemini 4 Hydrogen"
+
+[[agents.models]]
+provider = "openrouter"
+model = "mistralai/mistral-large-4-0"
+label = "Mistral Large 4"
