@@ -53,11 +53,14 @@ async def run_review_task(
     reasoning_effort: str = "",
     model_provider: str = "",
     model: str = "",
+    task_id: str = "",
+    attempt: int = 1,
 ) -> Any:
     """Run the review task on the runner that ``runner`` names, and return its result.
 
     ``runner`` names one of the runners this worker offers; empty is the runner of
-    ``M3_RUNNER`` (``runs.py``). Raises ``ReviewTaskFailedError`` with the run's error.
+    ``M3_RUNNER`` (``runs.py``). ``task_id`` names the task, the run's id when empty, and
+    ``attempt`` counts its runs, from 1. Raises ``ReviewTaskFailedError`` with the run's error.
     """
     inputs = review_task_inputs(
         pull_request=pull_request,
@@ -68,5 +71,11 @@ async def run_review_task(
         model=model,
     )
     return await run_task(
-        inputs, run_id=run_id, deadline=deadline, runner=runner, failed=ReviewTaskFailedError
+        inputs,
+        run_id=run_id,
+        deadline=deadline,
+        runner=runner,
+        failed=ReviewTaskFailedError,
+        task_id=task_id,
+        attempt=attempt,
     )

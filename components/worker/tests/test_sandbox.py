@@ -359,7 +359,7 @@ async def test_a_run_attaches_to_the_sandbox_with_its_workspaces_folder(
         descriptors=tmp_path,
     )
     gateway.steps.clear()
-    ended = await sandbox.run_agent(config, "Make the flaky test steady.")
+    [ended] = await sandbox.run_agent(config, "Make the flaky test steady.")
     assert ended.status == "succeeded"
     assert fabric.inputs == ["Make the flaky test steady."]
     [(attached, reference)] = fabric.attached
@@ -401,10 +401,12 @@ async def test_an_agent_is_asked_once_more_in_the_runtime_of_its_first_answer(
         read.append(str(ended.status))
         return "Answer again."
 
-    await sandbox.run_agent(config, "Make the flaky test steady.", again)
+    ended = await sandbox.run_agent(config, "Make the flaky test steady.", again)
     assert fabric.inputs == ["Make the flaky test steady.", "Answer again."]
-    # `again` reads the first result alone: the second answer is the run's.
+    # `again` reads the first result alone. The run keeps both results, for their usage, and
+    # the second answer is the run's.
     assert read == ["succeeded"]
+    assert [result.status for result in ended] == ["succeeded", "succeeded"]
     assert gateway.steps == ["attached", "started", "invoked", "invoked", "stopped"]
 
 
@@ -435,7 +437,7 @@ async def test_runs_at_once_take_turns_to_start_and_work_together(
     for _ in range(2):
         runs = (sandbox.run_agent(config, "Review the pull request.") for config in configs)
         ended = await asyncio.wait_for(asyncio.gather(*runs), 5)
-        assert [run.status for run in ended] == ["succeeded"] * 3
+        assert [run[-1].status for run in ended] == ["succeeded"] * 3
     assert gateway.steps.count("started") == 6
     assert gateway.steps.count("stopped") == 6
     # Each workspace is attached once, and detached with the sandbox, once no runtime is there.
@@ -464,11 +466,12 @@ async def test_a_run_that_ends_waits_on_no_other_runs_start(
     second = asyncio.create_task(sandbox.run_agent(in_workspace(tmp_path, setup, 2), "Go on."))
     await asyncio.sleep(0.05)
     fabric.gates["Answer later."].set()
-    ended = await asyncio.wait_for(first, 5)
+    [ended] = await asyncio.wait_for(first, 5)
     assert ended.status == "succeeded"
     assert not second.done()
     fabric.held.set()
-    assert (await asyncio.wait_for(second, 5)).status == "succeeded"
+    [ended] = await asyncio.wait_for(second, 5)
+    assert ended.status == "succeeded"
 
 
 async def test_a_workspace_keeps_its_attachment_through_a_start_that_fails(
@@ -484,7 +487,7 @@ async def test_a_workspace_keeps_its_attachment_through_a_start_that_fails(
     gateway.steps.clear()
     with pytest.raises(FabricRuntimeError, match="the harness did not start"):
         await sandbox.run_agent(config, "Make the flaky test steady.")
-    ended = await sandbox.run_agent(config, "Make the flaky test steady.")
+    [ended] = await sandbox.run_agent(config, "Make the flaky test steady.")
     assert ended.status == "succeeded"
     assert gateway.steps == ["attached", "not started", "started", "invoked", "stopped"]
 
@@ -499,7 +502,9 @@ async def test_a_runtime_that_does_not_stop_keeps_the_run_and_the_sandbox_from_e
 ) -> None:
     await sandbox.start()
     fabric.stops_fail = True
-    ended = await sandbox.run_agent(in_workspace(tmp_path, setup, 1), "Make the flaky test steady.")
+    [ended] = await sandbox.run_agent(
+        in_workspace(tmp_path, setup, 1), "Make the flaky test steady."
+    )
     # The run has its answer. Fabric holds the runtime, and refuses to detach the sandbox.
     assert ended.status == "succeeded"
     assert "the runtime did not stop" in caplog.text

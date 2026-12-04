@@ -85,11 +85,14 @@ class Sandbox(ABC):
     @abstractmethod
     async def run_agent(
         self, config: FabricConfig, text: str, again: Again | None = None
-    ) -> RunResult:
+    ) -> list[RunResult]:
         """Start the config's harness in the config's workspace, and hand it ``text``.
 
         ``again`` reads the result. The text that it returns goes to the same harness, once,
         and the result of that second answer is the run's.
+
+        Returns the result of each invocation, in order: the last one is the run's. Each one
+        holds its own usage.
         """
 
     @abstractmethod
@@ -266,7 +269,7 @@ class OpenShellSandbox(Sandbox):
 
     async def run_agent(
         self, config: FabricConfig, text: str, again: Again | None = None
-    ) -> RunResult:
+    ) -> list[RunResult]:
         """One runtime in the config's workspace, and one invocation, or two with ``again``.
 
         Fabric binds an environment to one workspace folder. So the sandbox is attached once
@@ -277,12 +280,12 @@ class OpenShellSandbox(Sandbox):
         try:
             async with self._lifecycle:
                 runtime = await self._fabric.start_runtime_in(config, attached)
-            result = await self._invoke(runtime, text)
-            more = None if again is None else again(result)
+            results = [await self._invoke(runtime, text)]
+            more = None if again is None else again(results[0])
             if more is not None:
                 # The same runtime: the harness answers again in the session of its first answer.
-                result = await self._invoke(runtime, more)
-            return result
+                results.append(await self._invoke(runtime, more))
+            return results
         finally:
             if runtime is not None:
                 # The runtime stops even when the run is cancelled meanwhile.

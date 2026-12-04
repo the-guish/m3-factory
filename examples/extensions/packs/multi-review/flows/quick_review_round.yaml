@@ -2,7 +2,7 @@
 # review read the result. Every piece of the agent's work in full_cycle_code_review runs here,
 # first in its round, so a review always follows it.
 name: quick_review_round
-version: 2.0.0
+version: 2.0.1
 
 inputs:
   task: string
@@ -81,6 +81,8 @@ steps:
               handler: m3_tasks:code_task
               params:
                 run_id: neorc.flow_run_id
+                task_id: neorc.task_id
+                attempt: neorc.attempts
                 repository: inputs.repository
                 base_branch: tasks.base
                 branch: inputs.work_branch

@@ -121,11 +121,22 @@ class CiFix(Runner):
         except (ValueError, KeyError, TypeError) as error:
             return Outcome(error=f"the fix's brief: {error}")
         agent = await the_runner(os.environ.get(AGENT) or "fabric-openshell")
-        outcome = await agent.run(Task(id=task.id, inputs=asked, deadline=task.deadline), deadline)
+        # The agent's task is this task, with its run and its attempt: its usage names them.
+        asks = Task(
+            id=task.id,
+            run_id=task.run_id,
+            attempt=task.attempt,
+            inputs=asked,
+            deadline=task.deadline,
+        )
+        outcome = await agent.run(asks, deadline)
         if outcome.error is not None:
             return outcome
         result = outcome.result if isinstance(outcome.result, dict) else {}
         if not result.get("pull_requests"):
             left = " It left changes without a commit." if result.get("uncommitted") else ""
-            return Outcome(error=f"the agent committed no fix on {brief['branch']}.{left}")
+            return Outcome(
+                error=f"the agent committed no fix on {brief['branch']}.{left}",
+                usage=outcome.usage,
+            )
         return outcome

@@ -117,9 +117,9 @@ run_succeeds() {
 }
 
 worker_received() {
-    compose logs --no-color worker 2>&1 | grep -q "task received $1" ||
-        fail "the worker printed no 'task received $1'"
-    printf 'the worker printed: task received %s\n' "$1"
+    compose logs --no-color worker 2>&1 | grep -q "task received .* of the run $1" ||
+        fail "the worker printed no 'task received ... of the run $1'"
+    printf 'the worker printed: task received ... of the run %s\n' "$1"
 }
 
 step "build the images with examples/extensions/build.sh"

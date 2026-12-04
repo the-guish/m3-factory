@@ -50,6 +50,7 @@ from m3_worker.tasks import (
     TaskRefusedError,
     from_inputs,
 )
+from m3_worker.usage import usage_record
 from m3_worker.workspaces import PullRequest, Workspace, Workspaces
 
 MAX_BODY = 60_000
@@ -305,12 +306,24 @@ class FabricOpenShellRunner(Runner):
             asked = from_inputs(task.inputs)
         except TaskRefusedError as refused:
             return Outcome(error=str(refused))
-        return await self.run_task(asked, deadline, task_id=task.id)
+        return await self.run_task(
+            asked, deadline, task_id=task.id, run_id=task.run_id, attempt=task.attempt
+        )
 
     async def run_task(
-        self, task: CodeTask | ReviewTask, deadline: datetime, *, task_id: str | None = None
+        self,
+        task: CodeTask | ReviewTask,
+        deadline: datetime,
+        *,
+        task_id: str | None = None,
+        run_id: str | None = None,
+        attempt: int | None = None,
     ) -> Outcome:
-        """Run the task in a free workspace, and end the run at ``deadline``."""
+        """Run the task in a free workspace, and end the run at ``deadline``.
+
+        The outcome holds the agent's usage once the agent has answered, whatever the run's end:
+        ``task_id``, ``run_id`` and ``attempt`` name the task there.
+        """
         seconds = _left(deadline)
         # A code task that has no time for its drafts would lose its agent's work.
         if seconds <= _kept(task):
@@ -321,16 +334,30 @@ class FabricOpenShellRunner(Runner):
         except TaskRefusedError as refused:
             return Outcome(error=str(refused))
         _log.info("task %s runs on %s", job, task.harness.adapter_id)
+        # Fabric's result of each invocation of the agent, as the run gets them.
+        ended: list[RunResult] = []
         try:
             async with asyncio.timeout(seconds):
-                return await self._run(task, deadline, job)
+                outcome = await self._run(task, deadline, job, ended)
         except TimeoutError:
             # The deadline came, or the two executables left the agent no time before it.
-            return Outcome(error=DEADLINE_ERROR)
+            outcome = Outcome(error=DEADLINE_ERROR)
         except TaskFailedError as failed:
-            return Outcome(error=str(failed))
+            outcome = Outcome(error=str(failed))
         except FabricError as error:
-            return Outcome(error=f"fabric, at {error.stage or 'an unknown stage'}: {error}")
+            outcome = Outcome(error=f"fabric, at {error.stage or 'an unknown stage'}: {error}")
+        if not ended:
+            return outcome
+        usage = usage_record(
+            [result.to_mapping() for result in ended],
+            run_id=run_id,
+            task_id=task_id,
+            attempt=attempt,
+            harness=task.harness.adapter_id,
+            provider=task.model.provider,
+            model=task.model.model,
+        )
+        return Outcome(result=outcome.result, error=outcome.error, usage=usage)
 
     async def close(self) -> None:
         await self._sandbox.close()
@@ -365,7 +392,10 @@ class FabricOpenShellRunner(Runner):
             home=self._sandbox.home,
         )
 
-    async def _run(self, task: CodeTask | ReviewTask, deadline: datetime, job: str) -> Outcome:
+    async def _run(
+        self, task: CodeTask | ReviewTask, deadline: datetime, job: str, ended: list[RunResult]
+    ) -> Outcome:
+        """Run the task in a workspace. Each result of the agent goes in ``ended``."""
         workspace = await self._workspaces.reserve()
         code_task = isinstance(task, CodeTask)
         branch = task.branch if isinstance(task, CodeTask) else ""
@@ -393,8 +423,9 @@ class FabricOpenShellRunner(Runner):
             # The agent answers a second time, when its first answer is refused.
             schema = None if isinstance(task, CodeTask) else task.answer_schema
             again = asks_again(summary=code_task, schema=schema)
-            ended = await self._sandbox.run_agent(config, text, again)
-            outcome = outcome_of(ended, summary=code_task, schema=schema)
+            ended.extend(await self._sandbox.run_agent(config, text, again))
+            # The last answer is the run's.
+            outcome = outcome_of(ended[-1], summary=code_task, schema=schema)
             if outcome.error is not None or not isinstance(task, CodeTask):
                 return outcome
             return await self._open_drafts(task, workspace, branch, outcome)

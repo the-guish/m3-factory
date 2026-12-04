@@ -24,6 +24,7 @@ from typing import Annotated, Any, ClassVar, Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
 from m3_core import Outcome, Runner, Task
+from m3_worker.usage import combined
 from m3_worker_neorc import the_runner
 
 AGENT = "MULTI_REVIEW_AGENT"
@@ -202,8 +203,15 @@ class _Asks(Runner):
     answer: ClassVar[type[_Answer]]
 
     async def ask(
-        self, task: Task, deadline: datetime, question: str, model: str, effort: str
-    ) -> _Answer | Outcome:
+        self,
+        task: Task,
+        deadline: datetime,
+        question: str,
+        model: str,
+        effort: str,
+        used: list[JsonValue],
+    ) -> _Answer | str:
+        """The agent's answer, or the error of the question. The usage goes in ``used``."""
         asked: dict[str, Any] = {
             "kind": "review",
             "pull_request": _pull_request(task),
@@ -213,14 +221,23 @@ class _Asks(Runner):
             "model": {"provider": PROVIDER, "model": MODELS[model]},
         }
         agent = await the_runner(os.environ.get(AGENT) or "fabric-openshell")
-        outcome = await agent.run(Task(id=task.id, inputs=asked, deadline=task.deadline), deadline)
+        # The agent's task is this task, with its run and its attempt: its usage names them.
+        asks = Task(
+            id=task.id,
+            run_id=task.run_id,
+            attempt=task.attempt,
+            inputs=asked,
+            deadline=task.deadline,
+        )
+        outcome = await agent.run(asks, deadline)
+        used.append(outcome.usage)
         if outcome.error is not None:
-            return outcome
+            return outcome.error
         response = outcome.result.get("response") if isinstance(outcome.result, dict) else None
         try:
             return self.answer.model_validate(response)
         except ValidationError as error:
-            return Outcome(error=f"the agent's answer does not fit: {error}")
+            return f"the agent's answer does not fit: {error}"
 
 
 class MultiReview(_Asks):
@@ -239,9 +256,10 @@ class MultiReview(_Asks):
         question = REVIEW_QUESTION
         if instructions := str(brief.get("instructions") or "").strip():
             question += f"\n\nThe person who asked for this review adds:\n\n{instructions}"
-        answer = await self.ask(task, deadline, question, model, effort)
-        if isinstance(answer, Outcome):
-            return answer
+        used: list[JsonValue] = []
+        answer = await self.ask(task, deadline, question, model, effort, used)
+        if isinstance(answer, str):
+            return Outcome(error=answer, usage=combined(used))
         assert isinstance(answer, Review)
         findings: list[JsonValue] = [
             {"finding": number, **finding.model_dump(mode="json")}
@@ -254,7 +272,8 @@ class MultiReview(_Asks):
                 "effort": effort,
                 "summary": answer.summary,
                 "findings": findings,
-            }
+            },
+            usage=combined(used),
         )
 
 
@@ -283,9 +302,11 @@ class MultiReviewConsolidate(_Asks):
         ]
         question = f"{CONSOLIDATE_QUESTION}\n\n```json\n{json.dumps(shown, indent=2)}\n```"
         model, effort = CONSOLIDATOR
-        answer = await self.ask(task, deadline, question, model, effort)
-        if isinstance(answer, Outcome):
-            return answer
+        # The usage of each question, which the outcome holds as one.
+        used: list[JsonValue] = []
+        answer = await self.ask(task, deadline, question, model, effort, used)
+        if isinstance(answer, str):
+            return Outcome(error=answer, usage=combined(used))
         assert isinstance(answer, Consolidation)
         # A wrong answer gets one more question, with what is wrong in it.
         if problems := problems_of(answer, reviews):
@@ -293,16 +314,20 @@ class MultiReviewConsolidate(_Asks):
                 f"{question}\n\nA previous answer got this wrong, fix every point:\n\n"
                 + "\n".join(f"- {problem}" for problem in problems)
             )
-            answer = await self.ask(task, deadline, again, model, effort)
-            if isinstance(answer, Outcome):
-                return answer
+            answer = await self.ask(task, deadline, again, model, effort, used)
+            if isinstance(answer, str):
+                return Outcome(error=answer, usage=combined(used))
             assert isinstance(answer, Consolidation)
             if problems := problems_of(answer, reviews):
-                return Outcome(error="the consolidation is wrong: " + "; ".join(problems))
+                return Outcome(
+                    error="the consolidation is wrong: " + "; ".join(problems),
+                    usage=combined(used),
+                )
         return Outcome(
             result={
                 "model": model,
                 "effort": effort,
                 "findings": [group.model_dump(mode="json") for group in answer.findings],
-            }
+            },
+            usage=combined(used),
         )

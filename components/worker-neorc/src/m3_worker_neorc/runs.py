@@ -40,7 +40,7 @@ from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Any
 
-from m3_core import AdapterNotFoundError, M3Error, Runner, Task, adapters
+from m3_core import AdapterNotFoundError, M3Error, Outcome, Runner, Task, adapters
 
 RUNNERS_ENV = "M3_RUNNERS"
 """The image's own runners, as ``name=module:attribute``, split by commas."""
@@ -203,18 +203,40 @@ async def run_task(
     deadline: datetime,
     runner: str | None = None,
     failed: type[M3Error] = RunFailedError,
+    task_id: str = "",
+    attempt: int = 1,
 ) -> Any:
     """Run the task with these inputs on the runner that ``runner`` names, and return its result.
 
     ``runner`` is a name this worker offers (``runner_names``); ``None`` or empty is the runner
-    of ``M3_RUNNER``. ``run_id`` is the neorc run's id, and names the task. A task that runs
-    twice, after a lost lease, has the same id. ``deadline`` ends the run.
+    of ``M3_RUNNER``. ``run_id`` is the neorc run's id. ``task_id`` is the neorc task's id, and
+    names the task: an empty one is the run's id. ``attempt`` counts the task's runs, from 1: a
+    task that runs twice, after a lost lease, has the same id and the next attempt.
+    ``deadline`` ends the run.
 
     Raises ``failed``, ``RunFailedError`` by default, with the run's error, and
     ``RunnerRefusedError`` for a runner the worker does not offer.
     """
-    task = Task(id=run_id, inputs=inputs, deadline=deadline)
-    outcome = await (await the_runner(runner)).run(task, deadline)
+    outcome = await run_outcome(
+        inputs, run_id=run_id, deadline=deadline, runner=runner, task_id=task_id, attempt=attempt
+    )
     if outcome.error is not None:
         raise failed(outcome.error)
     return outcome.result
+
+
+async def run_outcome(
+    inputs: Any,
+    *,
+    run_id: str,
+    deadline: datetime,
+    runner: str | None = None,
+    task_id: str = "",
+    attempt: int = 1,
+) -> Outcome:
+    """Run the task as ``run_task`` does, and return the runner's whole outcome: its result or
+    its error, and its usage."""
+    task = Task(
+        id=task_id or run_id, run_id=run_id, attempt=attempt, inputs=inputs, deadline=deadline
+    )
+    return await (await the_runner(runner)).run(task, deadline)

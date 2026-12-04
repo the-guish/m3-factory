@@ -18,7 +18,7 @@ The console serves on http://127.0.0.1:8081: sign in at the Keycloak of the test
 the password `ada`. Its "+ Code Task" offers the repositories, their branches, the agents and
 their models of `examples/extensions/catalog.toml`, and starts a run of the neorc flow
 `m3_code_task` on the manager. The code worker runs the run's one task, and prints
-`task received` with the run's id: the worker there has the stand-in runner.
+`task received` with the task's id and the run's id: the worker there has the stand-in runner.
 `examples/extensions/README.md` adds the real agent.
 
 A program calls the console's API with a caller's secret, such as the tests' `m3-tests`:

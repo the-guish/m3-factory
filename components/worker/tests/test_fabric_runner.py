@@ -114,21 +114,19 @@ async def test_a_code_task_ends_in_a_draft_pull_request(
 ) -> None:
     sandbox.agent = commits({"m3-factory/README.md": "m3-factory, steadier\n"})
     outcome = await runner.run(task(), in_an_hour())
-    assert outcome == Outcome(
-        result={
-            "response": {"summary": "I steadied the test."},
-            "usage": None,
-            "pull_requests": [
-                {
-                    "repository": "the-guish/m3-factory",
-                    "branch": "m3/steady-test",
-                    "url": "https://github.com/the-guish/m3-factory/pull/1",
-                }
-            ],
-            "uncommitted": [],
-            "failed": [],
-        }
-    )
+    assert outcome.result == {
+        "response": {"summary": "I steadied the test."},
+        "usage": None,
+        "pull_requests": [
+            {
+                "repository": "the-guish/m3-factory",
+                "branch": "m3/steady-test",
+                "url": "https://github.com/the-guish/m3-factory/pull/1",
+            }
+        ],
+        "uncommitted": [],
+        "failed": [],
+    }
     pushed = github.read("the-guish/m3-factory", "m3/steady-test", "README.md")
     assert pushed == "m3-factory, steadier"
     [opened] = github.opened
@@ -271,6 +269,9 @@ async def test_a_task_whose_every_draft_fails_ends_with_the_failure(
     assert outcome.result is None
     assert outcome.error is not None
     assert outcome.error.startswith("the-guish/m3-factory: the worker could not POST")
+    # The agent answered before the drafts failed: the outcome keeps its usage.
+    usage: Any = outcome.usage
+    assert [entry["status"] for entry in usage["invocations"]] == ["succeeded"]
 
 
 async def test_a_code_task_keeps_time_for_its_drafts(
@@ -331,6 +332,69 @@ async def test_an_agent_whose_answer_is_refused_is_asked_once_more(
     assert len(sandbox.configs) == 1
 
 
+def spends(*answers: tuple[str, int, float | None]) -> Agent:
+    """An agent that answers these texts, one each time, with its input and its cost."""
+    left = iter(answers)
+
+    async def agent(config: FabricConfig, text: str) -> RunResult:
+        response, inputs, cost = next(left)
+        return result(
+            status="succeeded",
+            output={"response": response, "session_id": "session-1", "num_turns": 2},
+            usage={
+                "input_tokens": inputs,
+                "output_tokens": 10,
+                "cost_usd": cost,
+                "metadata": {
+                    "nemo_fabric.detailed_token_usage.v1": {
+                        "input_tokens": inputs,
+                        "cached_input_tokens": 100,
+                        "cache_write_input_tokens": 5,
+                        "input_tokens_include_cache": False,
+                    }
+                },
+            },
+        )
+
+    return agent
+
+
+async def test_the_usage_holds_each_invocation_and_names_the_task(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox
+) -> None:
+    sandbox.agent = spends(("I steadied the test.", 7, 0.25), (DONE, 3, 0.5))
+    asked = Task(id="task-1", run_id="run-1", attempt=2, inputs=code(), deadline=in_an_hour())
+    outcome = await runner.run(asked, in_an_hour())
+    assert outcome.error is None
+    usage: Any = outcome.usage
+    assert {key: usage[key] for key in ("run_id", "task_id", "attempt")} == {
+        "run_id": "run-1",
+        "task_id": "task-1",
+        "attempt": 2,
+    }
+    assert (usage["harness"], usage["provider"], usage["model"]) == (CLAUDE, "anthropic", "a-model")
+    # The first answer was refused, and its invocation counts as the second's does.
+    assert [(entry["seq"], entry["input_tokens"]) for entry in usage["invocations"]] == [
+        (1, 7),
+        (2, 3),
+    ]
+    assert usage["total"] == {
+        "input_tokens": 10,
+        "output_tokens": 20,
+        "cache_read_tokens": 200,
+        "cache_write_tokens": 10,
+        "cost_usd": 0.75,
+    }
+
+
+async def test_a_run_whose_agent_never_starts_has_no_usage(
+    runner: FabricOpenShellRunner, sandbox: LocalSandbox
+) -> None:
+    outcome = await runner.run(task(run_tests_exec="m3-factory/scripts/red.sh"), in_an_hour())
+    assert outcome.error is not None
+    assert outcome.usage is None
+
+
 async def test_a_second_answer_that_is_refused_fails_the_task(
     runner: FabricOpenShellRunner, sandbox: LocalSandbox, github: GitHub
 ) -> None:
@@ -343,10 +407,13 @@ async def test_a_second_answer_that_is_refused_fails_the_task(
 
     sandbox.agent = never_json
     outcome = await runner.run(task(), in_an_hour())
-    assert outcome == Outcome(
-        error='the agent\'s answer is refused: it is no JSON. It began: "Done, as asked."'
+    assert outcome.error == (
+        'the agent\'s answer is refused: it is no JSON. It began: "Done, as asked."'
     )
     assert len(sandbox.inputs) == 2
+    # Both invocations count, though the task failed.
+    usage: Any = outcome.usage
+    assert [entry["seq"] for entry in usage["invocations"]] == [1, 2]
     # The task failed. So the worker pushed no branch, and opened no draft.
     assert github.opened == []
     assert "m3/steady-test" not in github.branches("the-guish/m3-factory")
@@ -373,7 +440,7 @@ async def test_a_review_takes_a_json_object_and_asks_again_for_one(
     sandbox.agent = answers("It lacks a date.", '{"review": "It lacks a date."}')
     outcome = await runner.run(task(review()), in_an_hour())
     # A review's answer needs no summary.
-    assert outcome == Outcome(result={"response": {"review": "It lacks a date."}, "usage": None})
+    assert outcome.result == {"response": {"review": "It lacks a date."}, "usage": None}
     assert sandbox.inputs[1] == (
         'Your answer is refused: it is no JSON. It began: "It lacks a date.". ' + REVIEW_ANSWER
     )
@@ -390,7 +457,7 @@ async def test_a_run_that_failed_is_not_asked_again(
 
     sandbox.agent = fails
     outcome = await runner.run(task(), in_an_hour())
-    assert outcome == Outcome(error="claude_process_failed: exit 1")
+    assert outcome.error == "claude_process_failed: exit 1"
     assert len(sandbox.inputs) == 1
 
 
@@ -461,9 +528,7 @@ async def test_a_review_task_ends_with_the_review(
     sandbox.agent = reviews
     asked = task(review(), prepare_env_exec=PREPARE, run_tests_exec=TESTS)
     outcome = await runner.run(asked, in_an_hour())
-    assert outcome == Outcome(
-        result={"response": {"review": "The changelog lacks a date."}, "usage": None}
-    )
+    assert outcome.result == {"response": {"review": "The changelog lacks a date."}, "usage": None}
     # The agent read the pull request's head, and the worker pushed and opened nothing.
     assert seen == ["0.2\n"]
     assert github.opened == []
@@ -490,7 +555,7 @@ async def test_a_review_starts_its_agent_whatever_the_pull_requests_tests_do(
     red = task(review(), run_tests_exec="m3-factory/scripts/red.sh")
     outcome = await runner.run(red, in_an_hour())
     # Red tests fail a code task. A review leaves them to its agent.
-    assert outcome == Outcome(result={"response": {"summary": "Done."}, "usage": None})
+    assert outcome.result == {"response": {"summary": "Done."}, "usage": None}
     assert len(sandbox.inputs) == 1
 
 
@@ -558,7 +623,10 @@ async def test_a_failed_agent_is_the_tasks_error_and_opens_no_pull_request(
         )
 
     sandbox.agent = fails
-    assert await runner.run(task(), in_an_hour()) == Outcome(error="timeout: it took too long")
+    outcome = await runner.run(task(), in_an_hour())
+    assert outcome.error == "timeout: it took too long"
+    usage: Any = outcome.usage
+    assert [entry["status"] for entry in usage["invocations"]] == ["failed"]
     assert github.opened == []
 
 
@@ -664,7 +732,7 @@ async def test_a_question_with_a_schema_runs_nothing_and_takes_a_fitting_answer(
 
     outcome = await runner.run(task(asked, run_tests_exec=TESTS), in_an_hour())
 
-    assert outcome == Outcome(result={"response": {"touches_security": False}, "usage": None})
+    assert outcome.result == {"response": {"touches_security": False}, "usage": None}
     workspace = Path(sandbox.home) / "workspaces/workspace-1"
     assert sandbox.inputs[0] == (
         "The pull request https://github.com/the-guish/m3-factory/pull/7: Add the changelog\n\n"

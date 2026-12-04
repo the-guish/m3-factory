@@ -89,7 +89,10 @@ async def test_the_task_reaches_the_runner_as_a_code_task(cluster: LocalCluster)
     assert run.status is RunStatus.SUCCEEDED, run.reason
     assert run.output == result
     [(task, deadline)] = runner.tasks
-    assert task.id == str(run.id)
+    # The task's own id names it, beside its run's id and its first attempt.
+    [neorc_task] = await cluster.manager.run_tasks(run.id)
+    assert (task.id, task.run_id, task.attempt) == (str(neorc_task.id), str(run.id), 1)
+    assert task.id != task.run_id
     assert task.deadline == deadline == DEADLINE
     assert task.inputs == {
         "kind": "code",
@@ -119,7 +122,7 @@ async def test_without_a_runner_the_variable_names_it(
 
     assert run.status is RunStatus.SUCCEEDED, run.reason
     assert run.output == "received"
-    assert f"task received {run.id}" in capsys.readouterr().out
+    assert f" of the run {run.id}" in capsys.readouterr().out
     await close_runner()
 
 
@@ -192,7 +195,7 @@ async def test_the_task_s_runner_input_names_one_the_worker_offers(
 
     assert run.status is RunStatus.SUCCEEDED, run.reason
     assert run.output == "received"
-    assert f"task received {run.id}" in capsys.readouterr().out
+    assert f" of the run {run.id}" in capsys.readouterr().out
     await close_runner()
 
 

@@ -14,12 +14,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from pydantic import JsonValue
 
 from m3_core import AdapterNotFoundError, Outcome, Runner, Task
 from m3_worker_neorc import (
     RunFailedError,
     RunnerRefusedError,
     close_runner,
+    run_outcome,
     run_task,
     runner_names,
     the_runner,
@@ -108,6 +110,30 @@ async def test_a_named_runner_is_made_once_and_kept_apart_from_the_default(
     assert default == "received"
     await close_runner()
     assert recorder.closed
+
+
+async def test_the_task_names_itself_its_run_and_its_attempt() -> None:
+    await run_task({}, run_id="r1", deadline=DEADLINE, runner="recorder", task_id="t1", attempt=2)
+    # A handler of a flow that passes no task's id gives the run's id, and the first attempt.
+    await run_task({}, run_id="r2", deadline=DEADLINE, runner="recorder")
+
+    recorder = await the_runner("recorder")
+    assert isinstance(recorder, Recorder)
+    assert [(task.id, task.run_id, task.attempt) for task in recorder.tasks] == [
+        ("t1", "r1", 2),
+        ("r2", "r2", 1),
+    ]
+
+
+async def test_the_whole_outcome_holds_the_usage_beside_the_error() -> None:
+    usage: JsonValue = {"task_id": "t1", "invocations": [], "total": {}}
+    use_runner(Recorder(Outcome(error="deadline", usage=usage)), "recorder")
+
+    outcome = await run_outcome({}, run_id="r1", deadline=DEADLINE, runner="recorder", task_id="t1")
+
+    assert outcome == Outcome(error="deadline", usage=usage)
+    with pytest.raises(RunFailedError, match=r"^deadline$"):
+        await run_task({}, run_id="r1", deadline=DEADLINE, runner="recorder", task_id="t1")
 
 
 async def test_the_default_may_be_a_name_of_the_image_s_list(
