@@ -131,6 +131,8 @@ The worker's image chooses its runners, and a task picks one of them by name.
   runners is installed with `uv pip install`, and registers under `m3.runners`.
 - `run_task` returns the runner's result, which is the neorc task's result. The runner's error
   raises `RunFailedError`, or the error that `failed` names, and fails the neorc task.
+- The runner's usage is the neorc task's metadata, on a result and on an error alike.
+  `RunFailedError` is neorc's `TaskFailedError` too, so neorc keeps the usage of a failed task.
 - `run_outcome` runs the task as `run_task` does, and returns the runner's whole `Outcome`, its
   usage included.
 - A runner that does not load fails the task, and the next task that names it tries again.

@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from neorc_core import TaskResult
 from pydantic import JsonValue
 
 from m3_core import AdapterNotFoundError, Outcome, Runner, Task
@@ -132,8 +133,27 @@ async def test_the_whole_outcome_holds_the_usage_beside_the_error() -> None:
     outcome = await run_outcome({}, run_id="r1", deadline=DEADLINE, runner="recorder", task_id="t1")
 
     assert outcome == Outcome(error="deadline", usage=usage)
-    with pytest.raises(RunFailedError, match=r"^deadline$"):
+    with pytest.raises(RunFailedError, match=r"^deadline$") as raised:
         await run_task({}, run_id="r1", deadline=DEADLINE, runner="recorder", task_id="t1")
+    # neorc stores the usage as the task's metadata, and names the error's class.
+    assert raised.value.usage == usage
+    assert raised.value.metadata == {"usage": usage}
+    assert raised.value.message == "RunFailedError: deadline"
+
+
+async def test_a_result_with_usage_carries_it_as_neorc_s_metadata() -> None:
+    usage: JsonValue = {"task_id": "t1", "invocations": [], "total": {}}
+    use_runner(Recorder(Outcome(result="ok", usage=usage)), "recorder")
+
+    returned = await run_task({}, run_id="r1", deadline=DEADLINE, runner="recorder")
+
+    assert returned == TaskResult("ok", metadata={"usage": usage})
+
+
+async def test_a_result_without_usage_is_returned_bare() -> None:
+    use_runner(Recorder(Outcome(result="ok")), "recorder")
+
+    assert await run_task({}, run_id="r1", deadline=DEADLINE, runner="recorder") == "ok"
 
 
 async def test_the_default_may_be_a_name_of_the_image_s_list(

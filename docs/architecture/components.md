@@ -176,6 +176,9 @@ The outcome of a run holds the usage of its agent, beside the result or the erro
   deadline or a cancellation before the first answer.
 - `m3_worker.usage` holds the record's code. A runner of a pack that asks its agent more than
   once combines the records with `combined`.
+- neorc stores the usage as its task's metadata, `{"usage": ...}`, on a succeeded task and on a
+  failed one. An ETL reads it from neorc's tasks, by run (`GET /runs/{run_id}/tasks`).
+  m3-factory keeps no store of the usage.
 
 ### The tasks
 

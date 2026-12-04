@@ -113,6 +113,48 @@ async def test_an_error_of_the_run_fails_the_neorc_task(cluster: LocalCluster) -
     assert await error_of(cluster, run) == "CodeTaskFailedError: deadline"
 
 
+USAGE: JsonValue = {
+    "run_id": "r1",
+    "task_id": "t1",
+    "attempt": 1,
+    "invocations": [{"seq": 1, "input_tokens": 12, "output_tokens": 34, "cost_usd": 0.5}],
+    "total": {"input_tokens": 12, "output_tokens": 34, "cost_usd": 0.5},
+}
+
+
+async def test_the_usage_of_a_run_is_its_neorc_task_s_metadata(cluster: LocalCluster) -> None:
+    result: JsonValue = {"response": "Done.", "pull_requests": [], "uncommitted": [], "failed": []}
+    use_runner(Recorder(Outcome(result=result, usage=USAGE)))
+
+    run = await cluster.run(CODE_TASK_FLOW, INPUTS, timeout=30)
+
+    assert run.status is RunStatus.SUCCEEDED, run.reason
+    assert run.output == result
+    [task] = await cluster.manager.run_tasks(run.id)
+    assert task.result == result
+    assert task.metadata == {"usage": USAGE}
+
+
+async def test_a_failed_run_keeps_its_usage_and_its_error(cluster: LocalCluster) -> None:
+    use_runner(Recorder(Outcome(error="deadline", usage=USAGE)))
+
+    run = await cluster.run(CODE_TASK_FLOW, INPUTS, timeout=30)
+
+    assert run.status is RunStatus.FAILED
+    [task] = await cluster.manager.run_tasks(run.id)
+    assert task.error == "CodeTaskFailedError: deadline"
+    assert task.metadata == {"usage": USAGE}
+
+
+async def test_a_run_without_usage_leaves_no_metadata(cluster: LocalCluster) -> None:
+    use_runner(Recorder(Outcome(error="deadline")))
+
+    run = await cluster.run(CODE_TASK_FLOW, INPUTS, timeout=30)
+
+    [task] = await cluster.manager.run_tasks(run.id)
+    assert task.metadata is None
+
+
 async def test_without_a_runner_the_variable_names_it(
     cluster: LocalCluster, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

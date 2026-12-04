@@ -40,6 +40,9 @@ and the run's output. The runner's error fails the neorc task, with the error.
 - The runner's outcome holds the usage of the task's agent, with the run's id, the task's id and
   its attempt (docs/architecture/components.md, "The usage"). `run_outcome` returns the whole
   outcome, usage included.
+- The usage is the neorc task's metadata, as `{"usage": ...}`, whether the task succeeds or
+  fails. A run with usage returns its result in neorc's `TaskResult`, and its error raises a
+  `RunFailedError` that carries the usage.
 
 ## A review task
 
