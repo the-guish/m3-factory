@@ -10,8 +10,24 @@ from __future__ import annotations
 import json
 from typing import Any
 
-MODELS = ("haiku", "sonnet", "opus", "fable")
-EFFORTS = ("low", "medium", "high", "xhigh", "max")
+CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+DEFAULT_EFFORT = "default"
+EFFORTS = {
+    "haiku": CLAUDE_EFFORTS,
+    "sonnet": CLAUDE_EFFORTS,
+    "opus": CLAUDE_EFFORTS,
+    "fable": CLAUDE_EFFORTS,
+    # OpenCode takes no effort: the model's own is its only one. runners/multi_review.py holds
+    # the same models.
+    "gemini-hydrogen": (DEFAULT_EFFORT,),
+    "gemini-neon": (DEFAULT_EFFORT,),
+    "gemini-carbon": (DEFAULT_EFFORT,),
+    "nemotron-lightning": (DEFAULT_EFFORT,),
+    "nemotron-super": (DEFAULT_EFFORT,),
+    "nemotron-ultra": (DEFAULT_EFFORT,),
+}
+"""The efforts of each model of a reviewer."""
+MODELS = tuple(EFFORTS)
 MOST = 10
 """The most reviewers of one run."""
 
@@ -22,7 +38,8 @@ ORDER = list(ICONS)
 def plan(reviewers: str, instructions: str) -> list[str]:
     """The briefs, each one string of JSON: ``{"key": "reviewer-1", "model": "haiku",
     "effort": "medium", "instructions": ...}``. ``reviewers`` is a JSON list of rows,
-    ``{"model": ..., "effort": ...}``, as one string. Reviewers are keyed by their row, from 1.
+    ``{"model": ..., "effort": ...}``, as one string. A model that takes no effort may leave it
+    out: its effort is then ``default``. Reviewers are keyed by their row, from 1.
     """
     try:
         rows = json.loads(reviewers or "")
@@ -35,19 +52,18 @@ def plan(reviewers: str, instructions: str) -> list[str]:
     said = str(instructions or "").strip()
     briefs = []
     for number, row in enumerate(rows, start=1):
-        if (
-            not isinstance(row, dict)
-            or row.get("model") not in MODELS
-            or row.get("effort") not in EFFORTS
-        ):
+        if not isinstance(row, dict) or row.get("model") not in MODELS:
+            raise ValueError(f"reviewers: row {number}: expected a model of {MODELS}: {row!r}")
+        allowed = EFFORTS[row["model"]]
+        effort = row.get("effort", DEFAULT_EFFORT if allowed == (DEFAULT_EFFORT,) else None)
+        if effort not in allowed:
             raise ValueError(
-                f"reviewers: row {number}: expected a model of {MODELS} and an effort of "
-                f"{EFFORTS}: {row!r}"
+                f"reviewers: row {number}: {row['model']} takes an effort of {allowed}: {row!r}"
             )
         brief = {
             "key": f"reviewer-{number}",
             "model": row["model"],
-            "effort": row["effort"],
+            "effort": effort,
             "instructions": said,
         }
         briefs.append(json.dumps(brief))

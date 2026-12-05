@@ -5,13 +5,23 @@
 import type { ConsoleError, ConsoleHost } from "m3-console";
 
 const FLOW = "review_with_report";
-const MODELS: Record<string, string> = {
-  haiku: "Claude Haiku 5.5",
-  sonnet: "Claude Sonnet 5.5",
-  opus: "Claude Opus 5.5",
-  fable: "Claude Fable 5.2",
+const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+// OpenCode takes no effort, so the model's own is the only one.
+const OWN = ["default"];
+const MODELS: Record<string, { label: string; efforts: string[] }> = {
+  haiku: { label: "Claude Haiku 5.5", efforts: CLAUDE_EFFORTS },
+  sonnet: { label: "Claude Sonnet 5.5", efforts: CLAUDE_EFFORTS },
+  opus: { label: "Claude Opus 5.5", efforts: CLAUDE_EFFORTS },
+  fable: { label: "Claude Fable 5.2", efforts: CLAUDE_EFFORTS },
+  "gemini-hydrogen": { label: "Gemini 4 Hydrogen, OpenCode", efforts: OWN },
+  "gemini-neon": { label: "Gemini 4 Neon, OpenCode", efforts: OWN },
+  "gemini-carbon": { label: "Gemini 4 Carbon, OpenCode", efforts: OWN },
+  "nemotron-lightning": { label: "Nemotron 3.5 Lightning, OpenCode", efforts: OWN },
+  "nemotron-super": { label: "Nemotron 3.5 Super VL, OpenCode", efforts: OWN },
+  "nemotron-ultra": { label: "Nemotron 3 Ultra, OpenCode", efforts: OWN },
 };
-const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const LABELS = Object.fromEntries(Object.entries(MODELS).map(([key, m]) => [key, m.label]));
+const valuesOf = (efforts: string[]) => Object.fromEntries(efforts.map((e) => [e, e]));
 const FIRST_ROWS = [
   { model: "haiku", effort: "medium" },
   { model: "sonnet", effort: "medium" },
@@ -85,12 +95,21 @@ export function mount(root: HTMLElement, host: ConsoleHost): () => void {
   };
   const addRow = (model: string, effort: string) => {
     const remove = el("button", { className: "btn ghost", type: "button" }, "Remove");
+    const modelSelect = choice("model", LABELS, model);
+    const effortSelect = choice("effort", valuesOf(MODELS[model].efforts), effort);
+    // A model with other efforts gets its own list: medium stays when it has it.
+    modelSelect.addEventListener("change", () => {
+      const allowed = MODELS[modelSelect.value].efforts;
+      const kept = allowed.includes(effortSelect.value) ? effortSelect.value : allowed.includes("medium") ? "medium" : allowed[0];
+      effortSelect.replaceChildren(...allowed.map((e) => el("option", { value: e }, e)));
+      effortSelect.value = kept;
+    });
     const row = el(
       "tr",
       {},
       el("td"),
-      el("td", {}, choice("model", MODELS, model)),
-      el("td", {}, choice("effort", Object.fromEntries(EFFORTS.map((e) => [e, e])), effort)),
+      el("td", {}, modelSelect),
+      el("td", {}, effortSelect),
       el("td", {}, remove),
     );
     remove.addEventListener("click", () => {

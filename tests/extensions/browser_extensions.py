@@ -158,6 +158,12 @@ def test_a_person_edits_the_reviewers_and_starts_a_review_with_report(page: Page
     page.get_by_label("Effort of reviewer-2").select_option("high")
     page.get_by_role("button", name="Add a reviewer").click()
     page.get_by_label("Model of reviewer-3").select_option("haiku")
+    # A model that OpenCode runs has no effort to choose: its own is the only one, and a Claude
+    # model brings its efforts back.
+    page.get_by_label("Model of reviewer-3").select_option("gemini-neon")
+    expect(page.get_by_label("Effort of reviewer-3").locator("option")).to_have_text(["default"])
+    page.get_by_label("Model of reviewer-3").select_option("haiku")
+    expect(page.get_by_label("Effort of reviewer-3")).to_have_value("medium")
     page.get_by_label("Pull request").fill(PULL_REQUEST)
     page.get_by_label("Instructions").fill("Look at the session handling.")
     with page.expect_response(

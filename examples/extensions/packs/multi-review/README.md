@@ -32,8 +32,13 @@ The rows start as:
 | opus | medium |
 
 - A row's model is one of `haiku`, `sonnet`, `opus` and `fable`: Claude Haiku 5.5, Sonnet 5.5,
-  Opus 5.5 and Fable 5.2.
-- A row's effort is one of `low`, `medium`, `high`, `xhigh` and `max`.
+  Opus 5.5 and Fable 5.2. These run through Claude Code.
+- It may also be `gemini-hydrogen`, `gemini-neon`, `gemini-carbon`, `nemotron-lightning`,
+  `nemotron-super` or `nemotron-ultra`. These run through OpenCode, on the models of OpenRouter,
+  and need the `OPENROUTER_API_KEY` of the sandbox's settings.
+- A Claude model's effort is one of `low`, `medium`, `high`, `xhigh` and `max`.
+- The OpenCode models take no effort, as Fabric's adapter exposes none. Their only effort is
+  `default`, and a row may leave it out.
 - The run needs one row at least. The same model may appear twice, at the same effort or not.
 - Reviewers are named by their row: `reviewer-1` is the first row, `reviewer-2` the second.
 
