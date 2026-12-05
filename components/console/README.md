@@ -1,12 +1,11 @@
 # Console
 
 The console is the interface of m3-factory for people. It starts code tasks, and shows the queues,
-the workers, the tasks, and each task's result and logs.
+the tasks, and each task's result and logs.
 
 The console is a FastAPI service, `m3-console`, and the web UI it serves. "+ Code Task" starts a
 run of the neorc flow `m3_code_task`. My Runs shows the runs that the person signed in started,
-as neorc records them. Queues and Tasks show neorc's queues and their tasks. Workers stays empty:
-neorc reports no workers yet.
+as neorc records them. Queues and Tasks show neorc's queues and their tasks.
 
 ## The service
 
@@ -268,8 +267,8 @@ from `examples/extensions/test.env`:
 
 ## Screens
 
-The menu on the left holds six screens: + Code Task, My Runs, My Queue, Queues, Workers and
-Tasks. The profile at its foot opens Preferences.
+The menu on the left holds five screens: + Code Task, My Runs, My Queue, Queues and Tasks. The
+profile at its foot opens Preferences.
 
 | screen | route | shows |
 |---|---|---|
@@ -277,7 +276,6 @@ Tasks. The profile at its foot opens Preferences.
 | My Runs | `#/my-runs` | the runs that the person signed in started, the newest first: each with its flow, what it is about, its status, how long it took, and a link to the run in neorc's UI; filtered by status |
 | My Queue | `#/my-queue` | the tasks that wait for a person on the queues of `M3_FACTORY_CONSOLE_MY_QUEUES`, the one that waited longest first: each with when it was published, its flow, its text for the person, its run, and Open: its pack's screen, when the flow names one, or neorc's UI, where the person completes it |
 | Queues | `#/queues` | a bar chart of the queued tasks per queue, in lexicographical order; then one row per queue with its queued and running tasks, and its completed tasks and errors of the last hour |
-| Workers | `#/workers` | each worker's queue, status, last heartbeat, CPU, memory and running tasks |
 | Tasks | `#/tasks` | every task with its creation time, queue, worker and status, filtered by queue, status and text, 25 to a page |
 | Task | `#/tasks/<id>` | the inputs, the lease or the result, the timeline of states, and three logs: the worker's, the sandbox's and `cred-proxy`'s requests |
 | Preferences | `#/preferences` | the user, and the choice of theme |
@@ -305,8 +303,6 @@ Tasks. The profile at its foot opens Preferences.
 - Every table sorts by any column, both ways. A queue's row opens the Tasks screen, filtered to it.
 - A completed task finished with success. An error finished with an error, the deadline included.
   Both count the results of the last hour.
-- A worker without a heartbeat for 25 seconds shows as late. A meter turns amber at 70% and red
-  at 90%.
 
 ## Themes
 
@@ -342,10 +338,6 @@ reads real data.
 
 - **Older tasks.** Tasks reads the tasks that changed in the last 24 hours, up to 500 per queue.
   A task left pending for longer drops out of the list.
-- **Workers.** neorc knows a worker through its leases. The Workers screen needs the worker's id
-  on each claim and heartbeat, or a registry.
-- **Worker resources.** A heartbeat carries no CPU or memory. The Workers screen needs them on the
-  heartbeat, or from the platform's metrics, such as the Kubernetes metrics API.
 - **A starter in neorc's list of runs.** neorc lists runs by flow and by status alone, so the
   console reads the runs page by page to find a person's. A starter in `GET /neorc/runs` would
   answer My Runs in one read. neorc's stores already hold each run's starter.
