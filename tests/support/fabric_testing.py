@@ -289,11 +289,17 @@ class LocalSandbox(Sandbox):
         self.closed = True
 
 
-def settings_text(github: GitHub | None = None, repositories: Sequence[str] = ()) -> str:
-    """The text of a settings file with the three harnesses."""
+def settings_text(
+    github: GitHub | None = None,
+    repositories: Sequence[str] = (),
+    signing_key: Path | None = None,
+) -> str:
+    """The text of a settings file with the three harnesses. ``signing_key`` is the file that
+    signs the agent's commits."""
     named = list(repositories) or ["the-guish/m3-factory", "the-guish/fa1"]
     url = "https://cred-proxy:8443/git/github.com" if github is None else github.url
     api_url = "https://cred-proxy:8443/github-api" if github is None else github.api_url
+    key = "" if signing_key is None else f"signing_key_file = {json.dumps(str(signing_key))}\n"
     return f"""
 policy_file = "sandbox-policy.yaml"
 repositories = {json.dumps(named)}
@@ -318,7 +324,7 @@ api_url = "{api_url}"
 [git]
 user_name = "The Agent"
 user_email = "agent@example.com"
-
+{key}
 [harnesses."{CLAUDE}"]
 settings = {{ permission_mode = "bypassPermissions" }}
 
@@ -340,20 +346,26 @@ base_url = "https://cred-proxy:8443/openai/v1"
 
 
 def settings_file(
-    folder: Path, github: GitHub | None = None, repositories: Sequence[str] = ()
+    folder: Path,
+    github: GitHub | None = None,
+    repositories: Sequence[str] = (),
+    signing_key: Path | None = None,
 ) -> Path:
     """A settings file with the three harnesses, and the sandbox's policy next to it."""
     (folder / "sandbox-policy.yaml").write_text(POLICY)
     (folder / "worker-token").write_text("the-worker-token\n")
     file = folder / "fabric-openshell.toml"
-    file.write_text(settings_text(github, repositories))
+    file.write_text(settings_text(github, repositories, signing_key))
     return file
 
 
 def settings(
-    folder: Path, github: GitHub | None = None, repositories: Sequence[str] = ()
+    folder: Path,
+    github: GitHub | None = None,
+    repositories: Sequence[str] = (),
+    signing_key: Path | None = None,
 ) -> Settings:
-    return Settings.from_file(settings_file(folder, github, repositories))
+    return Settings.from_file(settings_file(folder, github, repositories, signing_key))
 
 
 def code(adapter_id: str = CLAUDE, provider: str = "anthropic", **chosen: str) -> dict[str, Any]:

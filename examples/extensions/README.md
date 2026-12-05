@@ -98,6 +98,29 @@ Only OpenShell's gateway holds the tokens. The worker and the agent hold placeho
   file, since Fabric's adapter hands Claude Code no `CLAUDE_CODE_OAUTH_TOKEN`.
 - The console reads `GITHUB_TOKEN` itself, to list the repositories.
 
+### Signed commits
+
+The agent's commits are unsigned unless the worker has a key. A repository that asks for verified
+commits needs one.
+
+Put the private key in `.env`, as one line with escaped newlines, with the name and the address of
+the commits' author. Then add `signing.yaml` to the command:
+
+    printf 'M3_GIT_SIGNING_KEY="%s"\n' "$(awk '{printf "%s\\n", $0}' ~/.ssh/signing-key)" >> .env
+    printf 'M3_GIT_USER_NAME="Your Name"\nM3_GIT_USER_EMAIL=you@example.com\n' >> .env
+    M3_REPOSITORIES=owner/name ./make-sandbox.sh
+    docker compose -f compose.yaml -f agent.yaml -f signing.yaml --env-file test.env --env-file .env up
+
+- The key has no passphrase. Its public half is a signing key on a GitHub account. GitHub verifies
+  a commit when its committer address is a verified email of that account.
+- `signing.yaml` gives the worker the key as the secret `git-signing-key`. `make-sandbox.sh` names
+  it in the settings as `git.signing_key_file`.
+- The worker writes the key into the sandbox, and turns on signing in each clone. The agent signs
+  each commit with no flag.
+- The agent's sign-off, `Signed-off-by:`, takes `M3_GIT_USER_NAME` and `M3_GIT_USER_EMAIL`.
+- The agent can read the key. Use a key that you can revoke.
+- The sandbox outlives a restart of the gateway. Delete it to give it a new key or a new author.
+
 ### Codex on a ChatGPT plan
 
 Codex runs on your ChatGPT plan, as it does on your computer, with no token of the plan in the

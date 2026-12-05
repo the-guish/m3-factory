@@ -70,6 +70,25 @@ done
 """
 )
 
+# The key comes on the standard input, so that no argument or variable holds it. A clone's config
+# is the config of each of its worktrees, so one step signs the commits of every workspace.
+_SIGNING = """
+set -eu
+home=$1
+shift
+key="$home/.ssh/m3-signing-key"
+umask 077
+mkdir -p "$home/.ssh"
+cat > "$key"
+chmod 600 "$key"
+for repository in "$@"; do
+    clone="$home/repos/$repository"
+    git -C "$clone" config gpg.format ssh
+    git -C "$clone" config user.signingkey "$key"
+    git -C "$clone" config commit.gpgsign true
+done
+"""
+
 _FETCH = """
 set -eu
 clone=$1 pull_request=$2
@@ -208,6 +227,15 @@ class Workspaces:
                 git.user_email,
                 *self._settings.repositories,
             )
+            key = self._settings.signing_key()
+            if key is not None:
+                await self._script(
+                    "set the signing key up",
+                    _SIGNING,
+                    self._sandbox.home,
+                    *self._settings.repositories,
+                    stdin=key,
+                )
 
     # A task's steps.
 

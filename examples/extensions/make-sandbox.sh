@@ -11,6 +11,9 @@
 #                         such as owner/name,owner/other; the script needs one at least
 #     M3_SANDBOX_IMAGE    an image built already, in place of m3-sandbox
 #     M3_GATEWAY_PORT     the gateway's port, 17670 by default, as in agent.yaml
+#     M3_GIT_USER_NAME, M3_GIT_USER_EMAIL
+#                         who the agent's commits are from, m3-factory by default; the
+#                         environment or .env holds them
 #
 # With an OPENROUTER_API_KEY in .env, the settings add Codex and OpenCode, on the models of
 # OpenRouter, and the gateway's provider m3-openrouter. With the M3_CHATGPT_ACCESS_TOKEN that
@@ -46,6 +49,27 @@ if [ -f .env ] && grep -q '^M3_CHATGPT_ACCESS_TOKEN=..*' .env; then
         exit 1
     fi
 fi
+# Who the agent's commits are from. A person's own name and address go in the environment or .env,
+# which git ignores, and none in this file.
+from_env() {
+    value=${1:-}
+    [ -n "$value" ] || value=$(sed -n "s/^$2=//p" .env 2>/dev/null | head -n 1 | tr -d "\"'")
+    printf '%s' "${value:-$3}"
+}
+git_name=$(from_env "${M3_GIT_USER_NAME:-}" M3_GIT_USER_NAME m3-factory)
+git_email=$(from_env "${M3_GIT_USER_EMAIL:-}" M3_GIT_USER_EMAIL m3-factory@users.noreply.github.com)
+case "$git_name$git_email" in
+    *'"'* | *'\'*)
+        printf 'M3_GIT_USER_NAME and M3_GIT_USER_EMAIL hold no quote and no backslash.\n' >&2
+        exit 1
+        ;;
+esac
+# With M3_GIT_SIGNING_KEY in .env, the worker signs the agent's commits: signing.yaml gives the
+# worker the key as a secret, and the settings name the file.
+signing=
+if [ -f .env ] && grep -q '^M3_GIT_SIGNING_KEY=..*' .env; then
+    signing='signing_key_file = "/run/secrets/git-signing-key"'
+fi
 mkdir -p worker
 cat >worker/settings.toml <<TOML
 # The settings of the worker's fabric-openshell runner. make-sandbox.sh wrote this file.
@@ -73,8 +97,9 @@ git_auth_header = "Authorization: Basic"
 token_env = "GITHUB_TOKEN"
 
 [git]
-user_name = "m3-factory"
-user_email = "m3-factory@users.noreply.github.com"
+user_name = "$git_name"
+user_email = "$git_email"
+$signing
 
 [harnesses."nvidia.fabric.claude"]
 settings = { permission_mode = "bypassPermissions" }

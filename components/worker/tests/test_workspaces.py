@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import stat
+import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -64,6 +66,45 @@ async def test_the_commits_of_the_agent_carry_the_workers_identity(
     worktree = Path(workspace.folder) / "m3-factory"
     assert git(worktree, "config", "user.name") == "The Agent"
     assert git(worktree, "config", "user.email") == "agent@example.com"
+
+
+def _signing_key(folder: Path) -> Path:
+    """A key without a passphrase, as ssh-keygen makes it."""
+    key = folder / "signing-key"
+    subprocess.run(
+        ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "the agent", "-f", str(key)],
+        check=True,
+    )
+    return key
+
+
+async def test_the_commits_of_the_agent_are_signed_when_the_settings_name_a_key(
+    tmp_path: Path, github: GitHub, sandbox: LocalSandbox
+) -> None:
+    key = _signing_key(tmp_path)
+    workspaces = Workspaces(sandbox, settings(tmp_path, github, signing_key=key), size=1)
+    workspace = await workspaces.reserve()
+    worktree = Path(workspace.folder) / "m3-factory"
+    # The agent commits as it does, with no flag for the signature.
+    git(worktree, "commit", "--allow-empty", "-m", "The agent's work")
+    allowed = tmp_path / "allowed-signers"
+    allowed.write_text(f"developer@example.com {key.with_suffix('.pub').read_text()}")
+    assert (
+        git(worktree, "-c", f"gpg.ssh.allowedSignersFile={allowed}", "log", "-1", "--format=%G?")
+        == "G"
+    )
+    stored = Path(sandbox.home) / ".ssh/m3-signing-key"
+    assert stored.read_bytes() == key.read_bytes()
+    assert stat.S_IMODE(stored.stat().st_mode) == 0o600
+
+
+async def test_the_commits_of_the_agent_are_unsigned_without_a_key(
+    workspaces: Workspaces, sandbox: LocalSandbox
+) -> None:
+    workspace = await workspaces.reserve()
+    worktree = Path(workspace.folder) / "m3-factory"
+    assert git(worktree, "config", "--default", "unset", "commit.gpgsign") == "unset"
+    assert not (Path(sandbox.home) / ".ssh").exists()
 
 
 async def test_the_agents_own_git_carries_the_tokens_placeholder(workspaces: Workspaces) -> None:

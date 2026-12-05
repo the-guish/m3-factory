@@ -105,10 +105,14 @@ class Credentials(_Frozen):
 
 
 class GitIdentity(_Frozen):
-    """Who the agent's commits are from."""
+    """Who the agent's commits are from, and the key that signs them."""
 
     user_name: str = ""
     user_email: str = ""
+    signing_key_file: Path | None = None
+    """The private SSH key that signs the agent's commits. The worker reads it once, as it starts,
+    and writes it into the sandbox, where git signs each commit with it. A key without a
+    passphrase. Without this, the commits are unsigned."""
 
 
 class OpenShellAccess(_Frozen):
@@ -144,6 +148,8 @@ class Settings(_Frozen):
     """The harnesses, by the id of their Fabric adapter."""
     _policy: str | None = PrivateAttr(default=None)
     """The text of ``policy_file``, as the worker read it at its start."""
+    _signing_key: bytes | None = PrivateAttr(default=None)
+    """The bytes of ``git.signing_key_file``, as the worker read them at its start."""
 
     @classmethod
     def from_file(cls, path: Path) -> Settings:
@@ -198,6 +204,9 @@ class Settings(_Frozen):
                 "credentials": credentials,
                 "openshell": settings.openshell.model_copy(update=gateway_files),
                 "policy_file": _placed(folder, settings.policy_file),
+                "git": settings.git.model_copy(
+                    update={"signing_key_file": _placed(folder, settings.git.signing_key_file)}
+                ),
             }
         )
         if placed.policy_file is not None:
@@ -206,7 +215,17 @@ class Settings(_Frozen):
                 placed._policy = placed.policy_file.read_text()
             except OSError as error:
                 raise SystemExit(f"{path}: policy_file: {error.strerror}") from None
+        if placed.git.signing_key_file is not None:
+            # Read once, at the start, for the same reason.
+            try:
+                placed._signing_key = placed.git.signing_key_file.read_bytes()
+            except OSError as error:
+                raise SystemExit(f"{path}: git.signing_key_file: {error.strerror}") from None
         return placed
+
+    def signing_key(self) -> bytes | None:
+        """The key that signs the agent's commits, or ``None`` when they are unsigned."""
+        return self._signing_key
 
     def github_token_env(self) -> str:
         """The sandbox's variable with the GitHub token's placeholder."""

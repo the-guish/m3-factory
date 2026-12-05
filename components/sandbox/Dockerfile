@@ -25,11 +25,11 @@ RUN npm install --omit=dev --no-audit --no-fund \
 
 FROM python:3.12-slim-bookworm
 ARG FABRIC_VERSION
-# git and curl serve the worker's own commands. iproute2 and nftables serve OpenShell's
-# supervisor, as in Fabric's own image for OpenShell.
+# git and curl serve the worker's own commands, and openssh-client signs the agent's commits.
+# iproute2 and nftables serve OpenShell's supervisor, as in Fabric's own image for OpenShell.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        ca-certificates curl git iproute2 libstdc++6 nftables ripgrep \
+        ca-certificates curl git iproute2 libstdc++6 nftables openssh-client ripgrep \
     && rm -rf /var/lib/apt/lists/* \
     && rm -f /usr/bin/setpriv /bin/setpriv \
     && groupadd --gid 1000 sandbox \

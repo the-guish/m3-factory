@@ -1,0 +1,16 @@
+# The worker signs the agent's commits, on top of agent.yaml:
+#
+#     docker compose -f compose.yaml -f agent.yaml -f signing.yaml --env-file test.env --env-file .env up
+#
+# .env, which git ignores, holds the private key as M3_GIT_SIGNING_KEY. README.md, "Signed
+# commits", says how. make-sandbox.sh names the secret in the worker's settings. The worker
+# writes the key into its sandbox, where git signs each commit with it.
+
+services:
+  worker:
+    secrets:
+      - git-signing-key
+
+secrets:
+  git-signing-key:
+    environment: M3_GIT_SIGNING_KEY

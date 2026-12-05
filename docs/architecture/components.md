@@ -371,6 +371,9 @@ base_url = "https://cred-proxy.m3.internal:8443/openai/v1"
 - `github` holds the routes of `cred-proxy` to github.com and to GitHub's API. `auth_header`
   names the header that carries the token, `Authorization: Bearer` by default.
 - `git` holds who the agent's commits are from. The worker writes it into each clone.
+  `signing_key_file` names a private SSH key without a passphrase. The worker reads it as it
+  starts, writes it into the sandbox, and turns on signing in each clone. A missing file stops
+  the start.
 - `harnesses` holds each harness that this worker runs, by the id of its Fabric adapter. A task
   that names another harness is refused.
 - A harness's `settings` holds the worker's own settings of it. A task's effort goes over them.

@@ -11,7 +11,7 @@ from m3_core import AdapterNotFoundError, Runner, TaskApi, TaskSource, adapters
 from m3_worker.__main__ import main, max_concurrency
 from m3_worker.fabric import FabricOpenShellRunner
 from m3_worker.runner import ReceiptRunner
-from m3_worker.settings import SETTINGS_VARIABLE
+from m3_worker.settings import SETTINGS_VARIABLE, Settings
 
 
 def test_the_worker_runs_one_task_at_a_time_by_default() -> None:
@@ -57,3 +57,9 @@ def test_the_fabric_runner_stops_the_start_without_its_settings(
     monkeypatch.delenv(SETTINGS_VARIABLE, raising=False)
     with pytest.raises(SystemExit, match=f"{SETTINGS_VARIABLE} names no file"):
         adapters.load(Runner, {})()
+
+
+def test_a_missing_signing_key_stops_the_start(tmp_path: Path) -> None:
+    file = settings_file(tmp_path, signing_key=tmp_path / "no-such-key")
+    with pytest.raises(SystemExit, match=r"git\.signing_key_file: No such file"):
+        Settings.from_file(file)
