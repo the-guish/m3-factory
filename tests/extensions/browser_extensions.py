@@ -245,14 +245,18 @@ def test_the_full_cycle_screen_refuses_a_branch_git_refuses(page: Page) -> None:
     page.get_by_role("link", name="Full cycle code review").click()
 
     expect(page).to_have_url("/ui/#/x/multi-review/cycle")
-    page.get_by_label("Task").fill("Add a health check endpoint.")
-    page.get_by_label("Repository").fill("example/web")
-    page.get_by_label("Branch").fill("feature/x.lock")
-    page.get_by_role("button", name="Start the full cycle").click()
+    # The route changes before the screen renders, and the screen before it, Queues, has an SVG
+    # whose label has "task" in it: look in the form, which waits for the screen.
+    form = page.locator("form.mr-form")
+    expect(form).to_be_visible()
+    form.get_by_label("Task").fill("Add a health check endpoint.")
+    form.get_by_label("Repository").fill("example/web")
+    form.get_by_label("Branch").fill("feature/x.lock")
+    form.get_by_role("button", name="Start the full cycle").click()
 
     # The browser holds the form: the page stays, and starts no run.
     expect(page).to_have_url("/ui/#/x/multi-review/cycle")
-    assert page.get_by_label("Branch").evaluate("e => e.validationMessage")
+    assert form.get_by_label("Branch").evaluate("e => e.validationMessage")
     # The screen triage is off the menu: My Queue opens it with its task.
     expect(page.get_by_role("link", name="Triage a review")).to_have_count(0)
     assert errors == []
