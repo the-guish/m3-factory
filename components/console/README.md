@@ -200,8 +200,7 @@ The service serves the UI the way neorc's manager serves its own.
   needs no fallback route.
 - Every answer carries a Content-Security-Policy that allows the console's own origin alone, with
   no inline script and no inline style. `index.html` loads `theme-boot.js` for the theme before the
-  first paint, and the UI sets widths from `data-w` attributes, since a `style` attribute breaks
-  the policy. A test checks the UI's files for both.
+  first paint. A test checks the UI's files for both.
 - The UI's files have no hash in their names, so each answer is `no-cache`: the browser keeps a
   copy and checks its ETag.
 - The UI has no build step. Its files sit in the package, in `src/m3_console/static/`, and ship in
@@ -276,7 +275,7 @@ profile at its foot opens Preferences.
 | My Runs | `#/my-runs` | the runs that the person signed in started, the newest first: each with its flow, what it is about, its status, how long it took, and a link to the run in neorc's UI; filtered by status |
 | My Queue | `#/my-queue` | the tasks that wait for a person on the queues of `M3_FACTORY_CONSOLE_MY_QUEUES`, the one that waited longest first: each with when it was published, its flow, its text for the person, its run, and Open: its pack's screen, when the flow names one, or neorc's UI, where the person completes it |
 | Queues | `#/queues` | a bar chart of the queued tasks per queue, in lexicographical order; then one row per queue with its queued and running tasks, and its completed tasks and errors of the last hour |
-| Tasks | `#/tasks` | every task with its creation time, queue, worker and status, filtered by queue, status and text, 25 to a page |
+| Tasks | `#/tasks` | every task, filtered by queue, status and text, 25 to a page |
 | Task | `#/tasks/<id>` | the inputs, the lease or the result, the timeline of states, and three logs: the worker's, the sandbox's and `cred-proxy`'s requests |
 | Preferences | `#/preferences` | the user, and the choice of theme |
 
