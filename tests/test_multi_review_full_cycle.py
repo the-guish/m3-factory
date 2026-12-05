@@ -26,7 +26,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from neorc_core import NeorcError, RunStatus
+from neorc_core import RunStatus
 from neorc_core.flows import LoopStep, load_flow_file
 from neorc_core.local import LocalCluster
 from pydantic import JsonValue
@@ -769,39 +769,38 @@ async def test_an_implementation_without_a_commit_fails_the_run(
     )
 
 
-async def test_neorc_holds_the_triage_to_its_form(
-    cluster: LocalCluster, github: tuple[StandInGitHub, str]
+@pytest.mark.parametrize(
+    ("result", "why"),
+    [
+        ({"decision": ["fix"], "notes": [""], "verdict": "ready"}, "1 decisions and 1 notes for 2"),
+        (
+            {"decision": ["fix", "later"], "notes": ["", ""], "verdict": "ready"},
+            "decision 'later' is not one of",
+        ),
+        (
+            {"decision": ["fix", "ignore"], "notes": ["", ""], "verdict": "merge"},
+            "verdict 'merge' is not one of",
+        ),
+        ({"decision": ["fix", "ignore"], "verdict": "ready"}, "no list 'notes'"),
+        ("ready", "is not an object"),
+    ],
+)
+async def test_a_wrong_triage_fails_the_run_with_the_reason(
+    cluster: LocalCluster, github: tuple[StandInGitHub, str], result: JsonValue, why: str
 ) -> None:
+    # The triage has no form, so neorc takes any result: the pack's screen sends the right one,
+    # and record refuses the others before anything is written.
     agents(github[0], quick=[], deep=[[("No timeout on the probe", 2), ("Magic number", 1)]])
     run = await cluster.client.start_run("full_cycle_code_review", INPUTS)
     while not (waiting := await cluster.manager.pending_tasks(TRIAGE)):
         await asyncio.sleep(0.05)
-    task = waiting[0].task.id
+    assert waiting[0].task.fixed_params["m3_screen"] == "x/multi-review/triage"
 
-    wrong: list[tuple[JsonValue, str]] = [
-        ({"decision": ["fix"], "notes": [""], "verdict": "ready"}, "has 1 values"),
-        (
-            {"decision": ["fix", "later"], "notes": ["", ""], "verdict": "ready"},
-            "item 2, is not one of fix, ignore, defer",
-        ),
-        (
-            {"decision": ["fix", "ignore"], "notes": ["", ""], "verdict": "merge"},
-            "field 'verdict' is not one of rework, ready",
-        ),
-        ({"decision": ["fix", "ignore"], "verdict": "ready"}, "no field 'notes'"),
-    ]
-    for result, why in wrong:
-        with pytest.raises(NeorcError, match=why):
-            await cluster.manager.complete_task(task, result=result)
-
-    right: JsonValue = {
-        "decision": ["ignore", "defer"],
-        "notes": ["", "Later."],
-        "verdict": "ready",
-    }
-    await cluster.manager.complete_task(task, result=right)
+    await cluster.manager.complete_task(waiting[0].task.id, result=result)
     done = await cluster.wait(run.id, timeout=60)
-    assert done.status is RunStatus.SUCCEEDED, done.reason
+
+    assert done.status is RunStatus.FAILED
+    assert why in await errors_of(cluster, run.id)
 
 
 @pytest.mark.parametrize(
