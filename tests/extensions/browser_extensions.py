@@ -236,6 +236,32 @@ def test_the_last_reviewer_stays(page: Page) -> None:
     expect(page.get_by_role("button", name="Remove reviewer-1")).to_be_disabled()
 
 
+def test_the_full_cycle_screen_refuses_a_branch_git_refuses(page: Page) -> None:
+    # A run of full_cycle_code_review needs GitHub, which the journey has not: the screen's
+    # checks alone run here. tests/test_multi_review_full_cycle.py runs the flow.
+    errors: list[str] = []
+    page.on("console", lambda message: errors.extend(_error_of(message)))
+    page.goto("/")
+    page.get_by_role("link", name="Full cycle code review").click()
+
+    expect(page).to_have_url("/ui/#/x/multi-review/cycle")
+    # The route changes before the screen renders, and the screen before it, Queues, has an SVG
+    # whose label has "task" in it: look in the form, which waits for the screen.
+    form = page.locator("form.mr-form")
+    expect(form).to_be_visible()
+    form.get_by_label("Task").fill("Add a health check endpoint.")
+    form.get_by_label("Repository").fill("example/web")
+    form.get_by_label("Branch").fill("feature/x.lock")
+    form.get_by_role("button", name="Start the full cycle").click()
+
+    # The browser holds the form: the page stays, and starts no run.
+    expect(page).to_have_url("/ui/#/x/multi-review/cycle")
+    assert form.get_by_label("Branch").evaluate("e => e.validationMessage")
+    # The screen triage is off the menu: My Queue opens it with its task.
+    expect(page.get_by_role("link", name="Triage a review")).to_have_count(0)
+    assert errors == []
+
+
 def _run_when_ended(run_id: str) -> dict[str, Any]:
     address, token = os.environ["M3_NEORC_URL"], os.environ["M3_NEORC_TOKEN"]
     request = urllib.request.Request(
