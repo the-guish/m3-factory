@@ -10,7 +10,7 @@ neorc. A component in Python uses Python 3.12 and `uv`.
 | sandbox | `components/sandbox/` | a Dockerfile alone | the image of a worker's OpenShell sandbox, with the three harnesses |
 | tools | `components/tools/` | Python, FastAPI and MCP | serves operations to the agent, as MCP tools and as an HTTP API |
 | reverse proxy | `components/cred-proxy/`, `components/cred-authz/` | Envoy with Lua; Python for `cred-authz` | adds the credentials to the agent's requests |
-| console | `components/console/` | Python, FastAPI; HTML, CSS and JavaScript | starts code tasks from its lists of values, and shows the queues, workers, tasks, results and logs to people |
+| console | `components/console/` | Python, FastAPI; HTML, CSS and JavaScript | starts code tasks from its lists of values, and shows the queues, tasks, results and logs to people |
 
 The components share the library `m3-core`, with the models and the ports. Each port has adapters,
 in packages of their own ([ports-and-adapters.md](ports-and-adapters.md)).
@@ -533,8 +533,8 @@ worker alone reach `cred-authz`.
 
 ## Console
 
-The console is the interface for people. It starts code tasks, and shows the queues, the workers,
-the tasks, and each task's result and logs.
+The console is the interface for people. It starts code tasks, and shows the queues, the tasks,
+and each task's result and logs.
 
 - The console is a FastAPI service that serves the UI under `/ui/`, as neorc's manager does.
 - "+ Code Task" offers the console's lists of values: the repositories with their branches, the
@@ -551,8 +551,8 @@ the tasks, and each task's result and logs.
   caller. `M3_FACTORY_CONSOLE_ACCESS_FILE` signs people in with oneberth-access.
 - My Runs lists the runs that neorc records as started by the person signed in. My Queue lists
   the pending tasks of the queues that `M3_FACTORY_CONSOLE_MY_QUEUES` names: tasks for a person
-  to complete in neorc's UI. Queues and Tasks read neorc's queues and tasks. Workers stays empty. [components/console/README.md](../../components/console/README.md)
-  lists them.
+  to complete in neorc's UI. Queues and Tasks read neorc's queues and tasks.
+  [components/console/README.md](../../components/console/README.md) lists them.
 
 ## Folders
 
@@ -633,8 +633,6 @@ is no local environment. `examples/extensions/build.sh` builds its images, and
 - **The neorc worker's runner.** neorc's worker stops its process without calling the
   handlers' code, so the `fabric-openshell` runner leaves its sandbox and its provider on the
   gateway. A hook for neorc's stop would call `close_runner`.
-- **Workers in the console.** neorc has no list of workers. The Workers screen needs the worker's
-  id on each claim and heartbeat, or a registry, in neorc.
 - **Effort on OpenCode.** OpenCode sets its reasoning through a model's variant. Fabric's
   OpenCode adapter exposes no variant yet.
 - **A first task on a gateway.** No task has run on an OpenShell gateway yet. A first run

@@ -41,7 +41,7 @@ The console's link "Open the run in neorc" opens the run in neorc's UI. Click "S
 sign in at the Keycloak of the tests as `ada`, with the password `ada`. Keycloak is part of the
 tests alone. A deployment of neorc brings its own identity provider.
 
-The console's My Runs, My Queue, Queues and Tasks read neorc's manager over HTTP. Workers stays empty
+The console's My Runs, My Queue, Queues and Tasks read neorc's manager over HTTP
 ([components/console/README.md](components/console/README.md)).
 
 [docs/architecture/components.md](docs/architecture/components.md) describes the components, and
