@@ -19,7 +19,7 @@ import json
 import os
 from collections import Counter
 from datetime import datetime
-from typing import Annotated, Any, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
@@ -29,15 +29,42 @@ from m3_worker_neorc import the_runner
 AGENT = "MULTI_REVIEW_AGENT"
 """The variable that names the agent the runners ask: a runner the code worker offers."""
 
-HARNESS = "nvidia.fabric.claude"
-PROVIDER = "anthropic"
+CLAUDE = "nvidia.fabric.claude"
+OPENCODE = "nvidia.fabric.opencode"
+CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+DEFAULT_EFFORT = "default"
+"""The effort of a reviewer whose harness sets none: the model's own."""
+
+
+class Model(NamedTuple):
+    harness: str
+    provider: str
+    id: str
+    efforts: tuple[str, ...]
+    """The efforts that the harness takes. Empty when it takes none: Fabric's OpenCode adapter
+    exposes no variant, and refuses an effort."""
+
+
 MODELS = {
-    "haiku": "claude-haiku-5-5",
-    "sonnet": "claude-sonnet-5-5",
-    "opus": "claude-opus-5-5",
-    "fable": "claude-fable-5-2",
+    "haiku": Model(CLAUDE, "anthropic", "claude-haiku-5-5", CLAUDE_EFFORTS),
+    "sonnet": Model(CLAUDE, "anthropic", "claude-sonnet-5-5", CLAUDE_EFFORTS),
+    "opus": Model(CLAUDE, "anthropic", "claude-opus-5-5", CLAUDE_EFFORTS),
+    "fable": Model(CLAUDE, "anthropic", "claude-fable-5-2", CLAUDE_EFFORTS),
+    # OpenCode reaches these through OpenRouter: the worker's settings name OpenRouter's route.
+    "gemini-hydrogen": Model(OPENCODE, "openrouter", "google/gemini-4-hydrogen", ()),
+    "gemini-neon": Model(OPENCODE, "openrouter", "google/gemini-4-neon", ()),
+    "gemini-carbon": Model(OPENCODE, "openrouter", "google/gemini-4-carbon", ()),
+    "nemotron-lightning": Model(OPENCODE, "openrouter", "nvidia/nemotron-3.5-lightning", ()),
+    "nemotron-super": Model(OPENCODE, "openrouter", "nvidia/nemotron-3.5-super-vl", ()),
+    "nemotron-ultra": Model(OPENCODE, "openrouter", "nvidia/nemotron-3-ultra-550b-a55b", ()),
 }
-EFFORTS = ("low", "medium", "high", "xhigh", "max")
+
+
+def efforts_of(model: str) -> tuple[str, ...]:
+    """The efforts that a reviewer on this model may have: its harness's, or its own default."""
+    return MODELS[model].efforts or (DEFAULT_EFFORT,)
+
+
 SEVERITIES = ("blocker", "high", "medium", "low")
 """Most severe first: a tie in a vote goes to the one earlier here."""
 
@@ -204,13 +231,17 @@ class _Asks(Runner):
     async def ask(
         self, task: Task, deadline: datetime, question: str, model: str, effort: str
     ) -> _Answer | Outcome:
+        chosen = MODELS[model]
         asked: dict[str, Any] = {
             "kind": "review",
             "pull_request": _pull_request(task),
             "prompt": question,
             "answer_schema": self.answer.model_json_schema(),
-            "harness": {"adapter_id": HARNESS, "settings": {"reasoning_effort": effort}},
-            "model": {"provider": PROVIDER, "model": MODELS[model]},
+            "harness": {
+                "adapter_id": chosen.harness,
+                "settings": {"reasoning_effort": effort} if chosen.efforts else {},
+            },
+            "model": {"provider": chosen.provider, "model": chosen.id},
         }
         agent = await the_runner(os.environ.get(AGENT) or "fabric-openshell")
         outcome = await agent.run(Task(id=task.id, inputs=asked, deadline=task.deadline), deadline)
@@ -232,7 +263,7 @@ class MultiReview(_Asks):
         try:
             brief = _brief(task)
             key, model, effort = brief["key"], brief["model"], brief["effort"]
-            if model not in MODELS or effort not in EFFORTS:
+            if model not in MODELS or effort not in efforts_of(model):
                 raise ValueError(f"{key}: no model {model!r} at effort {effort!r}")
         except (ValueError, KeyError) as error:
             return Outcome(error=f"the reviewer's brief: {error}")

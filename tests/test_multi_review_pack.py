@@ -47,8 +47,14 @@ def _image_env() -> dict[str, str]:
     return dict(part.split("=", 1) for part in line.split()[1:])
 
 
-def review_of(*rows: tuple[str, str], instructions: str = "") -> dict[str, JsonValue]:
-    reviewers = json.dumps([{"model": model, "effort": effort} for model, effort in rows])
+def review_of(*rows: tuple[str, str | None], instructions: str = "") -> dict[str, JsonValue]:
+    """The inputs of a review. A row without an effort leaves it out."""
+    reviewers = json.dumps(
+        [
+            {"model": model, **({} if effort is None else {"effort": effort})}
+            for model, effort in rows
+        ]
+    )
     return {
         "pull_request": PULL_REQUEST,
         "reviewers": reviewers,
@@ -154,6 +160,71 @@ async def test_each_reviewer_asks_its_own_model_at_its_effort_with_the_instructi
     assert consolidation["model"] == {"provider": "anthropic", "model": "claude-opus-5-5"}
     assert consolidation["harness"]["settings"] == {"reasoning_effort": "medium"}
     assert '"reviewer": "reviewer-2"' in consolidation["prompt"]
+
+
+async def test_a_reviewer_on_openrouter_goes_through_opencode_with_no_effort(
+    cluster: LocalCluster,
+) -> None:
+    asked: list[dict[str, Any]] = []
+
+    class Agent(Runner):
+        async def run(self, task: Task, deadline: datetime) -> Outcome:
+            inputs: Any = task.inputs
+            asked.append(inputs)
+            if "summary" in inputs["answer_schema"]["properties"]:
+                return Outcome(
+                    result={"response": {"summary": "ok", "findings": []}, "usage": None}
+                )
+            return Outcome(result={"response": {"findings": []}, "usage": None})
+
+    use_runner(Agent(), "stand-in-agent")
+
+    run = await cluster.run(
+        "multi_review",
+        review_of(("opus", "xhigh"), ("gemini-neon", None), ("nemotron-ultra", "default")),
+        timeout=60,
+    )
+
+    assert run.status is RunStatus.SUCCEEDED, run.reason
+    *reviewers, _ = asked
+    by_model = {a["model"]["model"]: a for a in reviewers}
+    assert set(by_model) == {
+        "claude-opus-5-5",
+        "google/gemini-4-neon",
+        "nvidia/nemotron-3-ultra-550b-a55b",
+    }
+    assert by_model["claude-opus-5-5"]["harness"] == {
+        "adapter_id": "nvidia.fabric.claude",
+        "settings": {"reasoning_effort": "xhigh"},
+    }
+    for model in ("google/gemini-4-neon", "nvidia/nemotron-3-ultra-550b-a55b"):
+        assert by_model[model]["harness"] == {
+            "adapter_id": "nvidia.fabric.opencode",
+            "settings": {},
+        }
+        assert by_model[model]["model"]["provider"] == "openrouter"
+    # The report names the effort of each reviewer: the model's own, where it has none.
+    assert isinstance(run.output, dict)
+    reported = run.output["reviewers"]
+    assert isinstance(reported, dict)
+    assert reported["reviewer-2"] == {
+        "model": "gemini-neon",
+        "effort": "default",
+        "findings": 0,
+    }
+
+
+async def test_an_effort_on_a_model_that_takes_none_fails_the_plan(cluster: LocalCluster) -> None:
+    run = await cluster.run("multi_review", review_of(("gemini-neon", "xhigh")), timeout=30)
+
+    assert run.status is RunStatus.FAILED
+
+
+def test_plan_names_the_efforts_a_model_takes() -> None:
+    reviewers = json.dumps([{"model": "gemini-neon", "effort": "xhigh"}])
+
+    with pytest.raises(ValueError, match=r"row 1: gemini-neon takes an effort of \('default',\)"):
+        plan(reviewers, "")
 
 
 async def test_a_reviewer_off_the_lists_fails_the_plan(cluster: LocalCluster) -> None:
