@@ -61,6 +61,9 @@ PUBLISH_SECONDS = 60.0
 SIGN_IN_SECONDS = 60.0
 """The most time that a provider's sign-in takes, of the settings' ``sign_in_exec``."""
 
+HERMES = "nvidia.fabric.hermes"
+"""The id of Hermes' adapter, whose effort is a setting of its own form."""
+
 _log = logging.getLogger(__name__)
 
 
@@ -97,7 +100,7 @@ def fabric_config(
         metadata=MetadataConfig(name=name),
         harness=HarnessConfig(
             adapter_id=adapter_id,
-            settings={**setup.settings, **task.harness.settings.model_dump(exclude_none=True)},
+            settings={**setup.settings, **_task_settings(adapter_id, task)},
         ),
         # The host plans the run with the adapter's descriptor. The sandbox holds the adapter.
         discovery=DiscoveryConfig(local_paths=[descriptors]),
@@ -121,6 +124,17 @@ def fabric_config(
             settings=environment_settings(settings),
         ),
     )
+
+
+def _task_settings(adapter_id: str, task: CodeTask | ReviewTask) -> dict[str, Any]:
+    """The settings that the task chooses, in the form of its harness's adapter.
+
+    Most adapters take ``reasoning_effort``. Hermes takes the effort inside ``reasoning_config``.
+    """
+    chosen = task.harness.settings.model_dump(exclude_none=True)
+    if adapter_id == HERMES and "reasoning_effort" in chosen:
+        chosen["reasoning_config"] = {"effort": chosen.pop("reasoning_effort")}
+    return chosen
 
 
 def write_descriptors(settings: Settings, folder: Path) -> None:

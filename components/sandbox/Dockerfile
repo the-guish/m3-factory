@@ -1,4 +1,4 @@
-# The image of a worker's sandbox: NeMo Fabric's runtime server, and the three harnesses with
+# The image of a worker's sandbox: NeMo Fabric's runtime server, and the four harnesses with
 # their Fabric adapters. It names no cloud, and holds no address of cred-proxy.
 # Build it from the repository's root:
 #
@@ -8,6 +8,8 @@
 # worker's SDK and the sandbox's runtime server are one release.
 
 ARG FABRIC_VERSION=0.7.0
+# The version of hermes-agent that Hermes' adapter runs.
+ARG HERMES_VERSION=0.19.0
 
 # Fabric's OpenCode adapter, with the OpenCode packages that it pins. npm's default layout: the
 # adapter does not run from a nested one.
@@ -46,6 +48,22 @@ RUN uv venv /opt/fabric \
         "nemo-fabric-runtime==${FABRIC_VERSION}" \
         "nemo-fabric-adapters-claude[harness]==${FABRIC_VERSION}" \
         "nemo-fabric-adapters-codex[harness]==${FABRIC_VERSION}"
+# Hermes' adapter has no `harness` extra: it imports hermes-agent, which pins packaging==26.0,
+# where Codex's SDK needs 26.2 or later. So Hermes has a venv of its own, and its descriptor names
+# that venv's Python as the adapter's runner. The worker's settings name its folder too.
+ARG HERMES_VERSION
+RUN uv venv /opt/hermes \
+    && uv pip install --no-cache --python /opt/hermes/bin/python \
+        "nemo-fabric-adapters-hermes==${FABRIC_VERSION}" \
+        "hermes-agent==${HERMES_VERSION}" \
+    && mkdir -p /opt/hermes-adapter \
+    && /opt/hermes/bin/python - <<'PY'
+import json, sysconfig
+source = sysconfig.get_path("data") + "/share/nemo-fabric/adapters/hermes/hermes.fabric-adapter.json"
+descriptor = json.load(open(source))
+descriptor["runner"]["python"] = "/opt/hermes/bin/python"
+json.dump(descriptor, open("/opt/hermes-adapter/hermes.fabric-adapter.json", "w"))
+PY
 # The worker's settings name this folder in sandbox.task_discovery_paths:
 # /opt/opencode/node_modules/nemo-fabric-adapters-opencode
 COPY --from=opencode /opt/opencode /opt/opencode

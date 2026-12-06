@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from fabric_testing import CLAUDE, CODEX, OPENCODE, POLICY, code, settings, settings_file
+from fabric_testing import CLAUDE, CODEX, HERMES, OPENCODE, POLICY, code, settings, settings_file
 from nemo_fabric import Fabric, FabricConfig
 
 from m3_worker.fabric import FabricOpenShellRunner, check, fabric_config, write_descriptors
@@ -46,6 +46,27 @@ def test_the_tasks_effort_goes_over_the_workers_settings(tmp_path: Path) -> None
     chosen = config(tmp_path, CODEX, "openai", reasoning_effort="high")
     assert chosen.harness is not None
     assert chosen.harness.settings == {"sandbox": "danger-full-access", "reasoning_effort": "high"}
+
+
+def test_hermes_takes_the_effort_inside_its_reasoning_config(tmp_path: Path) -> None:
+    chosen = config(tmp_path, HERMES, "openrouter", reasoning_effort="high")
+    assert chosen.harness is not None
+    assert chosen.harness.settings == {"reasoning_config": {"effort": "high"}}
+    check(chosen)
+    model = chosen.models["default"]
+    assert (model.provider, model.base_url) == ("openrouter", "https://openrouter.ai/api/v1")
+
+
+def test_a_hermes_task_without_an_effort_leaves_the_adapter_its_default(tmp_path: Path) -> None:
+    plain = config(tmp_path, HERMES, "openrouter")
+    assert plain.harness is not None
+    assert plain.harness.settings == {}
+    check(plain)
+
+
+def test_an_effort_outside_hermes_s_values_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(TaskRefusedError, match=r"reasoning_config\.effort"):
+        check(config(tmp_path, HERMES, "openrouter", reasoning_effort="ultra"))
 
 
 def test_a_task_without_an_effort_keeps_the_workers_settings(tmp_path: Path) -> None:
@@ -90,10 +111,11 @@ def test_the_agent_starts_in_its_workspace_in_the_workers_sandbox(tmp_path: Path
 
 def test_a_harness_outside_the_settings_is_refused(tmp_path: Path) -> None:
     with pytest.raises(TaskRefusedError) as refused:
-        config(tmp_path, "nvidia.fabric.hermes", "openai")
+        config(tmp_path, "nvidia.fabric.openclaw", "openai")
     assert str(refused.value) == (
-        "harness.adapter_id=nvidia.fabric.hermes: this worker runs no such harness. "
-        "It runs: nvidia.fabric.claude, nvidia.fabric.codex, nvidia.fabric.opencode."
+        "harness.adapter_id=nvidia.fabric.openclaw: this worker runs no such harness. "
+        "It runs: nvidia.fabric.claude, nvidia.fabric.codex, nvidia.fabric.hermes, "
+        "nvidia.fabric.opencode."
     )
 
 

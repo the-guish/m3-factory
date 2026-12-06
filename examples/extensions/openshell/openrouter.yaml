@@ -1,4 +1,4 @@
-# The provider profile of an OpenRouter API key, for Codex and OpenCode. The sandbox holds a
+# The provider profile of an OpenRouter API key, for Codex, OpenCode and Hermes. The sandbox holds a
 # placeholder in OPENROUTER_API_KEY, and the gateway swaps it in the Bearer header of a request to
 # openrouter.ai alone.
 #
@@ -22,7 +22,9 @@ endpoints:
     access: read-write
     enforcement: enforce
 # The programs that call OpenRouter, as components/sandbox/Dockerfile installs them: Codex, as
-# Fabric's Codex adapter bundles it, and Bun, which runs Fabric's OpenCode adapter and OpenCode.
+# Fabric's Codex adapter bundles it, Bun, which runs Fabric's OpenCode adapter and OpenCode, and the
+# image's Python, which runs Hermes from its own venv (/opt/hermes/bin/python is a link to it).
 binaries:
   - /opt/fabric/lib/python3.12/site-packages/codex_cli_bin/bin/codex
   - /usr/local/bin/bun
+  - /usr/local/bin/python3.12

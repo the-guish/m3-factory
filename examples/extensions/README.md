@@ -18,7 +18,7 @@ effort, when it does not. The run ends with a report of the findings, in Markdow
 | `packs/sec-triage/flows/` | `sec_triage`: triage, pick_reviewer, review and report; and `queues.toml` |
 | `packs/sec-triage/ui/` | the screen "Security triage", which takes a pull request's link |
 | `packs/multi-review/` | several reviewers of a pull request in parallel, and their findings merged by majority vote; `review_with_report` then waits for a person to acknowledge the report, on an external queue; `ci_fix` has a code agent fix a pull request's CI until it passes; `full_cycle_code_review` takes a task to a pull request that a person calls ready, through CI, two reviews and their fixes: its [README](packs/multi-review/README.md) |
-| `agent.yaml`, `openshell/`, `make-sandbox.sh`, `chatgpt.sh` | the real agent: Claude Code, Codex and OpenCode in an OpenShell sandbox |
+| `agent.yaml`, `openshell/`, `make-sandbox.sh`, `chatgpt.sh` | the real agent: Claude Code, Codex, OpenCode and Hermes in an OpenShell sandbox |
 | `neorc/` | neorc's image for this host, and its manager's settings |
 | `test.env` | the fixed secrets of the tests |
 | `.env` | your tokens, which git ignores |
@@ -52,11 +52,11 @@ This folder runs alone, with one Compose file: build every image, then run them.
 
 ## A real agent
 
-`.env` holds two tokens, and a key for Codex and OpenCode when "+ Code Task" offers them:
+`.env` holds two tokens, and a key for Codex, OpenCode and Hermes when "+ Code Task" offers them:
 
     GITHUB_TOKEN=...              pushes to the repositories and opens pull requests
     CLAUDE_CODE_OAUTH_TOKEN=...   a Claude subscription, from `claude setup-token`
-    OPENROUTER_API_KEY=...        optional: an OpenRouter API key, for Codex and OpenCode
+    OPENROUTER_API_KEY=...        optional: an OpenRouter API key, for Codex, OpenCode and Hermes
     M3_CHATGPT_ACCESS_TOKEN=...   optional: Codex on your ChatGPT plan, which chatgpt.sh writes
 
     ./build.sh

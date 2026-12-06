@@ -92,3 +92,30 @@ label = "Gemini 4 Hydrogen"
 provider = "openrouter"
 model = "mistralai/mistral-large-4-0"
 label = "Mistral Large 4"
+
+# Hermes reaches its models through OpenRouter too. Its effort is the adapter's reasoning_config:
+# the worker turns the task's effort into it.
+[[agents]]
+harness = "nvidia.fabric.hermes"
+label = "Hermes"
+efforts = ["low", "medium", "high"]
+
+[[agents.models]]
+provider = "openrouter"
+model = "google/gemini-4-neon"
+label = "Gemini 4 Neon"
+
+[[agents.models]]
+provider = "openrouter"
+model = "google/gemini-4-hydrogen"
+label = "Gemini 4 Hydrogen"
+
+[[agents.models]]
+provider = "openrouter"
+model = "nvidia/nemotron-3-ultra-550b-a55b"
+label = "Nemotron 3 Ultra"
+
+[[agents.models]]
+provider = "openrouter"
+model = "nvidia/nemotron-3.5-lightning"
+label = "Nemotron 3.5 Lightning"

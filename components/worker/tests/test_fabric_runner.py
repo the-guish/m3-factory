@@ -17,6 +17,7 @@ from fabric_testing import (
     CLAUDE,
     CODEX,
     DONE,
+    HERMES,
     OPENCODE,
     Agent,
     GitHub,
@@ -167,7 +168,8 @@ async def test_the_agent_starts_in_its_workspace_after_the_two_executables(
 
 
 @pytest.mark.parametrize(
-    ("adapter_id", "provider"), [(CLAUDE, "anthropic"), (CODEX, "openai"), (OPENCODE, "openai")]
+    ("adapter_id", "provider"),
+    [(CLAUDE, "anthropic"), (CODEX, "openai"), (OPENCODE, "openai"), (HERMES, "openrouter")],
 )
 async def test_each_task_runs_on_the_harness_it_names(
     runner: FabricOpenShellRunner, sandbox: LocalSandbox, adapter_id: str, provider: str
@@ -570,8 +572,8 @@ async def test_a_review_without_executables_names_none(
             "It keeps: the-guish/fa1, the-guish/m3-factory.",
         ),
         (
-            {"harness": {"adapter_id": "nvidia.fabric.hermes"}},
-            "harness.adapter_id=nvidia.fabric.hermes: this worker runs no such harness.",
+            {"harness": {"adapter_id": "nvidia.fabric.openclaw"}},
+            "harness.adapter_id=nvidia.fabric.openclaw: this worker runs no such harness.",
         ),
         (
             {"harness": {"adapter_id": CLAUDE, "settings": {"reasoning_effort": "ultra"}}},
