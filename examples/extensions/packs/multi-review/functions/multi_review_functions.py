@@ -10,8 +10,19 @@ from __future__ import annotations
 import json
 from typing import Any
 
-MODELS = ("haiku", "sonnet", "opus", "fable")
-EFFORTS = ("low", "medium", "high", "xhigh", "max")
+CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+HERMES_EFFORTS = ("low", "medium", "high")
+MODELS = {
+    "haiku": CLAUDE_EFFORTS,
+    "sonnet": CLAUDE_EFFORTS,
+    "opus": CLAUDE_EFFORTS,
+    "fable": CLAUDE_EFFORTS,
+    "gemini-neon": HERMES_EFFORTS,
+    "gemini-hydrogen": HERMES_EFFORTS,
+    "nemotron-ultra": HERMES_EFFORTS,
+    "nemotron-lightning": HERMES_EFFORTS,
+}
+"""The reviewers' models, each with its efforts. The runner's table holds the same."""
 MOST = 10
 """The most reviewers of one run."""
 
@@ -35,14 +46,14 @@ def plan(reviewers: str, instructions: str) -> list[str]:
     said = str(instructions or "").strip()
     briefs = []
     for number, row in enumerate(rows, start=1):
-        if (
-            not isinstance(row, dict)
-            or row.get("model") not in MODELS
-            or row.get("effort") not in EFFORTS
-        ):
+        if not isinstance(row, dict) or row.get("model") not in MODELS:
             raise ValueError(
-                f"reviewers: row {number}: expected a model of {MODELS} and an effort of "
-                f"{EFFORTS}: {row!r}"
+                f"reviewers: row {number}: expected a model of {tuple(MODELS)}: {row!r}"
+            )
+        if row.get("effort") not in MODELS[row["model"]]:
+            raise ValueError(
+                f"reviewers: row {number}: {row['model']} takes an effort of "
+                f"{MODELS[row['model']]}: {row!r}"
             )
         brief = {
             "key": f"reviewer-{number}",

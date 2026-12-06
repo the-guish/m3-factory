@@ -156,6 +156,48 @@ async def test_each_reviewer_asks_its_own_model_at_its_effort_with_the_instructi
     assert '"reviewer": "reviewer-2"' in consolidation["prompt"]
 
 
+async def test_gemini_and_nemotron_reviewers_run_on_hermes_through_openrouter(
+    cluster: LocalCluster,
+) -> None:
+    asked: list[dict[str, Any]] = []
+
+    class Agent(Runner):
+        async def run(self, task: Task, deadline: datetime) -> Outcome:
+            inputs: Any = task.inputs
+            asked.append(inputs)
+            if "summary" in inputs["answer_schema"]["properties"]:
+                return Outcome(
+                    result={"response": {"summary": "ok", "findings": []}, "usage": None}
+                )
+            return Outcome(result={"response": {"findings": []}, "usage": None})
+
+    use_runner(Agent(), "stand-in-agent")
+
+    run = await cluster.run(
+        "multi_review",
+        review_of(("gemini-neon", "low"), ("nemotron-lightning", "high"), ("opus", "high")),
+        timeout=60,
+    )
+
+    assert run.status is RunStatus.SUCCEEDED, run.reason
+    reviewers = [
+        a for a in asked if a["kind"] == "review" and "findings" in a["answer_schema"]["required"]
+    ][:3]
+    by_model = {
+        a["model"]["model"]: (
+            a["harness"]["adapter_id"],
+            a["model"]["provider"],
+            a["harness"]["settings"]["reasoning_effort"],
+        )
+        for a in reviewers
+    }
+    assert by_model == {
+        "google/gemini-4-neon": ("nvidia.fabric.hermes", "openrouter", "low"),
+        "nvidia/nemotron-3.5-lightning": ("nvidia.fabric.hermes", "openrouter", "high"),
+        "claude-opus-5-5": ("nvidia.fabric.claude", "anthropic", "high"),
+    }
+
+
 async def test_a_reviewer_off_the_lists_fails_the_plan(cluster: LocalCluster) -> None:
     run = await cluster.run("multi_review", review_of(("gpt", "medium")), timeout=30)
 
@@ -178,12 +220,27 @@ def test_plan_keys_the_reviewers_by_row_with_the_instructions() -> None:
     [
         ([], "one row at least"),
         ([{"model": "haiku", "effort": "huge"}], "row 1"),
+        ([{"model": "nemotron-ultra", "effort": "xhigh"}], "nemotron-ultra takes an effort of"),
+        ([{"model": "gemini-neon", "effort": "max"}], "row 1"),
         ([{"model": "haiku", "effort": "low"}] * 11, "10 at most"),
     ],
 )
 def test_plan_refuses_rows_off_the_lists(rows: list[dict[str, str]], error: str) -> None:
     with pytest.raises(ValueError, match=error):
         plan(json.dumps(rows), "")
+
+
+@pytest.mark.parametrize(
+    "model", ["gemini-neon", "gemini-hydrogen", "nemotron-ultra", "nemotron-lightning"]
+)
+@pytest.mark.parametrize("effort", ["low", "medium", "high"])
+def test_plan_takes_the_gemini_and_nemotron_models_at_hermes_s_efforts(
+    model: str, effort: str
+) -> None:
+    [brief] = plan(json.dumps([{"model": model, "effort": effort}]), "")
+
+    assert json.loads(brief)["model"] == model
+    assert json.loads(brief)["effort"] == effort
 
 
 def test_a_tie_goes_to_the_more_severe() -> None:

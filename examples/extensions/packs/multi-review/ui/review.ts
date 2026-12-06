@@ -5,13 +5,19 @@
 import type { ConsoleError, ConsoleHost } from "m3-console";
 
 const FLOW = "review_with_report";
-const MODELS: Record<string, string> = {
-  haiku: "Claude Haiku 5.5",
-  sonnet: "Claude Sonnet 5.5",
-  opus: "Claude Opus 5.5",
-  fable: "Claude Fable 5.2",
+const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const HERMES_EFFORTS = ["low", "medium", "high"];
+// A model's label and its efforts. Hermes runs the Gemini and Nemotron models, through OpenRouter.
+const MODELS: Record<string, { label: string; efforts: string[] }> = {
+  haiku: { label: "Claude Haiku 5.5", efforts: CLAUDE_EFFORTS },
+  sonnet: { label: "Claude Sonnet 5.5", efforts: CLAUDE_EFFORTS },
+  opus: { label: "Claude Opus 5.5", efforts: CLAUDE_EFFORTS },
+  fable: { label: "Claude Fable 5.2", efforts: CLAUDE_EFFORTS },
+  "gemini-neon": { label: "Gemini 4 Neon", efforts: HERMES_EFFORTS },
+  "gemini-hydrogen": { label: "Gemini 4 Hydrogen", efforts: HERMES_EFFORTS },
+  "nemotron-ultra": { label: "Nemotron 3 Ultra", efforts: HERMES_EFFORTS },
+  "nemotron-lightning": { label: "Nemotron 3.5 Lightning", efforts: HERMES_EFFORTS },
 };
-const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const FIRST_ROWS = [
   { model: "haiku", effort: "medium" },
   { model: "sonnet", effort: "medium" },
@@ -52,6 +58,10 @@ function choice(name: string, values: Record<string, string>, value: string): HT
   return select;
 }
 
+function effortsOf(model: string): Record<string, string> {
+  return Object.fromEntries(MODELS[model].efforts.map((e) => [e, e]));
+}
+
 export function mount(root: HTMLElement, host: ConsoleHost): () => void {
   const link = el("input", {
     name: "pull_request",
@@ -85,14 +95,17 @@ export function mount(root: HTMLElement, host: ConsoleHost): () => void {
   };
   const addRow = (model: string, effort: string) => {
     const remove = el("button", { className: "btn ghost", type: "button" }, "Remove");
-    const row = el(
-      "tr",
-      {},
-      el("td"),
-      el("td", {}, choice("model", MODELS, model)),
-      el("td", {}, choice("effort", Object.fromEntries(EFFORTS.map((e) => [e, e])), effort)),
-      el("td", {}, remove),
-    );
+    const modelSelect = choice("model", Object.fromEntries(Object.entries(MODELS).map(([k, m]) => [k, m.label])), model);
+    const effortSelect = choice("effort", effortsOf(model), effort);
+    // The efforts are the model's own: a change of model keeps the effort when the new model takes
+    // it, and falls back to "medium" when it doesn't.
+    modelSelect.addEventListener("change", () => {
+      const kept = effortSelect.value;
+      const values = effortsOf(modelSelect.value);
+      effortSelect.replaceChildren(...Object.entries(values).map(([v, label]) => el("option", { value: v }, label)));
+      effortSelect.value = kept in values ? kept : "medium";
+    });
+    const row = el("tr", {}, el("td"), el("td", {}, modelSelect), el("td", {}, effortSelect), el("td", {}, remove));
     remove.addEventListener("click", () => {
       row.remove();
       renumber();

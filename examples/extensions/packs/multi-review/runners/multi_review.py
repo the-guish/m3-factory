@@ -19,7 +19,7 @@ import json
 import os
 from collections import Counter
 from datetime import datetime
-from typing import Annotated, Any, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
@@ -29,15 +29,36 @@ from m3_worker_neorc import the_runner
 AGENT = "MULTI_REVIEW_AGENT"
 """The variable that names the agent the runners ask: a runner the code worker offers."""
 
-HARNESS = "nvidia.fabric.claude"
-PROVIDER = "anthropic"
+CLAUDE = "nvidia.fabric.claude"
+HERMES = "nvidia.fabric.hermes"
+CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+HERMES_EFFORTS = ("low", "medium", "high")
+
+
+class Model(NamedTuple):
+    """A reviewer's model: the harness that runs it, its provider, its id and its efforts."""
+
+    harness: str
+    provider: str
+    id: str
+    efforts: tuple[str, ...]
+
+
 MODELS = {
-    "haiku": "claude-haiku-5-5",
-    "sonnet": "claude-sonnet-5-5",
-    "opus": "claude-opus-5-5",
-    "fable": "claude-fable-5-2",
+    "haiku": Model(CLAUDE, "anthropic", "claude-haiku-5-5", CLAUDE_EFFORTS),
+    "sonnet": Model(CLAUDE, "anthropic", "claude-sonnet-5-5", CLAUDE_EFFORTS),
+    "opus": Model(CLAUDE, "anthropic", "claude-opus-5-5", CLAUDE_EFFORTS),
+    "fable": Model(CLAUDE, "anthropic", "claude-fable-5-2", CLAUDE_EFFORTS),
+    # Hermes reaches these through OpenRouter. The flow's plan holds the same names and efforts.
+    "gemini-neon": Model(HERMES, "openrouter", "google/gemini-4-neon", HERMES_EFFORTS),
+    "gemini-hydrogen": Model(HERMES, "openrouter", "google/gemini-4-hydrogen", HERMES_EFFORTS),
+    "nemotron-ultra": Model(
+        HERMES, "openrouter", "nvidia/nemotron-3-ultra-550b-a55b", HERMES_EFFORTS
+    ),
+    "nemotron-lightning": Model(
+        HERMES, "openrouter", "nvidia/nemotron-3.5-lightning", HERMES_EFFORTS
+    ),
 }
-EFFORTS = ("low", "medium", "high", "xhigh", "max")
 SEVERITIES = ("blocker", "high", "medium", "low")
 """Most severe first: a tie in a vote goes to the one earlier here."""
 
@@ -209,8 +230,11 @@ class _Asks(Runner):
             "pull_request": _pull_request(task),
             "prompt": question,
             "answer_schema": self.answer.model_json_schema(),
-            "harness": {"adapter_id": HARNESS, "settings": {"reasoning_effort": effort}},
-            "model": {"provider": PROVIDER, "model": MODELS[model]},
+            "harness": {
+                "adapter_id": MODELS[model].harness,
+                "settings": {"reasoning_effort": effort},
+            },
+            "model": {"provider": MODELS[model].provider, "model": MODELS[model].id},
         }
         agent = await the_runner(os.environ.get(AGENT) or "fabric-openshell")
         outcome = await agent.run(Task(id=task.id, inputs=asked, deadline=task.deadline), deadline)
@@ -232,7 +256,7 @@ class MultiReview(_Asks):
         try:
             brief = _brief(task)
             key, model, effort = brief["key"], brief["model"], brief["effort"]
-            if model not in MODELS or effort not in EFFORTS:
+            if model not in MODELS or effort not in MODELS[model].efforts:
                 raise ValueError(f"{key}: no model {model!r} at effort {effort!r}")
         except (ValueError, KeyError) as error:
             return Outcome(error=f"the reviewer's brief: {error}")

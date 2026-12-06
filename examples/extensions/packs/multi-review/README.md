@@ -32,8 +32,12 @@ The rows start as:
 | opus | medium |
 
 - A row's model is one of `haiku`, `sonnet`, `opus` and `fable`: Claude Haiku 5.5, Sonnet 5.5,
-  Opus 5.5 and Fable 5.2.
-- A row's effort is one of `low`, `medium`, `high`, `xhigh` and `max`.
+  Opus 5.5 and Fable 5.2. Or it is one of `gemini-neon`, `gemini-hydrogen`, `nemotron-ultra` and
+  `nemotron-lightning`: Gemini 4 Neon, Gemini 4 Hydrogen, Nemotron 3 Ultra and Nemotron 3.5
+  Lightning. Hermes runs those four, through OpenRouter, so the worker needs `OPENROUTER_API_KEY`
+  (`examples/extensions/make-sandbox.sh`).
+- A Claude model's effort is one of `low`, `medium`, `high`, `xhigh` and `max`. A Gemini or
+  Nemotron model's effort is one of `low`, `medium` and `high`.
 - The run needs one row at least. The same model may appear twice, at the same effort or not.
 - Reviewers are named by their row: `reviewer-1` is the first row, `reviewer-2` the second.
 
