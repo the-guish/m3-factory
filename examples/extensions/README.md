@@ -19,6 +19,7 @@ effort, when it does not. The run ends with a report of the findings, in Markdow
 | `packs/sec-triage/ui/` | the screen "Security triage", which takes a pull request's link |
 | `packs/multi-review/` | several reviewers of a pull request in parallel, and their findings merged by majority vote; `review_with_report` then waits for a person to acknowledge the report, on an external queue; `ci_fix` has a code agent fix a pull request's CI until it passes; `full_cycle_code_review` takes a task to a pull request that a person calls ready, through CI, two reviews and their fixes: its [README](packs/multi-review/README.md) |
 | `agent.yaml`, `openshell/`, `make-sandbox.sh`, `chatgpt.sh` | the real agent: Claude Code, Codex and OpenCode in an OpenShell sandbox |
+| `datadog.yaml`, `openshell/sandbox-policy-telemetry.yaml` | the Datadog Agent: the traces and metrics of the code worker, Claude Code and Codex, and each container's metrics, go to Datadog |
 | `neorc/` | neorc's image for this host, and its manager's settings |
 | `test.env` | the fixed secrets of the tests |
 | `.env` | your tokens, which git ignores |
@@ -123,6 +124,39 @@ sandbox.
   token. Each new token of the gateway has a new placeholder, so the file is written again for
   each run.
 - Each task on the plan counts against its limits, whoever starts it.
+
+### Datadog
+
+`datadog.yaml` goes on top of the other files. It runs the Datadog Agent. The code worker,
+Claude Code and Codex send it their traces and metrics over OTLP.
+
+    docker compose -f compose.yaml -f agent.yaml -f datadog.yaml \
+        --env-file test.env --env-file .env up
+
+- `.env` holds `DD_API_KEY`. `DD_SITE` names the Datadog site, `datadoghq.com` by default.
+  `DD_ENV` names the environment, `local` by default.
+- Datadog shows the traces in APM, under the service `m3-code-worker`. A task's root span is
+  `m3.task`, and its child spans are the runner's steps, such as `m3.agent.run`.
+- The metrics are `m3.tasks`, `m3.task.duration`, `m3.tasks.running` and `m3.agent.tokens`.
+  `components/worker/src/m3_worker/telemetry.py` lists their tags.
+- Claude Code shows under the service `claude-code`, with its metrics `claude_code.*`. Codex shows
+  under `codex-app-server`, with its metrics `codex.*`. The spans of both join the task's trace,
+  under `m3.agent.run`.
+- Codex reads its telemetry from the `[otel]` table of its config file, as it starts. The worker
+  writes that table before each run of Codex. Codex on OpenRouter gets a new home at each run,
+  and sends nothing.
+- Codex sends its metrics only with `[analytics] enabled = true`, which the worker writes too.
+  That table also sends Codex's usage analytics to OpenAI.
+- No logs go to Datadog. The harnesses send no events, and the agent collects no container's
+  logs. Prompts, answers and tool details stay out.
+- Claude Code and Codex reach the agent at `host.openshell.internal:4318`, the agent's port on the
+  host's loopback. `openshell/sandbox-policy-telemetry.yaml` lets them alone reach it, in place of
+  `sandbox-policy.yaml`.
+- A sandbox keeps the policy it was made with. The worker makes a new sandbox at its first task,
+  so delete the worker's last sandbox after adding `datadog.yaml` (section "A real agent").
+- The agent reads the Docker socket for each container's CPU, memory and network.
+- The agent's status shows no traces sent for OTLP spans. Its trace-agent log, at the `debug`
+  level, shows each flush: "Flushed traces to the API".
 
 ## The builds
 
