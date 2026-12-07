@@ -7,9 +7,9 @@
 A row names an agent: a reviewer or the consolidator. It holds a harness, a model of the
 harness's, with its provider, and an effort of the harness's, as ``AGENTS`` lists them:
 ``{"harness": "nvidia.fabric.codex", "model_provider": "openrouter", "model":
-"openai/gpt-6.2-sol", "effort": "high"}``. A row without a harness is Claude Code's, with a
-model of ``MODELS``: ``{"model": "opus", "effort": "medium"}``, as the screen "Review with
-report" sends it. ``agent`` checks a row, and the briefs carry the agent that it names.
+"openai/gpt-6.2-sol", "effort": "high"}``. The screens send rows of this kind. A row without a
+harness is Claude Code's, with a model of ``MODELS``: ``{"model": "opus", "effort": "medium"}``.
+``agent`` checks a row, and the briefs carry the agent that it names.
 """
 
 from __future__ import annotations
@@ -29,8 +29,9 @@ AGENTS: dict[str, dict[str, Any]] = {
             ("anthropic", "claude-fable-5-2"),
         },
     },
-    # Codex, OpenCode and Hermes reach their models through OpenRouter, and Codex the provider
-    # openai's on a ChatGPT plan, as examples/extensions/catalog.toml lists them.
+    # Codex and Hermes reach their models through OpenRouter, and Codex the provider openai's on
+    # a ChatGPT plan, as examples/extensions/catalog.toml lists them. OpenCode is off the list:
+    # Fabric's adapter takes no effort.
     "nvidia.fabric.codex": {
         "efforts": ("low", "medium", "high"),
         "models": {
@@ -38,18 +39,6 @@ AGENTS: dict[str, dict[str, Any]] = {
             ("openrouter", "openai/gpt-6.1-terra"),
             ("openai", "gpt-5.6-luna"),
             ("openai", "gpt-5.6-terra"),
-        },
-    },
-    # OpenCode takes no effort: its rows hold an empty one, the harness's default.
-    "nvidia.fabric.opencode": {
-        "efforts": (),
-        "models": {
-            ("openrouter", "nvidia/nemotron-3-ultra-550b-a55b"),
-            ("openrouter", "nvidia/nemotron-3.5-super-vl"),
-            ("openrouter", "nvidia/nemotron-3.5-lightning"),
-            ("openrouter", "google/gemini-4-neon"),
-            ("openrouter", "google/gemini-4-hydrogen"),
-            ("openrouter", "mistralai/mistral-large-4-0"),
         },
     },
     # Hermes reaches Gemini and Nemotron through OpenRouter. The worker turns the effort into

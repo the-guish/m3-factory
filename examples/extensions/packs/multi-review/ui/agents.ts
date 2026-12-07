@@ -20,7 +20,8 @@ interface Harness {
 
 const CLAUDE = "nvidia.fabric.claude";
 
-// As multi_review_functions.AGENTS, with the labels of examples/extensions/catalog.toml.
+// As multi_review_functions.AGENTS, with the labels of examples/extensions/catalog.toml. OpenCode
+// is off the list: Fabric's adapter takes no effort.
 const HARNESSES: Harness[] = [
   {
     id: CLAUDE,
@@ -42,19 +43,6 @@ const HARNESSES: Harness[] = [
       { provider: "openrouter", model: "openai/gpt-6.1-terra", label: "GPT-6.1 Terra" },
       { provider: "openai", model: "gpt-5.6-luna", label: "GPT-5.6 Luna, on ChatGPT" },
       { provider: "openai", model: "gpt-5.6-terra", label: "GPT-5.6 Terra, on ChatGPT" },
-    ],
-  },
-  {
-    id: "nvidia.fabric.opencode",
-    label: "OpenCode",
-    efforts: [],
-    models: [
-      { provider: "openrouter", model: "nvidia/nemotron-3-ultra-550b-a55b", label: "Nemotron 3 Ultra" },
-      { provider: "openrouter", model: "nvidia/nemotron-3.5-super-vl", label: "Nemotron 3.5 Super VL" },
-      { provider: "openrouter", model: "nvidia/nemotron-3.5-lightning", label: "Nemotron 3.5 Lightning" },
-      { provider: "openrouter", model: "google/gemini-4-neon", label: "Gemini 4 Neon" },
-      { provider: "openrouter", model: "google/gemini-4-hydrogen", label: "Gemini 4 Hydrogen" },
-      { provider: "openrouter", model: "mistralai/mistral-large-4-0", label: "Mistral Large 4" },
     ],
   },
   {
@@ -100,6 +88,14 @@ export function agentLabel(agent: Agent): string {
   return `${model?.label ?? agent.model}${on}${agent.effort ? ` · ${agent.effort}` : ""}`;
 }
 
+/** A model as a report names it, by its harness and its model alone: "Gemini 4 Neon on Hermes".
+ * A model off the list, such as a short name of Claude's, stays as it is: "opus". */
+export function modelLabel(harnessId: string, model: string): string {
+  const harness = HARNESSES.find((h) => h.id === harnessId);
+  const label = harness?.models.find((m) => m.model === model)?.label ?? model;
+  return harness && harness.id !== CLAUDE ? `${label} on ${harness.label}` : label;
+}
+
 /** A list of agents in a few words, the same ones counted once: "Claude Sonnet 5.5 · high ×2,
  * Claude Opus 5.5 · high". */
 function agentsLabel(agents: Agent[]): string {
@@ -136,7 +132,7 @@ export function agentChoice(initial: Agent, onChange: () => void): AgentChoice {
       effort.value = h.efforts.includes(chosen.effort) ? chosen.effort : h.efforts.includes("high") ? "high" : h.efforts[0];
       effort.disabled = false;
     } else {
-      // OpenCode takes no effort: the harness keeps its own.
+      // A harness without efforts keeps its own.
       effort.replaceChildren(el("option", { value: "" }, "default"));
       effort.disabled = true;
     }

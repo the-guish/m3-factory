@@ -725,7 +725,7 @@ async def test_the_person_s_agents_implement_review_and_consolidate(
     cluster: LocalCluster, github: tuple[StandInGitHub, str]
 ) -> None:
     scripted = agents(github[0], quick=[], deep=[])
-    nemotron = row("nvidia.fabric.opencode", "openrouter", "nvidia/nemotron-3.5-lightning", "")
+    nemotron = row("nvidia.fabric.hermes", "openrouter", "nvidia/nemotron-3.5-lightning", "")
 
     await ended(
         cluster,
@@ -735,7 +735,7 @@ async def test_the_person_s_agents_implement_review_and_consolidate(
             "implementer_provider": "openrouter",
             "implementer_model": "openai/gpt-6.2-sol",
             "implementer_effort": "medium",
-            # Two quick reviewers, of two harnesses, and OpenCode at its own effort.
+            # Two quick reviewers, of two harnesses, and Hermes at its own effort.
             "quick_reviewers": json.dumps(
                 [row("nvidia.fabric.codex", "openai", "gpt-5.6-luna", "low"), nemotron]
             ),
@@ -758,7 +758,7 @@ async def test_the_person_s_agents_implement_review_and_consolidate(
         ("deep", "claude-fable-5-2", "xhigh"),
     ]
     assert scripted.consolidators == [
-        ("nvidia.fabric.opencode", "nvidia/nemotron-3.5-lightning", ""),
+        ("nvidia.fabric.hermes", "nvidia/nemotron-3.5-lightning", ""),
         ("nvidia.fabric.claude", "claude-sonnet-5-5", "max"),
     ]
 
@@ -1043,7 +1043,7 @@ async def test_a_wrong_triage_fails_the_run_with_the_reason(
             "the deep review's reviewers: row 2",
         ),
         (
-            {"deep_consolidator": json.dumps(row("nvidia.fabric.opencode", "x", "y", ""))},
+            {"deep_consolidator": json.dumps(row("nvidia.fabric.hermes", "x", "y", ""))},
             "the deep review's consolidator: .* has no such model",
         ),
     ],

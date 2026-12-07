@@ -20,22 +20,23 @@ The screen "Review with report" takes:
 | field | what |
 |---|---|
 | pull request | its link, such as `https://github.com/owner/name/pull/7` |
-| reviewers | rows of model and effort, which the person edits, deletes or adds to |
+| reviewers | rows of harness, model and effort, which the person edits, deletes or adds to |
 | instructions | optional text for every reviewer, empty by default |
 
 The rows start as:
 
-| model | effort |
-|---|---|
-| haiku | medium |
-| sonnet | medium |
-| opus | medium |
+| harness | model | effort |
+|---|---|---|
+| Claude Code | Claude Haiku 5.5 | medium |
+| Claude Code | Claude Sonnet 5.5 | medium |
+| Claude Code | Claude Opus 5.5 | medium |
 
-- A row's model is one of `haiku`, `sonnet`, `opus` and `fable`: Claude Haiku 5.5, Sonnet 5.5,
-  Opus 5.5 and Fable 5.2.
-- A row's effort is one of `low`, `medium`, `high`, `xhigh` and `max`.
+- A row's harness is Claude Code, Codex or Hermes. Its models and its efforts are the
+  harness's, as the table of harnesses below lists them.
+- Codex offers GPT. Hermes offers Gemini and Nemotron.
 - The run needs one row at least. The same model may appear twice, at the same effort or not.
 - Reviewers are named by their row: `reviewer-1` is the first row, `reviewer-2` the second.
+- The screen sends each row as JSON with its harness, as the full cycle's screen does.
 
 ## The flow, `multi_review`
 
@@ -70,12 +71,12 @@ harness, with a model and an effort of that harness:
 |---|---|---|
 | `nvidia.fabric.claude`, Claude Code | `anthropic`: `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2` | `low`, `medium`, `high`, `xhigh`, `max` |
 | `nvidia.fabric.codex`, Codex | `openrouter`: `openai/gpt-6.2-sol`, `openai/gpt-6.1-terra`; `openai`, on a ChatGPT plan: `gpt-5.6-luna`, `gpt-5.6-terra` | `low`, `medium`, `high` |
-| `nvidia.fabric.opencode`, OpenCode | `openrouter`: `nvidia/nemotron-3-ultra-550b-a55b`, `nvidia/nemotron-3.5-super-vl`, `nvidia/nemotron-3.5-lightning`, `google/gemini-4-neon`, `google/gemini-4-hydrogen`, `mistralai/mistral-large-4-0` | none: the effort is empty, the harness's default |
 | `nvidia.fabric.hermes`, Hermes | `openrouter`: `google/gemini-4-neon`, `google/gemini-4-hydrogen`, `google/gemini-4-carbon`, `nvidia/nemotron-3-ultra-550b-a55b`, `nvidia/nemotron-3.5-super-vl`, `nvidia/nemotron-3.5-lightning` | `low`, `medium`, `high` |
 
 `multi_review_functions.AGENTS` holds the list, and the screens' `ui/agents.ts` the same. A
 harness and a provider also need the code worker's settings: `examples/extensions/agent.yaml`
-runs Codex, OpenCode and Hermes with an OpenRouter key.
+runs Codex and Hermes with an OpenRouter key. OpenCode is off the list: Fabric's OpenCode
+adapter takes no effort.
 
 ### A reviewer
 
