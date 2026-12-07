@@ -350,12 +350,13 @@ flowchart TD
 4. **review_gate** names the case of the switch `reviewers`: `stuck` when the agent committed
    no fix for a review's findings, `review` otherwise.
 5. **reviewers**, on `review`, is CI and the quick review of what the agent did:
+   - **ci_agent** is the implementer, as one row of JSON, which `ci_fix` takes as its `agent`.
    - **ci** is `ci_fix`, as it is: it waits for CI on the pull request's head, and has the
-     agent fix what fails, five times at most.
+     implementer fix what fails, at the implementer's effort, five times at most.
    - **review** is `multi_review`, as it is, with the quick reviewers and consolidator, the run's
      `quick_reviewers` and `quick_consolidator`: 2 Sonnet and 1 Opus at `high` by default. The
-     reviewers run in parallel, then the consolidation. **review_deadline** gives it its time limit, from
-     when CI passed. It puts the review after CI.
+     reviewers run in parallel, then the consolidation. **review_deadline** gives it its time
+     limit, from when CI passed. It puts the review after CI.
 6. **outcome** is the round: the agent's work, then `clean`, `found` or `stuck`, with the
    review. `found` is a review with a 3/3 finding, and sends the quick loop around. A stuck
    round holds the review whose findings got no fix.
@@ -577,9 +578,9 @@ The flow is built on these choices. Each line holds what the flow does, then the
 4. **The inputs.** `task`, `branch`, `repository`, and the agents: the implementer, as four
    strings, since `m3_tasks:code_task` takes its harness, provider, model and effort apart; and
    each review's reviewers and consolidator, as JSON, as `multi_review` takes them. The screen
-   offers Claude Code on Opus 5.5 at `high` as the implementer by default. `ci_fix` keeps Claude
-   Code on Opus 5.5 at `high`, fixed in the flows. Other way: `ci_fix` on the implementer too,
-   which its runner's `agent` would need to take a model.
+   offers Claude Code on Opus 5.5 at `high` as the implementer by default. `ci_fix` runs on the
+   implementer too: its `agent` takes a row of harness, provider and model. Other way: `ci_fix`
+   on an agent of its own, by name.
 5. **The agent's branch.** `m3/<branch>`, such as `m3/feature/health-check`, so one person's
    branch has one pull request of the flow at a time. Other way: a name per run, such as
    `m3/<branch>-<run>`, and a pull request per run.

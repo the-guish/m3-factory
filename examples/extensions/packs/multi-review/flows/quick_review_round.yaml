@@ -2,7 +2,7 @@
 # review read the result. Every piece of the agent's work in full_cycle_code_review runs here,
 # first in its round, so a review always follows it.
 name: quick_review_round
-version: 3.0.0
+version: 3.1.0
 
 inputs:
   task: string
@@ -130,16 +130,24 @@ steps:
       cases:
         review:
           steps:
+            # The implementer, as ci_fix takes a row of harness, provider and model.
+            ci_agent:
+              queue: m3-functions
+              handler: multi_review_full_cycle:ci_agent
+              params:
+                harness: inputs.implementer_harness
+                provider: inputs.implementer_provider
+                model: inputs.implementer_model
+
             # The sub-flow ci_fix, of this pack, as it is. It waits for CI on the pull request's
-            # head, and has the agent fix what fails. So each piece of work gets its CI: the
-            # implementation, a review's fix, and the person's rework.
+            # head, and has the implementer fix what fails. So each piece of work gets its CI:
+            # the implementation, a review's fix, and the person's rework.
             ci:
               flow: ci_fix
               params:
                 pull_request: tasks.pull_request
-              fixed_params:
-                agent: claude
-                effort: high
+                agent: tasks.ci_agent
+                effort: inputs.implementer_effort
 
             # The review's time limit, MULTI_REVIEW_REVIEW_MINUTES from when CI passed. The
             # review reads it, and so runs after CI: a step follows another by reading its

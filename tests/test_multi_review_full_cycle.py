@@ -50,6 +50,7 @@ COMMENT = 65_536
 
 sys.path.insert(0, str(PACK / "functions"))
 sys.path.insert(0, str(CODE_WORKER / "runners"))
+import multi_review_ci  # noqa: E402
 import multi_review_full_cycle as full_cycle  # noqa: E402
 import stand_in_agent  # noqa: E402
 from packs_testing import code_location, forget_modules  # noqa: E402
@@ -1153,6 +1154,36 @@ def test_the_agent_s_work_is_one_code_task_first_in_the_innermost_round() -> Non
     # No other flow of the cycle runs a code task: the implementation and each fix are this one.
     for name in ("full_cycle_code_review", "full_cycle_code_review_round", "deep_review_round"):
         assert "m3-code" not in (PACK / "flows" / f"{name}.yaml").read_text()
+
+
+def test_ci_fix_runs_on_the_implementer() -> None:
+    quick = load_flow_file(PACK / "flows" / "quick_review_round.yaml")
+    (reviewers,) = (step for step in quick.steps if step.name == "reviewers")
+    case = reviewers.case("review")  # type: ignore[union-attr]
+    assert case is not None
+    steps = {step.name: step for step in case.steps}
+
+    ci_agent, ci = steps["ci_agent"], steps["ci"]
+    assert {k: str(v) for k, v in ci_agent.params.items()} == {  # type: ignore[union-attr]
+        "harness": "inputs.implementer_harness",
+        "provider": "inputs.implementer_provider",
+        "model": "inputs.implementer_model",
+    }
+    assert {k: str(v) for k, v in ci.params.items()} == {  # type: ignore[union-attr]
+        "pull_request": "tasks.pull_request",
+        "agent": "tasks.ci_agent",
+        "effort": "inputs.implementer_effort",
+    }
+    assert not ci.fixed_params  # type: ignore[union-attr]
+    # ci_fix's plan takes the implementer as it is.
+    row = full_cycle.ci_agent("nvidia.fabric.codex", "openai", "gpt-5.6-luna")
+    plan = multi_review_ci.plan(PULL_REQUEST, row, "low")
+    assert plan["agent"] == {
+        "harness": "nvidia.fabric.codex",
+        "model_provider": "openai",
+        "model": "gpt-5.6-luna",
+    }
+    assert plan["effort"] == "low"
 
 
 def test_the_pack_brings_the_queue_of_the_triage() -> None:

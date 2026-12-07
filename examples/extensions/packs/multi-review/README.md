@@ -188,8 +188,8 @@ CI on the fix. It loops until CI passes.
 | input | what |
 |---|---|
 | `pull_request` | its link, such as `https://github.com/owner/name/pull/7` |
-| `agent` | `claude`, Claude Code on Opus 5.5; or `codex`, Codex on GPT-6.2 Sol, through OpenRouter |
-| `effort` | `low`, `medium`, `high`, `xhigh` or `max` for `claude`; `low`, `medium` or `high` for `codex` |
+| `agent` | `claude`, Claude Code on Opus 5.5; or `codex`, Codex on GPT-6.2 Sol, through OpenRouter. Or a row of harness, provider and model, as JSON, as `multi_review`'s rows name them: `full_cycle_code_review` passes its implementer so |
+| `effort` | `low`, `medium`, `high`, `xhigh` or `max` for `claude`; `low`, `medium` or `high` for `codex`; for a row, one of its harness's, or empty for the harness's default |
 
 The run has no deadline. A round waits as long as CI runs, and each fix's agent works for
 `MULTI_REVIEW_CI_FIX_MINUTES`, 60 by default.
@@ -365,9 +365,9 @@ quick_review_round:            the agent's work (switch) ──► ci (ci_fix) �
   the run, with the reason. Opened in neorc's own UI, the task offers a text field for its
   result.
 - **The agent** is the person's implementer, Claude Code on Opus 5.5 at `high` by default. Its
-  work is one code task, on the code worker's default runner. The fix of `ci_fix` runs on
-  Claude Code on Opus 5.5 at `high`, whatever the implementer, on the agent of
-  `MULTI_REVIEW_AGENT`. `prepare` checks every agent of the run, so a wrong one fails the run
+  work is one code task, on the code worker's default runner. The fix of `ci_fix` runs on the
+  implementer too, on the agent of `MULTI_REVIEW_AGENT`: `ci_agent` hands `ci_fix` the
+  implementer as a row. `prepare` checks every agent of the run, so a wrong one fails the run
   before any agent works.
   The stand-in agent answers no code task, so the flow takes the real agent, as `ci_fix` does.
 - **The token** is the functions worker's, as for `ci_fix`. The flow also creates the person's

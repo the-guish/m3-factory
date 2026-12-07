@@ -13,8 +13,8 @@ flow that runs them:
 - deep_review_round, one round of the deep loop: ``settled``, ``gate``, ``pull_request_of``,
   ``review_deadline`` and ``deep_outcome``.
 - quick_review_round, one round of the quick loop: ``work``, ``work_kind``, ``base``,
-  ``prompt``, ``deadline``, ``pull_request``, ``review_gate``, ``review_deadline`` and
-  ``outcome``.
+  ``prompt``, ``deadline``, ``pull_request``, ``review_gate``, ``ci_agent``,
+  ``review_deadline`` and ``outcome``.
 
 A finding that every reviewer of a review found is **unanimous**, 3/3 with three reviewers. A
 finding that fewer found is **unsettled**. A fix takes the unanimous ones alone.
@@ -62,8 +62,8 @@ WORK_PREFIX = "m3/"
 """Where the agent's branch is: the code worker pushes to a branch under ``m3/`` alone."""
 
 AGENT, EFFORT = "claude", "high"
-"""The agent of ci_fix and its effort, as ``multi_review_ci.AGENTS`` names them. The flows hold
-the same for ci_fix. The agent of the code tasks is the person's implementer."""
+"""An agent of ci_fix and its effort, as ``multi_review_ci.AGENTS`` names them, which ``record``
+reads the pull request's link with. The fixes of ci_fix run on the person's implementer."""
 
 MAX_ROUNDS = 20
 """The rounds of the person's loop at most: the ``max_cycles`` of full_cycle_code_review."""
@@ -751,6 +751,12 @@ async def pull_request(repository: str, work_branch: str, done: dict[str, Any] |
             if time.monotonic() > ends:
                 raise RuntimeError(f"the pull request of {work_branch} does not hold {head}")
             await asyncio.sleep(poll)
+
+
+def ci_agent(harness: str, provider: str, model: str) -> str:
+    """The implementer, as ci_fix's ``agent`` takes a row: one string of JSON. ``prepare``
+    checked it."""
+    return json.dumps({"harness": harness, "model_provider": provider, "model": model})
 
 
 def review_gate(work: str, done: dict[str, Any] | None) -> str:
