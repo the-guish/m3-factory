@@ -1,7 +1,7 @@
 # One round of the deep loop of full_cycle_code_review_round: the agent works and the quick
 # review runs, in the quick loop, then the deep review reads the result.
 name: deep_review_round
-version: 3.0.0
+version: 3.1.0
 
 inputs:
   task: string
@@ -32,9 +32,9 @@ steps:
       max_cycles: 5
       exit_condition: quick_settled
     steps:
-      # One round: the agent works, then CI and the quick review. past. hands it the rounds
-      # before it: its agent starts with the fix of what every reviewer of the quick review
-      # before found. So a fix of the deep review goes through CI and the quick review before
+      # One round: the agent works, then CI, the quick review and its verifier. past. hands it
+      # the rounds before it: its agent starts with the fix of the findings to fix of the
+      # quick review before. So a fix of the deep review goes through CI and the quick review before
       # the deep review runs again.
       quick_round:
         flow: quick_review_round
@@ -64,8 +64,8 @@ steps:
           # The loop's max_cycles.
           most: 5
 
-  # clean or stuck, the case of the switch: clean when the last quick review found nothing of
-  # every reviewer.
+  # clean or stuck, the case of the switch: clean when the last quick review left no finding
+  # to fix.
   quick_gate:
     queue: m3-functions
     handler: multi_review_full_cycle:gate
@@ -105,7 +105,45 @@ steps:
                 consolidator: inputs.deep_consolidator
                 instructions: inputs.instructions
                 deadline: tasks.review_deadline
-          output: flows.review
+
+            # The verifier, as quick_review_round's: the implementer checks the deep review's
+            # medium, high and blocker findings, whatever their votes, in a session of its own.
+            verify_brief:
+              queue: m3-functions
+              handler: multi_review_full_cycle:verify_brief
+              params:
+                review: flows.review
+                instructions: inputs.instructions
+                harness: inputs.implementer_harness
+                provider: inputs.implementer_provider
+                model: inputs.implementer_model
+                effort: inputs.implementer_effort
+
+            verify_deadline:
+              queue: m3-functions
+              handler: multi_review_full_cycle:review_deadline
+              params:
+                after: flows.review
+
+            verify:
+              queue: m3-code
+              handler: m3_tasks:review_task
+              params:
+                run_id: neorc.flow_run_id
+                pull_request: tasks.pull_request
+                deadline: tasks.verify_deadline
+                prompt: tasks.verify_brief
+              fixed_params:
+                runner: multi-review-verify
+
+            # The review with the verifier's checks.
+            verified:
+              queue: m3-functions
+              handler: multi_review_full_cycle:verified
+              params:
+                review: flows.review
+                verification: tasks.verify
+          output: tasks.verified
         stuck:
           steps: {}
           output: null

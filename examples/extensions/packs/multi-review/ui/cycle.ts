@@ -74,7 +74,7 @@ export function mount(root: HTMLElement, host: ConsoleHost): () => void {
       "ol",
       { className: "mr-steps muted" },
       el("li", {}, "The implementer implements the task on its own branch, m3/<branch>, and opens a draft pull request into your branch."),
-      el("li", {}, "CI is fixed until it passes, then the quick review runs. The implementer fixes what every reviewer found, and the loop goes round."),
+      el("li", {}, "CI is fixed until it passes, then the quick review runs. A verifier on the implementer's model checks its medium, high and blocker findings. The implementer fixes what every reviewer found, unless the verifier refuted it, and what the verifier confirmed, and the loop goes round."),
       el("li", {}, "The deep review follows, with its own fixes through the quick loop."),
       el("li", {}, "The rest comes to My Queue: you decide Fix, Ignore or Defer on each finding, then Ready or Rework."),
     ),

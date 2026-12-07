@@ -3,11 +3,11 @@ cluster.
 
 The flow takes a task to a pull request that a person calls ready, in three nested loops. Every
 round of the innermost one starts with the code agent's work on m3/<branch>: the implementation,
-the fix of what every reviewer of a review found, or a person's rework. ci_fix and the multi
-reviews follow it, and a person triages the rest. A stand-in for GitHub's API, in this process,
+the fix of a review's findings to fix, or a person's rework. ci_fix, the multi reviews and their
+verifier follow it, and a person triages the rest. A stand-in for GitHub's API, in this process,
 holds the branches, the pull request, its checks and its comments. One scripted agent stands in
-for every agent: the implementer, the reviewers, the consolidation and the fixes. The test
-answers the triage as a person would.
+for every agent: the implementer, the reviewers, the consolidation, the verifier and the fixes.
+The test answers the triage as a person would.
 """
 
 from __future__ import annotations
@@ -182,21 +182,30 @@ def github() -> Iterator[tuple[StandInGitHub, str]]:
     server.shutdown()
 
 
-Found = list[tuple[str, int]]
-"""What one multi review finds: each finding's title, and how many of its reviewers find it."""
+Found = list[tuple[str, int] | tuple[str, int, str]]
+"""What one multi review finds: each finding's title, how many of its reviewers find it, and the
+severity that each of them gives it, high by default."""
 
 
 class Agents(Runner):
-    """Every agent of the flow: the implementer, the reviewers, the consolidation, the fixes.
+    """Every agent of the flow: the implementer, the reviewers, the consolidation, the verifier
+    and the fixes.
 
     ``quick`` and ``deep`` say what each review of the tier finds, in order; a review past the
-    list finds nothing. A code task whose kind is in ``silent`` commits nothing.
+    list finds nothing. ``checks`` is the verifier's verdict on a finding, by its title: unsure
+    by default. A code task whose kind is in ``silent`` commits nothing.
     """
 
     def __init__(self, github: StandInGitHub, quick: list[Found], deep: list[Found]) -> None:
         self.github = github
         self.found = {"quick": list(quick), "deep": list(deep)}
         self.silent: set[str] = set()
+        self.checks: dict[str, str] = {}
+        self.verified: list[list[str]] = []
+        """The titles of each verification's findings."""
+        self.verifiers: list[tuple[str, str, str]] = []
+        """Each verifier's harness, model and effort."""
+        self.verify_questions: list[str] = []
         self.did: list[str] = []
         """What ran, in order: implement, quick, deep, fix, rework."""
         self.code: list[dict[str, Any]] = []
@@ -218,6 +227,8 @@ class Agents(Runner):
             self.deadlines.append(deadline)
             return self._code(inputs)
         properties = set(inputs["answer_schema"]["properties"])
+        if properties == {"checks"}:
+            return self._verify(inputs)
         if properties == {"findings"}:
             reviews = stand_in_agent._reviews_in(inputs["prompt"])
             self._slot = 0
@@ -227,11 +238,24 @@ class Agents(Runner):
             )
         return self._review(inputs)
 
+    def _verify(self, inputs: dict[str, Any]) -> Outcome:
+        findings = stand_in_agent._reviews_in(inputs["prompt"])
+        self.verified.append([f["title"] for f in findings])
+        self.verifiers.append(_agent_of(inputs))
+        self.verify_questions.append(inputs["prompt"])
+        checks: list[JsonValue] = []
+        for f in findings:
+            verdict = self.checks.get(f["title"], "unsure")
+            checks.append(
+                {"key": f["key"], "verdict": verdict, "reason": f"{f['title']}: {verdict}."}
+            )
+        return Outcome(result={"response": {"checks": checks}, "usage": None})
+
     def _code(self, inputs: dict[str, Any]) -> Outcome:
         prompt = str(inputs["prompt"])
         kind = (
             "fix"
-            if prompt.startswith("Every reviewer of a review found")
+            if prompt.startswith("A review found the problems below")
             else "rework"
             if prompt.startswith("A person read the reviews")
             else "implement"
@@ -267,15 +291,15 @@ class Agents(Runner):
         self.reviewers.append((self._tier, model, effort))
         findings: list[JsonValue] = [
             {
-                "severity": "high",
-                "title": title,
+                "severity": (*found, "high")[2],
+                "title": found[0],
                 "file": "app/health.py",
                 "line": 10 + number,
-                "detail": f"{title}: what is wrong, and why it matters.",
-                "fix": f"The fix of {title}.",
+                "detail": f"{found[0]}: what is wrong, and why it matters.",
+                "fix": f"The fix of {found[0]}.",
             }
-            for number, (title, by) in enumerate(self._found)
-            if by > self._slot
+            for number, found in enumerate(self._found)
+            if found[1] > self._slot
         ]
         self._slot += 1
         return Outcome(result={"response": {"summary": "A scripted review.", "findings": findings}})
@@ -505,7 +529,7 @@ async def test_a_task_goes_through_ci_both_reviews_and_a_person_to_ready(
     assert first["findings"][0]["where"] == "app/health.py:10"
     assert first["counts"] == {"deep_reviews": 2, "quick_reviews": 3, "fixes": 2}
     assert first["summary"] == (
-        "The reviews are clean: no finding of every reviewer is left. 2 findings left to decide. "
+        "The reviews are clean: no finding to fix is left. 2 findings left to decide. "
         "3 quick reviews and 2 deep reviews ran, with 2 fixes."
     )
 
@@ -573,7 +597,7 @@ async def test_a_task_goes_through_ci_both_reviews_and_a_person_to_ready(
         f"## Full cycle code review of {PULL_REQUEST}\n\nA person called it ready after 2 rounds."
     )
     assert "| 1 | 2 | 3 | 2 | clean | rework |" in report
-    assert "| Magic number | 1/3 | ignore | It is a protocol constant. |" in report
+    assert "| Magic number | 1/3 | unsure | ignore | It is a protocol constant. |" in report
     assert (
         "### Deferred\n\n- Probe is not documented (`app/health.py:10`): After the docs" in report
     )
@@ -582,6 +606,119 @@ async def test_a_task_goes_through_ci_both_reviews_and_a_person_to_ready(
     limits = [deadline - started for deadline in scripted.deadlines]
     for limit, minutes in zip(limits, (120, 60, 60, 120), strict=True):
         assert timedelta(minutes=minutes - 1) < limit < timedelta(minutes=minutes + 1)
+
+
+async def test_the_verifier_sends_confirmed_findings_to_the_fix_and_refuted_ones_to_the_person(
+    cluster: LocalCluster, github: tuple[StandInGitHub, str]
+) -> None:
+    deep: Found = [
+        ("Unbounded retry", 3),  # refuted: to the person, though every reviewer found it
+        ("No timeout on the probe", 1),  # confirmed: to the fix, though one reviewer found it
+        ("Magic number", 2, "medium"),  # unsure, and unsettled: to the person
+        ("Typo in a comment", 3, "low"),  # low: not verified, and unanimous: to the fix
+    ]
+    scripted = agents(
+        github[0],
+        quick=[],
+        # The second deep review still finds what the fix left: the refuted and the unsure one.
+        deep=[deep, [deep[0], deep[2]]],
+    )
+    scripted.checks = {"Unbounded retry": "refuted", "No timeout on the probe": "confirmed"}
+
+    output, (brief,) = await ended(
+        cluster,
+        ([("fix", "Retry three times at most."), ("ignore", "A protocol constant.")], "ready"),
+    )
+
+    assert scripted.did == ["implement", "quick", "deep", "fix", "quick", "deep"]
+    # The verifier runs after every review that has a finding to check, on the implementer, and
+    # reads the medium findings and the more severe ones alone, whatever their votes.
+    assert scripted.verified == [
+        ["Unbounded retry", "No timeout on the probe", "Magic number"],
+        ["Unbounded retry", "Magic number"],
+    ]
+    assert set(scripted.verifiers) == {("nvidia.fabric.claude", "claude-opus-5-5", "high")}
+    assert f"The pull request implements this task:\n\n{TASK}" in scripted.verify_questions[0]
+
+    # The fix holds the confirmed finding and the low unanimous one, and the verifier's reason.
+    fix = scripted.code[1]["prompt"]
+    assert fix.startswith("A review found the problems below")
+    assert "No timeout on the probe" in fix
+    assert '"reason": "No timeout on the probe: confirmed."' in fix
+    assert "Typo in a comment" in fix
+    assert "Unbounded retry" not in fix
+    assert "Magic number" not in fix
+
+    # The person gets the refuted and the unsure finding, each with its verdict and reason.
+    assert brief["state"] == "clean"
+    assert [(f["title"], f["found"], f["check"]) for f in brief["findings"]] == [
+        ("Unbounded retry", "3/3", {"verdict": "refuted", "reason": "Unbounded retry: refuted."}),
+        ("Magic number", "2/3", {"verdict": "unsure", "reason": "Magic number: unsure."}),
+    ]
+    findings = output["rounds"][0]["findings"]
+    assert [(f["title"], f["check"], f["decision"]) for f in findings] == [
+        ("Unbounded retry", "refuted", "fix"),
+        ("Magic number", "unsure", "ignore"),
+    ]
+    assert (
+        "| Unbounded retry | 3/3 | refuted | fix | Retry three times at most. |"
+        in (output["report"])
+    )
+
+
+async def test_a_refuted_finding_of_a_quick_review_reaches_the_triage(
+    cluster: LocalCluster, github: tuple[StandInGitHub, str]
+) -> None:
+    # The quick review's one finding, of all three, is refuted: nothing is to fix, the quick
+    # loop ends clean, and the deep review, which finds nothing, is the one triaged.
+    scripted = agents(github[0], quick=[[("Unbounded retry", 3)]], deep=[])
+    scripted.checks = {"Unbounded retry": "refuted"}
+
+    output, (brief,) = await ended(cluster, ([("fix", "It is unbounded.")], "ready"))
+
+    assert scripted.did == ["implement", "quick", "deep"]
+    assert [(f["key"], f["title"], f["found"], f["tier"]) for f in brief["findings"]] == [
+        ("E1", "Unbounded retry", "3/3", "quick")
+    ]
+    assert brief["findings"][0]["check"]["verdict"] == "refuted"
+    assert brief["summary"].startswith(
+        "The reviews are clean: no finding to fix is left. 1 finding left to decide."
+    )
+    assert "| Unbounded retry | 3/3 | refuted | fix | It is unbounded. |" in output["report"]
+
+
+async def test_a_refuted_finding_beside_one_to_fix_reaches_the_triage_after_the_fix(
+    cluster: LocalCluster, github: tuple[StandInGitHub, str]
+) -> None:
+    # The first deep review refutes G1 and sends G2 to the fix. The next reviews, which read
+    # the fix, find nothing: the triage still shows G1, once.
+    scripted = agents(
+        github[0], quick=[], deep=[[("Unbounded retry", 3), ("No timeout on the probe", 3)]]
+    )
+    scripted.checks = {"Unbounded retry": "refuted"}
+
+    _, (brief,) = await ended(cluster, ([("ignore", "The caller bounds it.")], "ready"))
+
+    assert scripted.did == ["implement", "quick", "deep", "fix", "quick", "deep"]
+    assert "Unbounded retry" not in scripted.code[1]["prompt"]
+    assert [(f["key"], f["title"], f["tier"]) for f in brief["findings"]] == [
+        ("E1", "Unbounded retry", "deep")
+    ]
+
+
+async def test_a_review_with_low_findings_alone_asks_no_verifier(
+    cluster: LocalCluster, github: tuple[StandInGitHub, str]
+) -> None:
+    scripted = agents(github[0], quick=[], deep=[[("Typo in a comment", 1, "low")]])
+
+    output, (brief,) = await ended(cluster, ([("ignore", "")], "ready"))
+
+    # The verify task runs, and asks no agent: the brief holds no finding to check.
+    assert scripted.verified == []
+    assert [(f["title"], f["found"], f["check"]) for f in brief["findings"]] == [
+        ("Typo in a comment", "1/3", None)
+    ]
+    assert "| Typo in a comment | 1/3 | not verified | ignore |  |" in output["report"]
 
 
 async def test_the_person_s_agents_implement_review_and_consolidate(
@@ -646,8 +783,8 @@ async def test_a_quick_loop_at_its_last_round_goes_to_the_person(
     assert [(f["title"], f["found"]) for f in stuck["findings"]] == [("Unbounded retry", "3/3")]
     assert stuck["counts"] == {"deep_reviews": 0, "quick_reviews": 5, "fixes": 4}
     assert stuck["summary"] == (
-        "The quick review is stuck: its last round still found 1 finding of every reviewer. "
-        "Decide on each. 5 quick reviews and 0 deep reviews ran, with 4 fixes."
+        "The quick review is stuck: its last round still found 1 finding to fix. Decide on "
+        "each. 5 quick reviews and 0 deep reviews ran, with 4 fixes."
     )
     # Rework with nothing marked Fix reviews again as the branch stands: no agent.
     assert scripted.did[10:] == ["quick", "deep"]
@@ -655,7 +792,7 @@ async def test_a_quick_loop_at_its_last_round_goes_to_the_person(
     assert clean["state"] == "clean"
     assert clean["findings"] == []
     assert clean["summary"].startswith(
-        "The reviews are clean: no finding of every reviewer is left. No finding is left."
+        "The reviews are clean: no finding to fix is left. No finding is left."
     )
     assert [r["verdict"] for r in output["rounds"]] == ["rework", "ready"]
     assert output["rounds"][0]["marked"] == []
@@ -681,8 +818,7 @@ async def test_a_deep_loop_at_its_last_round_goes_to_the_person(
         ("Magic number", "1/3"),
     ]
     assert brief["summary"].startswith(
-        "The deep review is stuck: its last round still found 1 finding of every reviewer. "
-        "Decide on each."
+        "The deep review is stuck: its last round still found 1 finding to fix. Decide on each."
     )
     # Ready ends the run as it stands: a finding still marked Fix is listed as not done.
     assert [f["title"] for f in output["not_done"]] == ["Magic number"]
@@ -703,7 +839,7 @@ async def test_a_fix_without_a_commit_is_stuck_at_once(
     assert [(f["title"], f["found"]) for f in brief["findings"]] == [("Unbounded retry", "3/3")]
     assert brief["counts"] == {"deep_reviews": 0, "quick_reviews": 1, "fixes": 0}
     assert brief["summary"].startswith(
-        "The quick review is stuck: the agent committed no fix for its 1 finding of every reviewer."
+        "The quick review is stuck: the agent committed no fix of its 1 finding to fix."
     )
 
 
@@ -725,7 +861,7 @@ async def test_a_fix_of_the_deep_review_without_a_commit_is_stuck_at_once(
     ]
     assert brief["counts"] == {"deep_reviews": 1, "quick_reviews": 1, "fixes": 0}
     assert brief["summary"].startswith(
-        "The deep review is stuck: the agent committed no fix for its 1 finding of every reviewer."
+        "The deep review is stuck: the agent committed no fix of its 1 finding to fix."
     )
     assert [d["state"] for d in output["rounds"][0]["deep_rounds"]] == ["found", "stuck"]
 
@@ -965,12 +1101,16 @@ REVIEW: dict[str, Any] = {
 }
 
 
-def test_a_finding_of_every_reviewer_is_unanimous_and_the_others_are_unsettled() -> None:
-    agreed = full_cycle.agreed(REVIEW)
+def test_a_unanimous_finding_is_to_fix_and_the_others_are_left_without_a_verdict() -> None:
+    # The verifier checked G1, a blocker, and was unsure. G2 is low: it has no verdict.
+    checks = [{"key": "G1", "verdict": "unsure", "reason": "It turns on the load."}]
+    agreed = full_cycle.agreed({**REVIEW, "checks": checks})
 
-    (unanimous,), (unsettled,) = agreed["unanimous"], agreed["unsettled"]
+    (unanimous,), (unsettled,) = agreed["to_fix"], agreed["left"]
     assert (unanimous["key"], unanimous["found"]) == ("G1", "3/3")
     assert (unsettled["key"], unsettled["found"]) == ("G2", "1/3")
+    assert unanimous["check"] == {"verdict": "unsure", "reason": "It turns on the load."}
+    assert unsettled["check"] is None
     # Each place once: two reviewers found line 7, and one names no line.
     assert unanimous["where"] == "app/cache.py:7, app/cache.py"
     # A unanimous finding holds its reviewers' own findings, for the agent of the fix. An
@@ -987,7 +1127,8 @@ def test_a_finding_of_every_reviewer_is_unanimous_and_the_others_are_unsettled()
 
     work = full_cycle.work([], [], [])
     code_task = {"response": {"summary": "Done."}, "pull_requests": [{"url": PULL_REQUEST}]}
-    found = full_cycle.outcome(work, code_task, PULL_REQUEST, REVIEW)
+    review = {**REVIEW, "checks": checks}
+    found = full_cycle.outcome(work, code_task, PULL_REQUEST, review)
     assert found == {
         "pull_request": PULL_REQUEST,
         "work": "implement",
@@ -995,37 +1136,203 @@ def test_a_finding_of_every_reviewer_is_unanimous_and_the_others_are_unsettled()
         "state": "found",
         "tier": "quick",
         "review": agreed,
+        "refuted": [],
     }
     clean = full_cycle.outcome(work, code_task, PULL_REQUEST, {**REVIEW, "findings": []})
     assert clean["state"] == "clean"
     # The deep review ends its round the same way, and a quick loop that is not clean ends it
     # with its own last review.
-    deep = full_cycle.deep_outcome([clean], REVIEW)
+    deep = full_cycle.deep_outcome([clean], review)
     assert (deep["state"], deep["tier"], deep["review"]) == ("found", "deep", agreed)
     assert deep["quick"] == [
-        {"work": "implement", "pushed": True, "state": "clean", "unanimous": 0, "unsettled": 0}
+        {"work": "implement", "pushed": True, "state": "clean", "to_fix": 0, "left": 0}
     ]
     stuck = full_cycle.deep_outcome([found], None)
     assert (stuck["state"], stuck["tier"], stuck["review"]) == ("stuck", "quick", agreed)
     assert stuck["deep"] is None
 
 
+def _split(*cards: tuple[str, str, str | None]) -> dict[str, Any]:
+    """A review as ``agreed`` splits it: each card's title, where it goes, and its verdict."""
+    split: dict[str, Any] = {"to_fix": [], "left": []}
+    for title, to, verdict in cards:
+        check = {"verdict": verdict, "reason": "why"} if verdict else None
+        split[to].append({"key": "G1", "title": title, "check": check})
+    return split
+
+
+def test_a_round_hands_on_the_refuted_findings_until_the_triage() -> None:
+    # A quick review refutes "Retry": the round hands it on, with its review's tier.
+    first = full_cycle.refuted(
+        [], _split(("Retry", "left", "refuted"), ("Typo", "left", None)), "quick"
+    )
+    assert first == [
+        {
+            "key": "G1",
+            "title": "Retry",
+            "check": {"verdict": "refuted", "reason": "why"},
+            "tier": "quick",
+        }
+    ]
+    # A later review that finds it no more, or leaves it unsure, keeps it.
+    assert full_cycle.refuted(first, _split(), "quick") == first
+    assert full_cycle.refuted(first, _split(("Retry", "left", "unsure")), "deep") == first
+    # One that refutes it again holds the later one, once. One that sends it to the fix drops it.
+    again = full_cycle.refuted(first, _split(("Retry", "left", "refuted")), "deep")
+    assert [(f["title"], f["tier"]) for f in again] == [("Retry", "deep")]
+    assert full_cycle.refuted(first, _split(("Retry", "to_fix", "confirmed")), "deep") == []
+
+    # The triage adds the refuted findings of earlier reviews that no card holds, keyed E1, ...
+    review = _split(("Probe", "left", "unsure"), ("Retry", "left", "refuted"))
+    carried = [
+        {
+            "key": "G2",
+            "title": "Cache",
+            "check": {"verdict": "refuted", "reason": "w"},
+            "tier": "quick",
+        },
+        {
+            "key": "G1",
+            "title": "Retry",
+            "check": {"verdict": "refuted", "reason": "w"},
+            "tier": "deep",
+        },
+    ]
+    last = {
+        "pull_request": PULL_REQUEST,
+        "state": "clean",
+        "tier": "deep",
+        "review": review,
+        "refuted": carried,
+        "quick": [{"work": "implement", "pushed": True, "state": "clean"}],
+        "deep": {"state": "clean"},
+    }
+    brief = full_cycle.triage_brief([last])
+    assert [(f["key"], f["title"], f.get("tier")) for f in brief["findings"]] == [
+        ("G1", "Probe", None),
+        ("G1", "Retry", None),
+        ("E1", "Cache", "quick"),
+    ]
+
+
+def _group(key: str, severity: str, reviewers: int) -> dict[str, Any]:
+    """A merged finding of ``REVIEW``'s reviewers, which the first ``reviewers`` of them found."""
+    return {
+        "key": key,
+        "title": f"Finding {key}",
+        "description": "...",
+        "severity": severity,
+        "links": {
+            f"reviewer-{n}": {"finding": 1, "severity": severity} for n in range(1, reviewers + 1)
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("severity", "reviewers", "verdict", "to"),
+    [
+        # A low finding gets no verdict: the votes alone decide.
+        ("low", 3, None, "to_fix"),
+        ("low", 1, None, "left"),
+        # A confirmed finding is to fix, whatever its votes.
+        ("medium", 1, "confirmed", "to_fix"),
+        ("high", 2, "confirmed", "to_fix"),
+        ("blocker", 3, "confirmed", "to_fix"),
+        # Unsure keeps the votes' say.
+        ("high", 3, "unsure", "to_fix"),
+        ("high", 2, "unsure", "left"),
+        # Refuted goes to the person, a unanimous finding too.
+        ("blocker", 3, "refuted", "left"),
+        ("medium", 1, "refuted", "left"),
+    ],
+)
+def test_the_verifier_s_verdict_and_the_votes_say_what_the_agent_fixes(
+    severity: str, reviewers: int, verdict: str | None, to: str
+) -> None:
+    checks = [{"key": "G1", "verdict": verdict, "reason": "why"}] if verdict else []
+    review = {**REVIEW, "findings": [_group("G1", severity, reviewers)], "checks": checks}
+
+    split = full_cycle.agreed(review)
+
+    (card,) = split[to]
+    other = "left" if to == "to_fix" else "to_fix"
+    assert split[other] == []
+    assert card["check"] == ({"verdict": verdict, "reason": "why"} if verdict else None)
+    # A finding to fix carries its reviewers' own findings to the agent of the fix.
+    assert ("findings" in card) is (to == "to_fix")
+
+
+def test_the_verifier_reads_the_medium_findings_and_the_more_severe_ones_alone() -> None:
+    review = {
+        **REVIEW,
+        "findings": [
+            _group("G1", "blocker", 1),
+            _group("G2", "high", 3),
+            _group("G3", "medium", 2),
+            _group("G4", "low", 3),
+        ],
+    }
+
+    brief = json.loads(
+        full_cycle.verify_brief(
+            review, "The task.", "nvidia.fabric.codex", "openai", "gpt-5.6-luna", "low"
+        )
+    )
+
+    # The implementer's model, and the reviewers' instructions.
+    assert brief["agent"] == {
+        "harness": "nvidia.fabric.codex",
+        "model_provider": "openai",
+        "model": "gpt-5.6-luna",
+        "effort": "low",
+    }
+    assert brief["instructions"] == "The task."
+    # Whatever their votes, each with its reviewers' own findings.
+    assert [(f["key"], f["severity"]) for f in brief["findings"]] == [
+        ("G1", "blocker"),
+        ("G2", "high"),
+        ("G3", "medium"),
+    ]
+    assert [len(f["findings"]) for f in brief["findings"]] == [1, 3, 2]
+    assert brief["findings"][0]["findings"][0]["detail"] == "what is wrong"
+
+    # The checks join the review. A check of no finding of it fails the round.
+    verification = {
+        "harness": "nvidia.fabric.codex",
+        "model": "gpt-5.6-luna",
+        "effort": "low",
+        "checks": [{"key": "G1", "verdict": "refuted", "reason": "It is guarded."}],
+    }
+    verified = full_cycle.verified(review, verification)
+    assert verified["checks"] == verification["checks"]
+    assert verified["verified_by"] == {
+        "harness": "nvidia.fabric.codex",
+        "model": "gpt-5.6-luna",
+        "effort": "low",
+    }
+    for wrong in ({"key": "G9", "verdict": "refuted"}, {"key": "G1", "verdict": "maybe"}):
+        with pytest.raises(ValueError, match="the verifier's check is not of the review"):
+            full_cycle.verified(review, {**verification, "checks": [{**wrong, "reason": "."}]})
+
+
 def test_the_agent_s_work_follows_from_the_rounds_before() -> None:
-    quick, deep = {"review": {"unanimous": ["Q"]}}, {"review": {"unanimous": ["D"]}}
+    quick = {"review": {"to_fix": ["Q"]}, "refuted": [{"title": "Q's"}]}
+    deep = {"review": {"to_fix": ["D"]}, "refuted": [{"title": "D's"}]}
     marked = [{"title": "No timeout on the probe", "note": "Use {the} client's."}]
 
-    # No round yet: the implementation. Then the nearest loop's last round says what to do.
+    # No round yet: the implementation. Then the nearest loop's last round says what to do, and
+    # hands on its refuted findings. A person's round starts with none.
     implement = full_cycle.work([], [], [])
     review = full_cycle.work([{"marked": marked}], [deep], [{"review": {}}, quick])
     after_deep = full_cycle.work([{"marked": marked}], [deep], [])
     rework = full_cycle.work([{"marked": []}, {"marked": marked}], [], [])
     nothing = full_cycle.work([{"marked": []}], [], [])
     assert [json.loads(w) for w in (implement, review, after_deep, rework, nothing)] == [
-        {"kind": "implement"},
+        {"kind": "implement", "refuted": []},
         {"kind": "review", "tier": "quick", **quick},
         {"kind": "review", "tier": "deep", **deep},
-        {"kind": "rework", "findings": marked},
-        {"kind": "none"},
+        {"kind": "rework", "findings": marked, "refuted": []},
+        {"kind": "none", "refuted": []},
     ]
     assert [full_cycle.work_kind(w) for w in (implement, review, rework, nothing)] == [
         "work",
@@ -1037,7 +1344,7 @@ def test_the_agent_s_work_follows_from_the_rounds_before() -> None:
     # The implementation reads the task itself, and a fix reads a question with its findings.
     assert full_cycle.prompt(implement, TASK, WORK) == TASK
     asked = full_cycle.prompt(review, TASK, WORK)
-    assert asked.startswith("Every reviewer of a review found")
+    assert asked.startswith("A review found the problems below")
     assert '[\n  "Q"\n]' in asked
     asked = full_cycle.prompt(rework, TASK, WORK)
     assert asked.startswith(f"A person read the reviews of the work on the branch {WORK}")
@@ -1152,8 +1459,10 @@ def test_the_agent_s_work_is_one_code_task_first_in_the_innermost_round() -> Non
     # The implementer, then the reviewers: every loop's round ends with a review.
     assert [step.name for step in quick.steps][:3] == ["work", "work_kind", "implementer"]
     # No other flow of the cycle runs a code task: the implementation and each fix are this one.
+    # The other agents, the reviewers and the verifier, run review tasks, which change nothing.
+    assert (PACK / "flows" / "quick_review_round.yaml").read_text().count("m3_tasks:code_task") == 1
     for name in ("full_cycle_code_review", "full_cycle_code_review_round", "deep_review_round"):
-        assert "m3-code" not in (PACK / "flows" / f"{name}.yaml").read_text()
+        assert "m3_tasks:code_task" not in (PACK / "flows" / f"{name}.yaml").read_text()
 
 
 def test_ci_fix_runs_on_the_implementer() -> None:

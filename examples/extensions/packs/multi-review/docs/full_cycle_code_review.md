@@ -3,7 +3,7 @@
 `full_cycle_code_review` takes a task from its description to a pull request that a person
 calls ready. A code agent works on a branch of its own, under `m3/`, with a draft pull request
 into the person's branch. It implements the task, then fixes what every reviewer of a review
-agrees on, then what a person asks for. CI and the reviews follow each piece of that work. A
+agrees on and what a verifier confirms, then what a person asks for. CI and the reviews follow each piece of that work. A
 person decides the rest, and squashes the pull request into their branch.
 
 It reuses `ci_fix` and `multi_review` as sub-flows, as they are ([README](../README.md)).
@@ -61,17 +61,19 @@ flowchart TD
             subgraph quick["quick loop · max 5"]
                 s2[2 · the code agent works<br/>on its own m3/ branch]:::agent --> s3[[3 · ci_fix]]:::flow
                 s3 --> s4[[4 · quick review<br/>the quick reviewers]]:::flow
-                s4 --> q{a 3/3 finding?}
+                s4 --> v4[5 · the verifier checks<br/>the medium+ findings]:::agent
+                v4 --> q{a finding to fix?}
             end
-            q -- no --> s5[[5 · deep review<br/>the deep reviewers]]:::flow
-            s5 --> d{a 3/3 finding?}
+            q -- no --> s5[[6 · deep review<br/>the deep reviewers]]:::flow
+            s5 --> v5[7 · the verifier checks<br/>the medium+ findings]:::agent
+            v5 --> d{a finding to fix?}
         end
-        d -- no --> s6{{6 · a person triages<br/>the unsettled findings}}:::person
+        d -- no --> s6{{8 · a person triages<br/>the findings left}}:::person
     end
 
     s6 -- Ready --> out([report])
-    q -. "yes · next quick round:<br/>the agent fixes the 3/3 findings" .-> s2
-    d -. "yes · next deep round:<br/>the agent fixes the 3/3 findings" .-> s2
+    q -. "yes · next quick round:<br/>the agent fixes the findings to fix" .-> s2
+    d -. "yes · next deep round:<br/>the agent fixes the findings to fix" .-> s2
     s6 -. "Rework · next round:<br/>the agent fixes what the person marked Fix" .-> s2
 
     classDef agent fill:#dbeafe,stroke:#2563eb,color:#0b2545
@@ -82,15 +84,20 @@ flowchart TD
     style quick fill:transparent,stroke:#2563eb
 ```
 
-- **3/3** is a merged finding, `G1`, `G2`, ..., that every reviewer of the review found. Its
-  severity does not count.
-- **Unsettled** is a merged finding that one or two reviewers found.
-- **Step 2 is the agent's work**, whatever sent the flow there: the task at the start, the 3/3
-  findings of a review, or the findings that a person marked Fix.
+- **3/3**, or **unanimous**, is a merged finding, `G1`, `G2`, ..., that every reviewer of the
+  review found. **Unsettled** is a merged finding that fewer reviewers found. A finding's
+  severity is its reviewers' majority vote.
+- **The verifier** checks every medium, high and blocker finding of a review against the code,
+  whatever its votes: `confirmed`, `refuted` or `unsure`, with its reason. It is an agent on the
+  implementer's model, in a session of its own, which reads the code and changes nothing. It
+  checks no low finding ([The verifier](#the-verifier)).
+- **To fix** is a finding that the agent fixes in the next round: a unanimous finding that the
+  verifier did not refute, and any finding that the verifier confirmed.
+- **Left** is every other finding. It goes to the person's triage, with the verifier's verdict.
+- **Step 2 is the agent's work**, whatever sent the flow there: the task at the start, the
+  findings to fix of a review, or the findings that a person marked Fix.
 - A fix is the first step of the next round. So CI runs on the fix, and the quick review reads
   it. A fix of the deep review goes through the quick review before the deep review runs again.
-- **The person triages what a review just read.** No agent runs between the last review and
-  the triage.
 
 The same, as code:
 
@@ -100,15 +107,15 @@ while not ready:  # the person's loop, 20 rounds
         for _ in range(5):  # the quick loop
             agent_works()  # the task, the fix of the last review, or the person's rework
             ci_fix()
-            review = quick_review()
-            if not review.unanimous:
+            review = verify(quick_review())
+            if not review.to_fix:
                 break
-        if review.unanimous:
+        if review.to_fix:
             break  # stuck: to the person, with no deep review
-        review = deep_review()
-        if not review.unanimous:
+        review = verify(deep_review())
+        if not review.to_fix:
             break
-    ready = triage(review)  # a person
+    ready = triage(review)  # a person, on the findings left
 ```
 
 ## The agent's work
@@ -118,8 +125,8 @@ before this one, the nearest loop first:
 
 | the round before | kind | what the agent does |
 |---|---|---|
-| a quick review with a 3/3 finding | `review` | fixes those findings |
-| else a deep review with a 3/3 finding | `review` | fixes those findings |
+| a quick review with a finding to fix | `review` | fixes those findings |
+| else a deep review with a finding to fix | `review` | fixes those findings |
 | else a person's Rework | `rework` | fixes the findings marked Fix, each with its note |
 | else a person's Rework with no finding marked Fix | `none` | nothing: the reviews read the branch as it stands |
 | none: the run's first round | `implement` | implements the task |
@@ -224,10 +231,9 @@ flowchart TD
    these again ([The ledger](#the-ledger)).
 2. **deep** is the deep loop. Each round is a run of `deep_review_round`, which takes the rounds
    before it. **deep_settled** ends it once a round is clean, or stuck, or the third.
-3. **triage_brief** lists what is left for the person: the unsettled findings of the last deep
-   review, and the 3/3 findings of a stuck loop.
-4. **triage** waits for a person ([The triage](#the-triage)). No agent ran since the last
-   review.
+3. **triage_brief** lists what is left for the person: the findings left of the last deep
+   review, and the findings to fix of a stuck loop, each with the verifier's verdict.
+4. **triage** waits for a person ([The triage](#the-triage)).
 5. **record** writes the person's decisions to the ledger.
 6. **round_outcome** is the round: the reviews, the decisions, and Ready or Rework. It holds
    the findings that the person marked Fix, each with its note: on Rework, the agent of the
@@ -254,6 +260,12 @@ flowchart TD
             pull_request --> review_deadline
             pull_request --> review[[review<br/>sub-flow multi_review<br/>the deep reviewers]]:::flow
             review_deadline --> review
+            review --> verify_brief
+            review --> verify_deadline
+            verify_brief --> verify[verify<br/>the verifier]:::agent
+            verify_deadline --> verify
+            review --> verified
+            verify --> verified
         end
         subgraph deep_stuck_case["case stuck"]
             none1[no step]:::none
@@ -263,6 +275,7 @@ flowchart TD
     quick_round --> deep_outcome
     deep --> deep_outcome
 
+    classDef agent fill:#dbeafe,stroke:#2563eb,color:#0b2545
     classDef flow fill:#ede9fe,stroke:#7c3aed,color:#2e1065
     classDef none fill:transparent,stroke:transparent
     style quick fill:transparent,stroke:#2563eb
@@ -273,19 +286,21 @@ flowchart TD
 
 1. **quick** is the quick loop. Each round is a run of `quick_review_round`, which takes the
    rounds before it. **quick_settled** ends it once a round is clean, or stuck, or the fifth.
-2. **quick_gate** names the case of the switch: `clean` when the last quick review found no 3/3
-   finding, `stuck` otherwise.
+2. **quick_gate** names the case of the switch: `clean` when the last quick review left no
+   finding to fix, `stuck` otherwise.
 3. **deep**, on `clean`: **review** is `multi_review`, as it is, with the deep reviewers and
    consolidator, the run's `deep_reviewers` and `deep_consolidator`: 2 Opus and 1 Fable at
-   `xhigh` by default. On `stuck` the deep review does not run: the round goes to the person.
+   `xhigh` by default. **verify_brief**, **verify_deadline**, **verify** and **verified** are
+   its verifier, as in `quick_review_round`. On `stuck` neither runs: the round goes to the
+   person.
 4. **deep_outcome** is the round: `clean`, `found` or `stuck`, with its last review. `found` is
-   a deep review with a 3/3 finding. It sends the deep loop around: the agent of the next round
-   starts with their fix, and the fix goes through CI and the quick review first.
+   a deep review with a finding to fix. It sends the deep loop around: the agent of the next
+   round starts with their fix, and the fix goes through CI and the quick review first.
 
 ### `quick_review_round`
 
-One round of the quick loop: the agent's work, then CI, then the quick review. The flow's one
-code task is here.
+One round of the quick loop: the agent's work, then CI, then the quick review and its verifier.
+The flow's one code task is here.
 
 ```mermaid
 flowchart TD
@@ -314,6 +329,12 @@ flowchart TD
         subgraph review_case["case review"]
             ci[[ci<br/>sub-flow ci_fix]]:::flow --> review_deadline
             review_deadline --> review[[review<br/>sub-flow multi_review<br/>the quick reviewers]]:::flow
+            review --> verify_brief
+            review --> verify_deadline
+            verify_brief --> verify[verify<br/>the verifier]:::agent
+            verify_deadline --> verify
+            review --> verified
+            verify --> verified
         end
         subgraph stuck_case["case stuck"]
             none2[no step]:::none
@@ -340,8 +361,9 @@ flowchart TD
    - **base** is where the agent starts: the person's branch, or its own branch once its pull
      request is open.
    - **prompt** is what the agent reads: the task, or a question with the findings. A review's
-     fix holds its 3/3 findings alone, each with every reviewer's place, detail and fix. A
-     person's rework holds the findings marked Fix, each with the person's note, and the task.
+     fix holds its findings to fix alone, each with every reviewer's place, detail and fix, and
+     the verifier's verdict and reason. A person's rework holds the findings marked Fix, each
+     with the person's note, and the task.
    - **implement** is a code task, as the console's "+ Code Task" starts one. The agent commits
      on its branch, and the code worker pushes it. The first push opens the draft pull request
      into the person's branch. **deadline** gives it its time limit.
@@ -349,7 +371,7 @@ flowchart TD
    agent's branch. No pull request fails the run: the agent committed nothing.
 4. **review_gate** names the case of the switch `reviewers`: `stuck` when the agent committed
    no fix for a review's findings, `review` otherwise.
-5. **reviewers**, on `review`, is CI and the quick review of what the agent did:
+5. **reviewers**, on `review`, is CI, the quick review and its verifier, of what the agent did:
    - **ci_agent** is the implementer, as one row of JSON, which `ci_fix` takes as its `agent`.
    - **ci** is `ci_fix`, as it is: it waits for CI on the pull request's head, and has the
      implementer fix what fails, at the implementer's effort, five times at most.
@@ -357,11 +379,54 @@ flowchart TD
      `quick_reviewers` and `quick_consolidator`: 2 Sonnet and 1 Opus at `high` by default. The
      reviewers run in parallel, then the consolidation. **review_deadline** gives it its time
      limit, from when CI passed. It puts the review after CI.
+   - **verify_brief** is the verifier's brief: the review's medium, high and blocker findings,
+     each with its reviewers' own findings, the implementer as the verifier's agent, and the
+     reviewers' instructions. **verify_deadline** gives the verifier its time limit,
+     `MULTI_REVIEW_REVIEW_MINUTES` from the review's end.
+   - **verify** is a review task on the code worker, with the pack's runner
+     `multi-review-verify`. It reads the pull request's head and gives each finding of its
+     brief a verdict and a reason. A brief with no finding asks no agent.
+   - **verified** joins the verdicts to the review. A verdict on a finding that the review has
+     not fails the round.
 6. **outcome** is the round: the agent's work, then `clean`, `found` or `stuck`, with the
-   review. `found` is a review with a 3/3 finding, and sends the quick loop around. A stuck
-   round holds the review whose findings got no fix.
+   review split into its findings to fix and its findings left. `found` is a review with a
+   finding to fix, and sends the quick loop around. A stuck round holds the review whose
+   findings got no fix.
 
-The agent of a review's fix reads the 3/3 findings alone. It never sees an unsettled finding.
+The agent of a review's fix reads the findings to fix alone. It never sees a finding left.
+
+## The verifier
+
+A finding that one reviewer of three found may be true, and a finding that all three found may
+be wrong. The verifier checks each one against the code before anything acts on it: the agent's
+fix or the person's triage.
+
+- It checks the **medium, high and blocker** findings of each review, the quick one and the
+  deep one, whatever their votes. A finding's severity is its reviewers' majority vote. A low
+  finding gets no verdict.
+- It runs on the **implementer's** harness, model and effort, in a **session of its own**: a
+  review task, which reads the pull request's head and changes nothing. The runner
+  `multi-review-verify`, of `runners/multi_review.py`, asks it one question in a schema, and asks
+  once more when its answer misses a finding or names one twice.
+- Its verdicts are `confirmed`, `refuted` and `unsure`, each with a reason that names the code.
+
+| severity | found by | verdict | where it goes |
+|---|---|---|---|
+| low | every reviewer | none | the agent's fix |
+| low | fewer | none | the person's triage |
+| medium or more | any | `confirmed` | the agent's fix |
+| medium or more | every reviewer | `unsure` | the agent's fix |
+| medium or more | fewer | `unsure` | the person's triage |
+| medium or more | any | `refuted` | the person's triage |
+
+- **A refuted finding goes to the person**, a unanimous one too, whichever review of the round
+  refuted it. The person may still mark it Fix.
+- **Each round hands on the refuted findings**, of its own review and of the reviews before it
+  in the person's round. The triage shows the findings left of the last review alone, so a
+  refuted finding of an earlier review would be lost there. The triage adds each one that no
+  card holds yet, by title, keyed `E1`, `E2`, ..., with the review it comes from.
+- **A refuted finding leaves the list** when a later review finds it again, by title, and
+  refutes it again, which keeps the later one, or sends it to the fix.
 
 ## The triage
 
@@ -373,6 +438,7 @@ request, how the reviews ended, and one card per finding:
 | on a card | what |
 |---|---|
 | the finding | its key, how many reviewers found it, such as `2/3`, its severity, title, place and description |
+| the verifier | its verdict on the card's line, `Confirmed`, `Refuted`, `Unsure` or `Not verified` for a low finding, and its reason under the description. A card of an earlier review names that review |
 | Fix, Ignore, Defer | three buttons, one pressed at a time |
 | notes | free text, which may stay empty |
 
@@ -396,22 +462,25 @@ Two buttons end the screen, Rework and Ready. The person decides on every card f
   anything: one decision of the three and one note per finding, and a verdict of the two. A
   wrong result fails the run, with the reason.
 - The cards come from the round's last review: the deep review, unless the quick loop is stuck.
-  They hold its unsettled findings, and its 3/3 findings when a loop is stuck.
-- The unsettled findings of the reviews before it are left out: the last review read the code
-  after them.
+  They hold its findings left, and its findings to fix when a loop is stuck.
+- The findings left of the reviews before it are left out: the last review read the code after
+  them. A refuted finding of an earlier review is the exception: it comes as a card of its own,
+  keyed `E1`, `E2`, ..., which names its review ([The verifier](#the-verifier)).
 - A round with no finding left still waits for the person, with no card: Ready or Rework.
 
 ## The rules
 
-- **A fix takes the 3/3 findings alone**, of the review that just ran.
+- **A fix takes the findings to fix alone**, of the review that just ran: the unanimous findings
+  that the verifier did not refute, and the findings that it confirmed.
+- **The verifier follows every review**, quick and deep, before the fix and before the triage.
 - **A round works, then reviews.** The agent's work is the first step of a quick round, and the
   round's reviews are its check. So a person triages code that a review read.
 - **Every piece of work gets `ci_fix`**, before its quick review: the implementation, a
   review's fix, and the person's rework.
 - **A loop at its last round is stuck, and goes to the person.** The quick loop after its fifth
-  review with a 3/3 finding, and the deep loop after its third, end there, on that review. The
-  deep review does not run after a stuck quick loop. The triage shows the 3/3 findings that
-  stay, beside the unsettled ones. Rework starts the loops again, with all their rounds
+  review with a finding to fix, and the deep loop after its third, end there, on that review.
+  The deep review does not run after a stuck quick loop. The triage shows the findings to fix
+  that stay, beside the findings left. Rework starts the loops again, with all their rounds
   ([The decisions](#the-decisions), 1 and 14).
 - **A review's fix with no commit is stuck too.** The same code would get the same findings.
   So the round runs no review, and the person gets the findings of the review before.
@@ -422,8 +491,8 @@ Two buttons end the screen, Rework and Ready. The person decides on every card f
   fails after `ci_fix`'s fifth fix. The agent's branch and its pull request stay, and a new run
   with the same branch carries on.
 - **One round of the person runs 15 quick reviews and 3 deep reviews at most.** Each review has
-  its reviewers, 3 by default, and one consolidation. The agent works once per quick round at most, before
-  the round's review.
+  its reviewers, 3 by default, one consolidation and one verification. The agent works once per
+  quick round at most, before the round's review.
 
 ### The ledger
 
@@ -452,8 +521,9 @@ they outlive the run: a later run of the same branch reads them, and people read
 ## Three runs
 
 `tests/test_multi_review_full_cycle.py` runs the flow on neorc's in-memory cluster, with a
-stand-in for GitHub and one scripted agent for the implementer, the reviewers and the fixes. The
-lines below are three of its runs: what ran, in order, with what each review found.
+stand-in for GitHub and one scripted agent for the implementer, the reviewers, the verifier and
+the fixes. The lines below are four of its runs: what ran, in order, with what each review
+found. The verifier follows every review, and is unsure of every finding in the first three.
 
 A fix of each review, a rework, then Ready:
 
@@ -461,15 +531,15 @@ A fix of each review, a rework, then Ready:
 prepare
 implement                       on m3/feature/health-check, from feature/health-check
 ci_fix
-quick review                    one 3/3 finding
+quick review, verify            one 3/3 finding: to fix
 fix G1                          first in the next quick round
 ci_fix
 quick review                    clean
-deep review                     one 3/3 finding
+deep review, verify             one 3/3 finding: to fix
 fix G1                          first in the next deep round
 ci_fix
 quick review                    clean
-deep review                     clean, two unsettled findings
+deep review, verify             clean: two unsettled findings left
 triage                          cards G1 2/3 and G2 1/3: Fix, Ignore, then Rework
 fix G1                          the person's Fix, with its note, first in the next round
 ci_fix
@@ -482,8 +552,8 @@ report
 The quick loop is stuck after five rounds, and the person ignores its finding:
 
 ```
-implement, ci_fix, quick review          one 3/3 finding
-fix G1, ci_fix, quick review             four times, each with one 3/3 finding
+implement, ci_fix, quick review          one 3/3 finding to fix
+fix G1, ci_fix, quick review             four times, each with one 3/3 finding to fix
 triage                                   card G1 3/3, stuck: Ignore, then Rework
 ci_fix
 quick review                             told to leave the ignored finding out; clean
@@ -495,13 +565,26 @@ report
 The deep loop is stuck after three rounds:
 
 ```
-implement, ci_fix, quick review, deep review     one 3/3 finding
-fix G1, ci_fix, quick review, deep review        twice, each with one 3/3 finding
+implement, ci_fix, quick review, deep review     one 3/3 finding to fix
+fix G1, ci_fix, quick review, deep review        twice, each with one 3/3 finding to fix
 triage                                           cards G1 3/3 and G2 1/3, stuck: Defer, Fix, then Ready
 report                                           lists G2 as marked Fix, and not done
 ```
 
-Each of the three ends its loops on a review: the person triages what that review read.
+The verifier refutes a 3/3 finding of the deep review, and confirms a 1/3 one:
+
+```
+implement, ci_fix, quick review                  clean
+deep review                                      G1 3/3 high, G2 1/3 high, G3 2/3 medium, G4 3/3 low
+verify                                           G1 refuted, G2 confirmed, G3 unsure; G4 is low
+fix G2 and G4                                    the confirmed one, and the low 3/3 one
+ci_fix, quick review                             clean
+deep review, verify                              G1 3/3 refuted again, G3 2/3 unsure again
+triage                                           cards G1 refuted and G3 unsure: Fix, Ignore, then Ready
+```
+
+Each of them ends its loops on a review and its verifier: the person triages what that review
+read.
 
 The tests also show that each wrong completion of the triage fails the run, with the reason:
 a decision missing, a decision off the three, a verdict off the two, no notes.
@@ -526,7 +609,7 @@ The flow's shape follows what neorc's loops, switches and sub-flows do
 | reference | It names a whole result, `tasks.prepare`, and never a field of it | A small Python task hands each string on: `base`, `prompt`, `pull_request` |
 | switch | It runs one case, named by a string: a task's result, an input, a sub-flow's or another switch's output | Work or not, review or not, deep review or not. A small Python task names each case |
 | switch | A case may hold no step, with `null` as its output | The cases `none` and `stuck` |
-| sub-flow | Its inputs are strings, numbers, booleans, datetimes, and lists of strings, numbers or objects. No input is one object | The rounds before travel as `list[dict]`. The reviewers and their instructions travel as one string each |
+| sub-flow | Its inputs are strings, numbers, booleans, datetimes, and lists of strings, numbers or objects. No input is one object | The rounds before travel as `list[dict]`. The reviewers and their instructions travel as one string each. A review is one object, so the verifier's steps sit in each round, and are no sub-flow |
 | sub-flow | One step follows another by reading its result | `review_deadline` reads `ci_fix`'s result, and the review reads the deadline |
 | sub-flow | It runs the latest version. A new version of a flow cancels its runs, and the runs that call it | An upload of `multi_review` or `ci_fix` cancels the runs of `full_cycle_code_review` |
 | external queue | Its task waits for a person, and neorc takes any result when the task has no form | The triage, on the pack's screen, and `record` checks the result |
@@ -540,7 +623,8 @@ In the pack:
 | `flows/full_cycle_code_review.yaml`, `full_cycle_code_review_round.yaml`, `deep_review_round.yaml`, `quick_review_round.yaml` | the four flows |
 | `ui/cycle.ts`, `ui/triage.ts` | the console's screens: the start, and the triage |
 | `flows/queues.toml` | the external queue `review-triage` |
-| `functions/multi_review_full_cycle.py` | the Python tasks: the branches, the work of each round and its questions, the 3/3 split, the exit conditions, the ledger, the report |
+| `functions/multi_review_full_cycle.py` | the Python tasks: the branches, the work of each round and its questions, the verifier's brief, the split into findings to fix and left, the exit conditions, the ledger, the report |
+| `runners/multi_review.py` | the runner `multi-review-verify`, the verifier, beside the reviewers' and the consolidation's |
 
 Outside the pack:
 
@@ -556,7 +640,7 @@ The time limits, as variables of the functions worker:
 | variable | default | what |
 |---|---|---|
 | `MULTI_REVIEW_TASK_MINUTES` | `120` | how long the agent implements, and reworks |
-| `MULTI_REVIEW_REVIEW_MINUTES` | `60` | one multi review: its reviewers and its consolidation |
+| `MULTI_REVIEW_REVIEW_MINUTES` | `60` | one multi review: its reviewers and its consolidation. The verifier of a review gets as long again |
 | `MULTI_REVIEW_FIX_MINUTES` | `60` | how long the agent fixes a review's findings |
 
 The flow takes the real agent, as `ci_fix` does: the stand-in agent of `examples/extensions`
@@ -567,7 +651,7 @@ answers no code task.
 The flow is built on these choices. Each line holds what the flow does, then the other way.
 
 1. **A loop at its cap.** The loop ends as stuck, on its last review, and the person gets the
-   3/3 findings of that review. The person breaks the tie: Ignore, or Fix with a note. Other
+   findings to fix of that review. The person breaks the tie: Ignore, or Fix with a note. Other
    way: the run fails, as neorc's `max_cycles` does and as `ci_fix` does, and a person starts
    it again on the branch.
 2. **The ledger.** Ignore and Defer hold in the next rounds, kept in a comment of the pull
@@ -611,3 +695,16 @@ The flow is built on these choices. Each line holds what the flow does, then the
     the worker's default runner, and each step reads the pull request from GitHub by the
     agent's branch. Other way: a runner of the pack's own for the fixes, whose question names
     the pull request, its title and its head.
+16. **The verifier.** It checks the medium, high and blocker findings of every review, whatever
+    their votes. A unanimous finding goes to the fix unless refuted, and any finding goes to it
+    once confirmed. Other way: the votes alone decide, and a true finding of one reviewer waits
+    for a person.
+17. **The verifier's agent.** The implementer's harness, model and effort, in a session of its
+    own, which reads the code with no memory of writing it. Other way: an agent of its own,
+    chosen on the screen.
+18. **A refuted finding.** It goes to the person, with its reason, a unanimous one too, from
+    any review of the round: each round hands the refuted findings on to the triage. Other way:
+    the flow drops it, or keeps the last review's alone, and a wrong verdict loses a true
+    finding.
+19. **A low finding.** The verifier checks none: the votes alone decide, as before. Other way:
+    it checks every finding, at the cost of an agent's time on findings that are worth a look.

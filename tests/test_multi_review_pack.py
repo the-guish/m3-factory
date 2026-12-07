@@ -36,7 +36,14 @@ PULL_REQUEST = "https://github.com/example/web/pull/7"
 ACKNOWLEDGEMENTS = "review-ack"
 
 sys.path.insert(0, str(PACK / "runners"))
-from multi_review import Consolidation, majority, problems_of  # noqa: E402
+from multi_review import (  # noqa: E402
+    Consolidation,
+    MultiReviewVerify,
+    Verification,
+    majority,
+    problems_of,
+    verification_problems,
+)
 from multi_review_functions import AGENTS, collect, plan  # noqa: E402
 from packs_testing import code_location, forget_modules  # noqa: E402
 
@@ -389,13 +396,137 @@ def test_the_runner_finds_every_problem_of_a_consolidation() -> None:
     ]
 
 
-def test_the_pack_brings_its_two_runners() -> None:
+def test_the_pack_brings_its_runners() -> None:
     offered = runner_names(
         {"M3_RUNNERS": _image_env()["M3_RUNNERS"], "M3_RUNNER_PACKS": str(PACKS)}
     )
 
     assert offered["multi-review"] == "multi_review:MultiReview"
     assert offered["multi-review-consolidate"] == "multi_review:MultiReviewConsolidate"
+    assert offered["multi-review-verify"] == "multi_review:MultiReviewVerify"
+
+
+VERIFIER = {
+    "harness": "nvidia.fabric.codex",
+    "model_provider": "openai",
+    "model": "gpt-5.6-luna",
+    "effort": "low",
+}
+
+
+def _verify_task(findings: list[dict[str, Any]], instructions: str = "") -> Task:
+    brief = {"agent": VERIFIER, "instructions": instructions, "findings": findings}
+    return Task(
+        id="verify",
+        inputs={"pull_request": PULL_REQUEST, "prompt": json.dumps(brief)},
+        deadline=datetime(2100, 1, 1, tzinfo=UTC),
+    )
+
+
+def _check(key: str, verdict: str = "confirmed") -> dict[str, str]:
+    return {"key": key, "verdict": verdict, "reason": f"{key} is {verdict}."}
+
+
+class Verifier(Runner):
+    """A verifier that gives each answer in turn, and keeps what it was asked."""
+
+    def __init__(self, *answers: list[dict[str, str]]) -> None:
+        self.answers = list(answers)
+        self.asked: list[dict[str, Any]] = []
+
+    async def run(self, task: Task, deadline: datetime) -> Outcome:
+        self.asked.append(task.inputs)
+        checks: list[Any] = self.answers.pop(0)
+        return Outcome(result={"response": {"checks": checks}, "usage": None})
+
+
+@pytest.fixture
+async def verifier_agent(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
+    monkeypatch.setenv("MULTI_REVIEW_AGENT", "stand-in-agent")
+    yield
+    await close_runner()
+
+
+async def test_the_verifier_asks_its_agent_one_verdict_per_finding(verifier_agent: None) -> None:
+    findings = [
+        {"key": "G1", "severity": "high", "title": "Race on the cache", "findings": []},
+        {"key": "G3", "severity": "medium", "title": "Magic number", "findings": []},
+    ]
+    # The agent answers in its own order: the result keeps the brief's.
+    agent = Verifier([_check("G3", "refuted"), _check("G1")])
+    use_runner(agent, "stand-in-agent")
+
+    outcome = await MultiReviewVerify().run(
+        _verify_task(findings, "The task."), datetime(2100, 1, 1, tzinfo=UTC)
+    )
+
+    assert outcome.error is None
+    assert outcome.result == {
+        "harness": "nvidia.fabric.codex",
+        "model": "gpt-5.6-luna",
+        "effort": "low",
+        "checks": [_check("G1"), _check("G3", "refuted")],
+    }
+    (asked,) = agent.asked
+    # A review task, on the brief's agent, which reads the pull request and changes nothing.
+    assert asked["kind"] == "review"
+    assert asked["pull_request"] == PULL_REQUEST
+    assert asked["harness"] == {
+        "adapter_id": "nvidia.fabric.codex",
+        "settings": {"reasoning_effort": "low"},
+    }
+    assert asked["model"] == {"provider": "openai", "model": "gpt-5.6-luna"}
+    assert set(asked["answer_schema"]["properties"]) == {"checks"}
+    question = asked["prompt"]
+    assert question.startswith("Reviewers of this pull request reported the findings below.")
+    assert "The reviewers read these instructions:\n\nThe task." in question
+    # The findings come last, as JSON.
+    assert question.endswith("```") and '"title": "Magic number"' in question
+
+
+async def test_a_wrong_verification_is_asked_again_then_fails(verifier_agent: None) -> None:
+    findings = [{"key": "G1", "severity": "high", "title": "Race", "findings": []}]
+    deadline = datetime(2100, 1, 1, tzinfo=UTC)
+
+    again = Verifier([_check("G2")], [_check("G1")])
+    use_runner(again, "stand-in-agent")
+    outcome = await MultiReviewVerify().run(_verify_task(findings), deadline)
+    assert outcome.error is None
+    assert "fix every point:\n\n- G1 has no verdict\n- G2 is no finding" in again.asked[1]["prompt"]
+
+    wrong = Verifier([_check("G1"), _check("G1")], [])
+    use_runner(wrong, "stand-in-agent")
+    outcome = await MultiReviewVerify().run(_verify_task(findings), deadline)
+    assert outcome.error == "the verification is wrong: G1 has no verdict"
+
+
+async def test_a_brief_without_findings_asks_no_agent(verifier_agent: None) -> None:
+    agent = Verifier()
+    use_runner(agent, "stand-in-agent")
+
+    outcome = await MultiReviewVerify().run(_verify_task([]), datetime(2100, 1, 1, tzinfo=UTC))
+
+    assert outcome.result == {
+        "harness": "nvidia.fabric.codex",
+        "model": "gpt-5.6-luna",
+        "effort": "low",
+        "checks": [],
+    }
+    assert agent.asked == []
+
+
+def test_the_runner_finds_every_problem_of_a_verification() -> None:
+    answer = Verification.model_validate(
+        {"checks": [_check("G1"), _check("G1", "refuted"), _check("G4")]}
+    )
+
+    assert verification_problems(answer, ["G1", "G2"]) == [
+        "G1 has 2 verdicts",
+        "G2 has no verdict",
+        "G4 is no finding of the list",
+    ]
+    right = Verification.model_validate({"checks": [_check("G2", "unsure"), _check("G1")]})
+    assert verification_problems(right, ["G1", "G2"]) == []
 
 
 async def _waiting(cluster: LocalCluster, run_id: str) -> Any:

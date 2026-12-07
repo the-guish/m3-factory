@@ -11,7 +11,7 @@ CI, and a flow that takes a task through all of it:
 | `multi_review` | the review itself. It has no screen: other flows call it as a sub-flow |
 | `review_with_report` | `multi_review` as a sub-flow, then a task for a person to acknowledge the report, on neorc's external queue `review-ack`. The screen "Review with report" starts it |
 | `ci_fix` | waits for CI on a pull request, has a code agent fix what fails, and loops until CI passes. Each round is a run of the sub-flow `ci_fix_round`. neorc's UI starts it |
-| `full_cycle_code_review` | takes a task from its description to a pull request that a person calls ready: a code agent implements it, `ci_fix` and two multi reviews run in nested loops with the fixes of what every reviewer found, and a person triages the rest on neorc's external queue `review-triage`. The screen "Full cycle code review" starts it |
+| `full_cycle_code_review` | takes a task from its description to a pull request that a person calls ready: a code agent implements it, `ci_fix` and two multi reviews run in nested loops, each review checked by a verifier, with the fixes of what every reviewer found or the verifier confirmed, and a person triages the rest on neorc's external queue `review-triage`. The screen "Full cycle code review" starts it |
 
 ## The form
 
@@ -319,8 +319,8 @@ sub-flows, and holds its rules.
 ```
 full_cycle_code_review:        prepare ──► round (full_cycle_code_review_round, in a loop of 20) ──► report
 full_cycle_code_review_round:  ledger ──► deep_round (deep_review_round, in a loop of 3) ──► triage (review-triage, external) ──► record
-deep_review_round:             quick_round (quick_review_round, in a loop of 5) ──► deep review (switch: multi_review)
-quick_review_round:            the agent's work (switch) ──► ci (ci_fix) ──► review (multi_review)
+deep_review_round:             quick_round (quick_review_round, in a loop of 5) ──► deep review (switch: multi_review ──► verify)
+quick_review_round:            the agent's work (switch) ──► ci (ci_fix) ──► review (multi_review) ──► verify
 ```
 
 1. **prepare** creates the person's branch from `main` when GitHub has none. The agent's branch
@@ -328,23 +328,29 @@ quick_review_round:            the agent's work (switch) ──► ci (ci_fix) �
 2. **The agent's work** is the first step of every quick round. The first one implements the
    task: a code task on the agent's branch, which starts from the person's branch. The code
    worker opens its draft pull request into the person's branch. A later one fixes what the
-   round before left: the findings that every reviewer of a review found, or the findings
-   that a person marked Fix.
+   round before left: a review's findings to fix, or the findings that a person marked Fix.
 3. **The quick loop**, 5 rounds at most: the agent's work, `ci_fix`, then the quick review, a
-   multi review with the quick reviewers: 2 Sonnet and 1 Opus at `high` by default. A review with
-   a 3/3 finding sends the loop around, and the next round starts with their fix.
+   multi review with the quick reviewers: 2 Sonnet and 1 Opus at `high` by default. The
+   verifier follows it. A review with a finding to fix sends the loop around, and the next
+   round starts with their fix.
 4. **The deep loop**, 3 rounds at most: the quick loop, then the deep review, a multi review with
-   the deep reviewers: 2 Opus and 1 Fable at `xhigh` by default. Its fix of the 3/3 findings
+   the deep reviewers: 2 Opus and 1 Fable at `xhigh` by default, and its verifier. Its fix
    starts the next round, and goes through the quick loop before the deep review runs again.
 5. **The triage**, 20 rounds at most: a person decides Fix, Ignore or Defer on each finding
    that is left, with a note, then presses Ready or Rework. Rework starts the next round: the
    agent fixes the findings marked Fix, and the reviews run again.
 
-- **A fix reads the 3/3 findings alone.** The findings that one or two reviewers found go to
-  the person.
+- **The verifier checks each review's medium, high and blocker findings**, whatever their
+  votes: `confirmed`, `refuted` or `unsure`, with its reason. It is a review task on the
+  implementer's model, in a session of its own, with the runner `multi-review-verify`. It
+  checks no low finding.
+- **A fix reads the findings to fix alone**: the unanimous findings that the verifier did not
+  refute, and the findings that it confirmed. The others go to the person, each with the
+  verifier's verdict: a refuted one, a unanimous one too, and an unsure or low one that fewer
+  reviewers found.
 - **A review follows every piece of the agent's work.** A person triages what the last review
-  read: no agent runs in between.
-- **A loop at its last round goes to the person**, with the 3/3 findings of its last review,
+  and its verifier read.
+- **A loop at its last round goes to the person**, with the findings to fix of its last review,
   where neorc would fail the run.
 - **Ignore and Defer hold in the next rounds.** The flow keeps them in one comment of the pull
   request, its ledger, and tells them to every reviewer.
@@ -427,7 +433,7 @@ where the report comes once the reviewers end. The run's output is read in neorc
 | `flows/ci_fix.yaml`, `flows/ci_fix_round.yaml` | CI fixed until it passes, and one round of it |
 | `flows/full_cycle_code_review.yaml`, `full_cycle_code_review_round.yaml`, `deep_review_round.yaml`, `quick_review_round.yaml` | a task to a ready pull request, and the rounds of its three loops |
 | `flows/queues.toml` | the worker queue `m3-functions`, of every pack's functions, and the external queues `review-ack` and `review-triage` |
-| `runners/` | `multi-review`, `multi-review-consolidate` and `multi-review-ci-fix`, which `runners.toml` lists |
+| `runners/` | `multi-review`, `multi-review-consolidate`, `multi-review-verify` and `multi-review-ci-fix`, which `runners.toml` lists |
 | `functions/` | `multi_review_functions.py`, with `plan`, `collect` and `report`; `multi_review_ci.py`, with `ci_fix`'s CI reads; and `multi_review_full_cycle.py`, with the tasks of `full_cycle_code_review`. The functions worker runs them |
 | `ui/` | the screens "Review with report", which starts `review_with_report`, and "Full cycle code review", which starts `full_cycle_code_review`, with `agents.ts`, its choices of agents. Off the menu, "Acknowledge a review" completes the task `acknowledge`, and "Triage a review" the task `triage` |
 | `docs/` | `full_cycle_code_review.md`: the flow's diagrams, rules and decisions |
