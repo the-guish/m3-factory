@@ -8,7 +8,8 @@ sec-triage's schemas and multi-review's.
   of an even number touches nothing, and its review finds no issue.
 - multi-review: every reviewer finds the session token compared in variable time, Haiku as high
   and the others as blocker; Sonnet and Opus also find a missing test. The consolidation groups
-  the findings by title, and grades each group by majority vote.
+  the findings by title, and grades each group by majority vote. The verifier confirms each
+  finding that it is given.
 
 SEC_TRIAGE_AGENT=fabric-openshell and MULTI_REVIEW_AGENT=fabric-openshell ask the real agent
 instead.
@@ -45,6 +46,16 @@ class StandInAgent(Runner):
         if properties == {"findings"}:
             reviews = _reviews_in(str(inputs.get("prompt", "")))
             return Outcome(result={"response": _consolidation(reviews), "usage": None})
+        if properties == {"checks"}:
+            checks: list[Any] = [
+                {
+                    "key": f["key"],
+                    "verdict": "confirmed",
+                    "reason": f"A stand-in check: {f['title']} is as the reviewers say.",
+                }
+                for f in _reviews_in(str(inputs.get("prompt", "")))
+            ]
+            return Outcome(result={"response": {"checks": checks}, "usage": None})
         if "touches_security" in properties:
             answer = {
                 "touches_security": risky,
@@ -111,7 +122,8 @@ def _review(model: str) -> dict[str, Any]:
 
 
 def _reviews_in(prompt: str) -> list[dict[str, Any]]:
-    """The reviews that multi-review-consolidate's question holds, in its last JSON block."""
+    """The reviews that multi-review-consolidate's question holds, or the findings of
+    multi-review-verify's, in its last JSON block."""
     blocks = re.findall(r"```json\n(.*?)\n```", prompt, re.DOTALL)
     found = json.loads(blocks[-1]) if blocks else []
     return found if isinstance(found, list) else []
