@@ -21,7 +21,8 @@ interface Harness {
 const CLAUDE = "nvidia.fabric.claude";
 
 // As multi_review_functions.AGENTS, with the labels of examples/extensions/catalog.toml. OpenCode
-// is off the list: Fabric's adapter takes no effort.
+// is off the list: Fabric's adapter takes no effort. Codex runs on the person's ChatGPT plan
+// alone, so its labels leave out the catalog's ", on ChatGPT".
 const HARNESSES: Harness[] = [
   {
     id: CLAUDE,
@@ -39,8 +40,8 @@ const HARNESSES: Harness[] = [
     label: "Codex",
     efforts: ["low", "medium", "high"],
     models: [
-      { provider: "openai", model: "gpt-5.6-luna", label: "GPT-5.6 Luna, on ChatGPT" },
-      { provider: "openai", model: "gpt-5.6-terra", label: "GPT-5.6 Terra, on ChatGPT" },
+      { provider: "openai", model: "gpt-5.6-luna", label: "GPT-5.6 Luna" },
+      { provider: "openai", model: "gpt-5.6-terra", label: "GPT-5.6 Terra" },
     ],
   },
   {
@@ -78,7 +79,7 @@ function harnessOf(id: string): Harness {
   return HARNESSES.find((h) => h.id === id) ?? HARNESSES[0];
 }
 
-/** An agent in a few words: "Claude Opus 5.5 · high", or "GPT-5.6 Luna, on ChatGPT on Codex · high". */
+/** An agent in a few words: "Claude Opus 5.5 · high", or "GPT-5.6 Luna on Codex · high". */
 export function agentLabel(agent: Agent): string {
   const harness = harnessOf(agent.harness);
   const model = harness.models.find((m) => m.provider === agent.model_provider && m.model === agent.model);

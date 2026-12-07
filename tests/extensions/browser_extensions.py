@@ -169,7 +169,7 @@ def test_a_person_edits_the_reviewers_and_starts_a_review_with_report(page: Page
     # Codex offers GPT on the person's ChatGPT plan.
     page.get_by_label("Harness of reviewer-1").select_option("nvidia.fabric.codex")
     expect(page.get_by_label("Model of reviewer-1").locator("option")).to_have_text(
-        ["GPT-5.6 Luna, on ChatGPT", "GPT-5.6 Terra, on ChatGPT"]
+        ["GPT-5.6 Luna", "GPT-5.6 Terra"]
     )
     page.get_by_label("Harness of reviewer-1").select_option(CLAUDE)
     page.get_by_label("Model of reviewer-1").select_option(label="Claude Haiku 5.5")
@@ -342,7 +342,7 @@ def test_the_full_cycle_screen_folds_each_review_s_agents(page: Page) -> None:
     expect(deep).to_have_js_property("open", False)
     form.get_by_label("Harness of the implementer").select_option("nvidia.fabric.codex")
     expect(form.get_by_label("Model of the implementer").locator("option:checked")).to_have_text(
-        "GPT-5.6 Luna, on ChatGPT"
+        "GPT-5.6 Luna"
     )
     form.get_by_label("Task").fill("Add a health check endpoint.")
     form.get_by_label("Repository").fill("example/web")
