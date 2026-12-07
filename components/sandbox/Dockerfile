@@ -56,6 +56,15 @@ RUN uv venv /opt/hermes \
     && uv pip install --no-cache --python /opt/hermes/bin/python \
         "nemo-fabric-adapters-hermes==${FABRIC_VERSION}" \
         "hermes-agent==${HERMES_VERSION}" \
+    # hermes-agent 0.19.0 sends OpenRouter its reasoning effort only for the model ids in a short
+    # list of prefixes, which has no Gemini 4 and no Nemotron 3: those models ran at their own
+    # default, whatever effort a task chose. Add them, and fail the build if the line moves. Upstream
+    # replaced the list with OpenRouter's own catalog, but publishes no release to PyPI after 0.19.0
+    # (its GitHub releases need Python 3.14, and its adapter is not tested here). Drop this when
+    # PyPI has one.
+    && sed -i 's|^\( *\)"google/gemma-4",$|\1"google/gemini-4",\n\1"nvidia/nemotron-3",\n\1"google/gemma-4",|' \
+        /opt/hermes/lib/python3.12/site-packages/run_agent.py \
+    && test "$(grep -c '"nvidia/nemotron-3",' /opt/hermes/lib/python3.12/site-packages/run_agent.py)" = 1 \
     && mkdir -p /opt/hermes-adapter \
     && /opt/hermes/bin/python - <<'PY'
 import json, sysconfig
