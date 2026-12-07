@@ -27,6 +27,7 @@ from m3_worker.settings import Settings
 CLAUDE = "nvidia.fabric.claude"
 CODEX = "nvidia.fabric.codex"
 OPENCODE = "nvidia.fabric.opencode"
+HERMES = "nvidia.fabric.hermes"
 
 POLICY = "version: 1\nnetwork_policies: {}\n"
 
@@ -336,6 +337,10 @@ base_url = "https://cred-proxy:8443/openai/v1"
 [harnesses."{OPENCODE}".models.openai]
 api_key_env = "TASK_TOKEN"
 base_url = "https://cred-proxy:8443/openai/v1"
+
+[harnesses."{HERMES}".models.openrouter]
+api_key_env = "TASK_TOKEN"
+base_url = "https://openrouter.ai/api/v1"
 """
 
 

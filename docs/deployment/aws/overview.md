@@ -28,7 +28,7 @@ Each part is its own pod, so each runs in its own VM.
 | `console` | Deployment | the console ([components.md](../../architecture/components.md)) | the secret of its neorc caller, which starts runs |
 | `worker` | Deployment | the neorc worker, with the SDKs of NeMo Fabric and OpenShell | the secret of its neorc caller, and its token for `cred-authz` |
 | `openshell-gateway` | Deployment, from OpenShell's Helm chart | the OpenShell gateway, with the `kubernetes` compute driver | the sandbox policies, and a provider per sandbox |
-| `sandbox-<worker>` | one pod per worker, created by the gateway | the OpenShell supervisor and the workload: Fabric's runtime server, the three harnesses, the clones and the workspaces | placeholders |
+| `sandbox-<worker>` | one pod per worker, created by the gateway | the OpenShell supervisor and the workload: Fabric's runtime server, the four harnesses, the clones and the workspaces | placeholders |
 | `cred-proxy` | Deployment, 2 replicas or more | Envoy, as a reverse proxy | the TLS certificate of `cred-proxy` |
 | `cred-authz` | Deployment, 2 replicas or more | the authorization service of Envoy (`ext_authz`) | the Anthropic API key, the OpenAI API key, the GitHub App's private key, the task tokens |
 
@@ -180,7 +180,7 @@ the fence between the pods.
 - **NetworkPolicy on Fargate.** OpenShell's `kubernetes` driver fences a sandbox with a
   NetworkPolicy. The VPC CNI does not enforce NetworkPolicy on Fargate, so the security groups
   replace it.
-- **Fabric's OpenShell environment for the three harnesses.** Fabric's docs show OpenShell with
+- **Fabric's OpenShell environment for the four harnesses.** Fabric's docs show OpenShell with
   the Hermes harness alone. The first task of each harness on OpenShell checks its adapter there.
 - **A sandbox's size.** A sandbox holds every task of its worker, with their tests. Its CPU and
   its memory are yet to be set against `M3_FACTORY_WORKER_MAX_CONCURRENCY`.

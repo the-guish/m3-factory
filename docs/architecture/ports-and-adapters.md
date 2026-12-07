@@ -218,7 +218,7 @@ Each adapter registers under an entry-point group of its port:
 | `m3-worker` | a Python base image | `m3-core`, `m3-worker`, NeMo Fabric's SDK with its OpenShell provider, OpenShell's SDK |
 | `m3-worker-neorc` | `m3-worker` | `m3-worker-neorc`, `neorc` with its HTTP client, and the code location of the handlers |
 | `m3-worker-basic` | a Python base image | `m3-worker-basic`, `neorc` with its HTTP client, and an empty code location, for the extensions' workers |
-| `m3-sandbox` | a Python base image | Fabric's runtime server, the three harnesses with their Fabric adapters, git and curl |
+| `m3-sandbox` | a Python base image | Fabric's runtime server, the four harnesses with their Fabric adapters, git and curl |
 | `m3-console` | a Python base image | `m3-core`, `m3-console` |
 | `m3-cred-authz` | a Python base image | `m3-core`, `m3-cred-authz` |
 | `m3-cred-proxy` | Envoy's image | `envoy.yaml` and its Lua filter |

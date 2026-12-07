@@ -7,7 +7,7 @@ neorc. A component in Python uses Python 3.12 and `uv`.
 |---|---|---|---|
 | worker | `components/worker/`, `components/worker-neorc/` | Python | runs a task with NeMo Fabric, in an OpenShell sandbox that it keeps; the neorc worker runs it as a neorc task |
 | basic worker | `components/worker-basic/` | Python | neorc's worker without an agent: the base of the functions worker, which runs every extension pack's Python tasks ([extensions.md](extensions.md)) |
-| sandbox | `components/sandbox/` | a Dockerfile alone | the image of a worker's OpenShell sandbox, with the three harnesses |
+| sandbox | `components/sandbox/` | a Dockerfile alone | the image of a worker's OpenShell sandbox, with the four harnesses |
 | tools | `components/tools/` | Python, FastAPI and MCP | serves operations to the agent, as MCP tools and as an HTTP API |
 | reverse proxy | `components/cred-proxy/`, `components/cred-authz/` | Envoy with Lua; Python for `cred-authz` | adds the credentials to the agent's requests |
 | console | `components/console/` | Python, FastAPI; HTML, CSS and JavaScript | starts code tasks from its lists of values, and shows the queues, workers, tasks, results and logs to people |
@@ -389,7 +389,7 @@ base_url = "https://cred-proxy.m3.internal:8443/openai/v1"
 The sandbox image is the workload of a worker's OpenShell sandbox. The worker names the image; the
 image has no service of its own.
 
-- The image holds Fabric's runtime server, the three harnesses with their Fabric adapters, git and
+- The image holds Fabric's runtime server, the four harnesses with their Fabric adapters, git and
   curl. Its command is `fabric-agent-ctl serve`, which starts a harness for each run.
 - The image names no address of `cred-proxy`. The worker's settings hold each route, and Fabric
   hands a harness its model's route as it starts.
