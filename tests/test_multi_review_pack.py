@@ -231,7 +231,15 @@ def test_plan_refuses_rows_off_the_lists(rows: list[dict[str, str]], error: str)
 
 
 @pytest.mark.parametrize(
-    "model", ["gemini-neon", "gemini-hydrogen", "nemotron-ultra", "nemotron-lightning"]
+    "model",
+    [
+        "gemini-neon",
+        "gemini-hydrogen",
+        "gemini-carbon",
+        "nemotron-ultra",
+        "nemotron-super",
+        "nemotron-lightning",
+    ],
 )
 @pytest.mark.parametrize("effort", ["low", "medium", "high"])
 def test_plan_takes_the_gemini_and_nemotron_models_at_hermes_s_efforts(

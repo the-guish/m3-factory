@@ -15,7 +15,9 @@ const MODELS: Record<string, { label: string; efforts: string[] }> = {
   fable: { label: "Claude Fable 5.2", efforts: CLAUDE_EFFORTS },
   "gemini-neon": { label: "Gemini 4 Neon", efforts: HERMES_EFFORTS },
   "gemini-hydrogen": { label: "Gemini 4 Hydrogen", efforts: HERMES_EFFORTS },
+  "gemini-carbon": { label: "Gemini 4 Carbon", efforts: HERMES_EFFORTS },
   "nemotron-ultra": { label: "Nemotron 3 Ultra", efforts: HERMES_EFFORTS },
+  "nemotron-super": { label: "Nemotron 3.5 Super VL", efforts: HERMES_EFFORTS },
   "nemotron-lightning": { label: "Nemotron 3.5 Lightning", efforts: HERMES_EFFORTS },
 };
 const FIRST_ROWS = [

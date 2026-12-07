@@ -32,9 +32,9 @@ The rows start as:
 | opus | medium |
 
 - A row's model is one of `haiku`, `sonnet`, `opus` and `fable`: Claude Haiku 5.5, Sonnet 5.5,
-  Opus 5.5 and Fable 5.2. Or it is one of `gemini-neon`, `gemini-hydrogen`, `nemotron-ultra` and
-  `nemotron-lightning`: Gemini 4 Neon, Gemini 4 Hydrogen, Nemotron 3 Ultra and Nemotron 3.5
-  Lightning. Hermes runs those four, through OpenRouter, so the worker needs `OPENROUTER_API_KEY`
+  Opus 5.5 and Fable 5.2. Or it is one of `gemini-neon`, `gemini-hydrogen`, `gemini-carbon`, `nemotron-ultra`,
+  `nemotron-super` and `nemotron-lightning`: Gemini 4 Neon, Hydrogen and Carbon, and Nemotron 3
+  Ultra, Nemotron 3.5 Super VL and Nemotron 3.5 Lightning. Hermes runs those six, through OpenRouter, so the worker needs `OPENROUTER_API_KEY`
   (`examples/extensions/make-sandbox.sh`).
 - A Claude model's effort is one of `low`, `medium`, `high`, `xhigh` and `max`. A Gemini or
   Nemotron model's effort is one of `low`, `medium` and `high`.

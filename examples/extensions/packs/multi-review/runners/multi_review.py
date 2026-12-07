@@ -52,9 +52,11 @@ MODELS = {
     # Hermes reaches these through OpenRouter. The flow's plan holds the same names and efforts.
     "gemini-neon": Model(HERMES, "openrouter", "google/gemini-4-neon", HERMES_EFFORTS),
     "gemini-hydrogen": Model(HERMES, "openrouter", "google/gemini-4-hydrogen", HERMES_EFFORTS),
+    "gemini-carbon": Model(HERMES, "openrouter", "google/gemini-4-carbon", HERMES_EFFORTS),
     "nemotron-ultra": Model(
         HERMES, "openrouter", "nvidia/nemotron-3-ultra-550b-a55b", HERMES_EFFORTS
     ),
+    "nemotron-super": Model(HERMES, "openrouter", "nvidia/nemotron-3.5-super-vl", HERMES_EFFORTS),
     "nemotron-lightning": Model(
         HERMES, "openrouter", "nvidia/nemotron-3.5-lightning", HERMES_EFFORTS
     ),

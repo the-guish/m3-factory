@@ -19,7 +19,9 @@ MODELS = {
     "fable": CLAUDE_EFFORTS,
     "gemini-neon": HERMES_EFFORTS,
     "gemini-hydrogen": HERMES_EFFORTS,
+    "gemini-carbon": HERMES_EFFORTS,
     "nemotron-ultra": HERMES_EFFORTS,
+    "nemotron-super": HERMES_EFFORTS,
     "nemotron-lightning": HERMES_EFFORTS,
 }
 """The reviewers' models, each with its efforts. The runner's table holds the same."""
