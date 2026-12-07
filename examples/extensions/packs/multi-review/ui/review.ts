@@ -1,36 +1,20 @@
 // The screen of the flow review_with_report: a pull request's link, the reviewers that review it
-// in parallel, each a model at an effort, and the person's instructions for all of them. The
-// sub-flow multi_review merges their findings, graded by majority vote, and the run then waits on
-// the external queue review-ack until a person acknowledges the report.
+// in parallel, each a harness, one of its models and one of its efforts, and the person's
+// instructions for all of them. The sub-flow multi_review merges their findings, graded by
+// majority vote, and the run then waits on the external queue review-ack until a person
+// acknowledges the report.
 import type { ConsoleError, ConsoleHost } from "m3-console";
+import { type Agent, type AgentChoice, agentChoice, claude, el } from "./agents.ts";
 
 const FLOW = "review_with_report";
-const MODELS: Record<string, string> = {
-  haiku: "Claude Haiku 5.5",
-  sonnet: "Claude Sonnet 5.5",
-  opus: "Claude Opus 5.5",
-  fable: "Claude Fable 5.2",
-};
-const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const FIRST_ROWS = [
-  { model: "haiku", effort: "medium" },
-  { model: "sonnet", effort: "medium" },
-  { model: "opus", effort: "medium" },
+  claude("claude-haiku-5-5", "medium"),
+  claude("claude-sonnet-5-5", "medium"),
+  claude("claude-opus-5-5", "medium"),
 ];
 const MOST = 10;
 const MINUTES = [30, 60, 120];
 const PULL_REQUEST = /^https:\/\/github\.com\/[A-Za-z0-9_.\-]+\/[A-Za-z0-9_.\-]+\/pull\/[0-9]+\/?$/;
-
-/** An element with these children, as the console's page allows: no inline HTML, no style. */
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  props: Partial<HTMLElementTagNameMap[K]> = {},
-  ...children: (Node | string)[]
-): HTMLElementTagNameMap[K] {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...children);
-  return node;
-}
 
 function field(label: string, control: HTMLElement, hint = ""): HTMLLabelElement {
   return el(
@@ -42,16 +26,6 @@ function field(label: string, control: HTMLElement, hint = ""): HTMLLabelElement
   );
 }
 
-function choice(name: string, values: Record<string, string>, value: string): HTMLSelectElement {
-  const select = el(
-    "select",
-    { name },
-    ...Object.entries(values).map(([v, label]) => el("option", { value: v }, label)),
-  );
-  select.value = value;
-  return select;
-}
-
 export function mount(root: HTMLElement, host: ConsoleHost): () => void {
   const link = el("input", {
     name: "pull_request",
@@ -61,10 +35,15 @@ export function mount(root: HTMLElement, host: ConsoleHost): () => void {
     pattern: PULL_REQUEST.source,
   });
   const rows = el("tbody");
+  const choices = new Map<HTMLTableRowElement, AgentChoice>();
   const table = el(
     "table",
     { className: "mr-rows" },
-    el("thead", {}, el("tr", {}, el("th", {}, "Reviewer"), el("th", {}, "Model"), el("th", {}, "Effort"), el("th"))),
+    el(
+      "thead",
+      {},
+      el("tr", {}, el("th", {}, "Reviewer"), el("th", {}, "Harness"), el("th", {}, "Model"), el("th", {}, "Effort"), el("th")),
+    ),
     rows,
   );
   table.dataset.testid = "mr-reviewers";
@@ -72,36 +51,30 @@ export function mount(root: HTMLElement, host: ConsoleHost): () => void {
 
   const renumber = () => {
     [...rows.rows].forEach((row, i) => {
-      row.cells[0].textContent = `reviewer-${i + 1}`;
-      const model = row.querySelector<HTMLSelectElement>("select[name=model]")!;
-      const effort = row.querySelector<HTMLSelectElement>("select[name=effort]")!;
-      model.setAttribute("aria-label", `Model of reviewer-${i + 1}`);
-      effort.setAttribute("aria-label", `Effort of reviewer-${i + 1}`);
+      const who = `reviewer-${i + 1}`;
+      row.cells[0].textContent = who;
+      choices.get(row)!.name(who);
       const remove = row.querySelector<HTMLButtonElement>("button")!;
-      remove.setAttribute("aria-label", `Remove reviewer-${i + 1}`);
+      remove.setAttribute("aria-label", `Remove ${who}`);
       remove.disabled = rows.rows.length === 1;
     });
     add.disabled = rows.rows.length >= MOST;
   };
-  const addRow = (model: string, effort: string) => {
+  const addRow = (agent: Agent) => {
+    const choice = agentChoice(agent, () => {});
     const remove = el("button", { className: "btn ghost", type: "button" }, "Remove");
-    const row = el(
-      "tr",
-      {},
-      el("td"),
-      el("td", {}, choice("model", MODELS, model)),
-      el("td", {}, choice("effort", Object.fromEntries(EFFORTS.map((e) => [e, e])), effort)),
-      el("td", {}, remove),
-    );
+    const row = el("tr", {}, el("td"), ...choice.cells.map((c) => el("td", {}, c)), el("td", {}, remove));
+    choices.set(row, choice);
     remove.addEventListener("click", () => {
+      choices.delete(row);
       row.remove();
       renumber();
     });
     rows.append(row);
     renumber();
   };
-  FIRST_ROWS.forEach((r) => addRow(r.model, r.effort));
-  add.addEventListener("click", () => addRow("sonnet", "medium"));
+  FIRST_ROWS.forEach(addRow);
+  add.addEventListener("click", () => addRow(claude("claude-sonnet-5-5", "medium")));
 
   const instructions = el("textarea", {
     name: "instructions",
@@ -137,10 +110,7 @@ export function mount(root: HTMLElement, host: ConsoleHost): () => void {
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
     button.disabled = true;
-    const reviewers = [...rows.rows].map((row) => ({
-      model: row.querySelector<HTMLSelectElement>("select[name=model]")!.value,
-      effort: row.querySelector<HTMLSelectElement>("select[name=effort]")!.value,
-    }));
+    const reviewers = [...rows.rows].map((row) => choices.get(row)!.value());
     const deadline = new Date(Date.now() + Number(minutes.value) * 60_000);
     status.replaceChildren("Starting the run…");
     status.className = "mr-status";

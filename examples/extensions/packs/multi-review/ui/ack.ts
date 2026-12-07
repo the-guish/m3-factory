@@ -3,6 +3,7 @@
 // merged findings, and Acknowledge completes the task. Each finding opens to the reviewers'
 // own findings that the consolidation merged into it.
 import type { ConsoleError, ConsoleHost } from "m3-console";
+import { modelLabel } from "./agents.ts";
 
 interface Link {
   finding: number;
@@ -29,7 +30,7 @@ interface Finding {
 
 interface Review {
   pull_request: string;
-  reviewers: Record<string, { model: string; effort: string; findings: number }>;
+  reviewers: Record<string, { harness?: string; model: string; effort: string; findings: number }>;
   findings: Group[];
   reviews: Record<string, { summary: string; findings: Finding[] }>;
 }
@@ -144,6 +145,13 @@ function group(g: Group, review: Review): HTMLDetailsElement {
   return details;
 }
 
+/** A reviewer in a few words: "opus · high effort", or "Gemini 4 Neon on Hermes · low effort".
+ * An empty effort, the harness's default, goes unsaid. */
+function reviewerLabel(who: Review["reviewers"][string]): string {
+  const model = modelLabel(who.harness ?? "", who.model);
+  return who.effort ? `${model} · ${who.effort} effort` : model;
+}
+
 /** One reviewer's finding, as it answered it: its line names the reviewer, and opens to the
  * finding. */
 function response(reviewer: string, link: Link, review: Review): HTMLDetailsElement {
@@ -153,7 +161,7 @@ function response(reviewer: string, link: Link, review: Review): HTMLDetailsElem
     "summary",
     {},
     el("strong", {}, reviewer),
-    el("span", { className: "muted" }, who ? `${who.model} · ${who.effort} effort` : ""),
+    el("span", { className: "muted" }, who ? reviewerLabel(who) : ""),
     el("span", { className: `mr-sev mr-sev-${link.severity}` }, link.severity),
   );
   const card = el("details", { className: "mr-response" }, head);

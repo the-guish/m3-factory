@@ -725,17 +725,17 @@ async def test_the_person_s_agents_implement_review_and_consolidate(
     cluster: LocalCluster, github: tuple[StandInGitHub, str]
 ) -> None:
     scripted = agents(github[0], quick=[], deep=[])
-    nemotron = row("nvidia.fabric.opencode", "openrouter", "nvidia/nemotron-3.5-lightning", "")
+    nemotron = row("nvidia.fabric.hermes", "openrouter", "nvidia/nemotron-3.5-lightning", "")
 
     await ended(
         cluster,
         ([], "ready"),
         inputs={
             "implementer_harness": "nvidia.fabric.codex",
-            "implementer_provider": "openrouter",
-            "implementer_model": "openai/gpt-6.2-sol",
+            "implementer_provider": "openai",
+            "implementer_model": "gpt-5.6-terra",
             "implementer_effort": "medium",
-            # Two quick reviewers, of two harnesses, and OpenCode at its own effort.
+            # Two quick reviewers, of two harnesses, and Hermes at its own effort.
             "quick_reviewers": json.dumps(
                 [row("nvidia.fabric.codex", "openai", "gpt-5.6-luna", "low"), nemotron]
             ),
@@ -751,14 +751,14 @@ async def test_the_person_s_agents_implement_review_and_consolidate(
         "adapter_id": "nvidia.fabric.codex",
         "settings": {"reasoning_effort": "medium"},
     }
-    assert implement["model"] == {"provider": "openrouter", "model": "openai/gpt-6.2-sol"}
+    assert implement["model"] == {"provider": "openai", "model": "gpt-5.6-terra"}
     assert scripted.reviewers == [
         ("quick", "gpt-5.6-luna", "low"),
         ("quick", "nvidia/nemotron-3.5-lightning", ""),
         ("deep", "claude-fable-5-2", "xhigh"),
     ]
     assert scripted.consolidators == [
-        ("nvidia.fabric.opencode", "nvidia/nemotron-3.5-lightning", ""),
+        ("nvidia.fabric.hermes", "nvidia/nemotron-3.5-lightning", ""),
         ("nvidia.fabric.claude", "claude-sonnet-5-5", "max"),
     ]
 
@@ -1035,7 +1035,15 @@ async def test_a_wrong_triage_fails_the_run_with_the_reason(
         ({"branch": "/feature"}, "branch: expected a branch"),
         ({"task": "  "}, "task: expected the task's description"),
         ({"implementer_harness": "nvidia.fabric.aider"}, "implementer: expected a harness"),
-        ({"implementer_model": "openai/gpt-6.2-sol"}, "implementer: .* has no such model"),
+        # Codex on OpenRouter is off the lists.
+        (
+            {
+                "implementer_harness": "nvidia.fabric.codex",
+                "implementer_provider": "openrouter",
+                "implementer_model": "openai/gpt-6.2-sol",
+            },
+            "implementer: .* has no such model",
+        ),
         ({"implementer_effort": "huge"}, "implementer: .* takes an effort"),
         ({"quick_reviewers": "[]"}, "the quick review's reviewers: expected one row"),
         (
@@ -1043,7 +1051,7 @@ async def test_a_wrong_triage_fails_the_run_with_the_reason(
             "the deep review's reviewers: row 2",
         ),
         (
-            {"deep_consolidator": json.dumps(row("nvidia.fabric.opencode", "x", "y", ""))},
+            {"deep_consolidator": json.dumps(row("nvidia.fabric.hermes", "x", "y", ""))},
             "the deep review's consolidator: .* has no such model",
         ),
     ],
