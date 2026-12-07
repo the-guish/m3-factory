@@ -190,8 +190,8 @@ CI on the fix. It loops until CI passes.
 | input | what |
 |---|---|
 | `pull_request` | its link, such as `https://github.com/owner/name/pull/7` |
-| `agent` | `claude`, Claude Code on Opus 5.5; or `codex`, Codex on GPT-5.6 Luna, on the person's ChatGPT plan. Or a row of harness, provider and model, as JSON, as `multi_review`'s rows name them: `full_cycle_code_review` passes its implementer so |
-| `effort` | `low`, `medium`, `high`, `xhigh` or `max` for `claude`; `low`, `medium` or `high` for `codex`; for a row, one of its harness's, or empty for the harness's default |
+| `agent` | a row of harness, provider and model, as JSON, as `multi_review`'s rows name them. `full_cycle_code_review` passes its implementer |
+| `effort` | one of the harness's efforts, or empty for the harness's default |
 
 The run has no deadline. A round waits as long as CI runs, and each fix's agent works for
 `MULTI_REVIEW_CI_FIX_MINUTES`, 60 by default.

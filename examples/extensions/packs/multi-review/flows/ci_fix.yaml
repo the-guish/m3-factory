@@ -17,13 +17,11 @@ version: 1.1.0
 inputs:
   # The link of the pull request, such as https://github.com/example/web/pull/7.
   pull_request: string
-  # The agent of the fixes: claude (Claude Code, on Opus 5.5) or codex (Codex, on GPT-5.6 Luna,
-  # on the person's ChatGPT plan). Or a row of harness, provider and model, as JSON, as
-  # multi_review's rows name them:
-  # {"harness": "nvidia.fabric.hermes", "model_provider": "openrouter", "model": "..."}.
+  # The agent of the fixes: a row of harness, provider and model, as JSON, as multi_review's
+  # rows name them. full_cycle_code_review passes its implementer:
+  # {"harness": "nvidia.fabric.claude", "model_provider": "anthropic", "model": "claude-opus-5-5"}.
   agent: string
-  # The agent's effort: low, medium, high, xhigh or max for claude; low, medium or high for codex;
-  # one of the harness's for a row, or empty for its default.
+  # The agent's effort: one of the harness's, or empty for its default.
   effort: string
 
 output: tasks.ci_report
