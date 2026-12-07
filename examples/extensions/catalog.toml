@@ -112,8 +112,18 @@ label = "Gemini 4 Hydrogen"
 
 [[agents.models]]
 provider = "openrouter"
+model = "google/gemini-4-carbon"
+label = "Gemini 4 Carbon"
+
+[[agents.models]]
+provider = "openrouter"
 model = "nvidia/nemotron-3-ultra-550b-a55b"
 label = "Nemotron 3 Ultra"
+
+[[agents.models]]
+provider = "openrouter"
+model = "nvidia/nemotron-3.5-super-vl"
+label = "Nemotron 3.5 Super VL"
 
 [[agents.models]]
 provider = "openrouter"
