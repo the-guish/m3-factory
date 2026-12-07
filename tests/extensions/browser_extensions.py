@@ -21,6 +21,7 @@ from playwright.sync_api import Browser, ConsoleMessage, Page, Route, expect
 
 RUN_TIMEOUT = 60.0
 PULL_REQUEST = "https://github.com/example/web/pull/11"
+CLAUDE = "nvidia.fabric.claude"
 
 
 @pytest.fixture
@@ -217,9 +218,9 @@ def test_a_person_edits_the_reviewers_and_starts_a_review_with_report(page: Page
     assert run["status"] == "succeeded", run
     assert run["inputs"]["instructions"] == "Look at the session handling."
     assert run["output"]["reviewers"] == {
-        "reviewer-1": {"model": "haiku", "effort": "medium", "findings": 1},
-        "reviewer-2": {"model": "opus", "effort": "high", "findings": 2},
-        "reviewer-3": {"model": "haiku", "effort": "medium", "findings": 1},
+        "reviewer-1": {"harness": CLAUDE, "model": "haiku", "effort": "medium", "findings": 1},
+        "reviewer-2": {"harness": CLAUDE, "model": "opus", "effort": "high", "findings": 2},
+        "reviewer-3": {"harness": CLAUDE, "model": "haiku", "effort": "medium", "findings": 1},
     }
     # Two Haikus say high and Opus blocker: the majority is high.
     first = run["output"]["findings"][0]
