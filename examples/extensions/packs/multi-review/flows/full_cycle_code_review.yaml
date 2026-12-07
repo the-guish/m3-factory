@@ -1,7 +1,7 @@
 # A task, from its description to a pull request that a person calls ready.
 # docs/full_cycle_code_review.md draws the flow and its sub-flows.
 name: full_cycle_code_review
-version: 2.0.0
+version: 3.0.0
 
 inputs:
   # The task's description, as the agent reads it.
@@ -11,12 +11,27 @@ inputs:
   branch: string
   # The repository on GitHub, as owner/name. The code worker keeps a clone of it.
   repository: string
+  # The implementer: the harness, the model's provider, the model and the effort of every code
+  # task of the agent, as the console's "+ Code Task" names them. An empty effort is the
+  # harness's default.
+  implementer_harness: string
+  implementer_provider: string
+  implementer_model: string
+  implementer_effort: string
+  # The reviewers of the quick review, as multi_review's reviewers, and its consolidator, as
+  # multi_review's consolidator.
+  quick_reviewers: string
+  quick_consolidator: string
+  # The reviewers of the deep review, as multi_review's reviewers, and its consolidator, as
+  # multi_review's consolidator.
+  deep_reviewers: string
+  deep_consolidator: string
 
 output: tasks.report
 
 steps:
-  # Checks the inputs, and creates the person's branch from main when GitHub has none. Its
-  # result is the agent's branch, m3/<branch>.
+  # Checks the inputs, the agents among them, and creates the person's branch from main when
+  # GitHub has none. Its result is the agent's branch, m3/<branch>.
   prepare:
     queue: m3-functions
     handler: multi_review_full_cycle:prepare
@@ -24,6 +39,14 @@ steps:
       repository: inputs.repository
       branch: inputs.branch
       task: inputs.task
+      implementer_harness: inputs.implementer_harness
+      implementer_provider: inputs.implementer_provider
+      implementer_model: inputs.implementer_model
+      implementer_effort: inputs.implementer_effort
+      quick_reviewers: inputs.quick_reviewers
+      quick_consolidator: inputs.quick_consolidator
+      deep_reviewers: inputs.deep_reviewers
+      deep_consolidator: inputs.deep_consolidator
 
   # The person's loop. It ends once a person presses Ready. A person who still asks for a rework
   # in the twentieth round fails the run.
@@ -43,6 +66,14 @@ steps:
           repository: inputs.repository
           work_branch: tasks.prepare
           rounds: past.flows.round
+          implementer_harness: inputs.implementer_harness
+          implementer_provider: inputs.implementer_provider
+          implementer_model: inputs.implementer_model
+          implementer_effort: inputs.implementer_effort
+          quick_reviewers: inputs.quick_reviewers
+          quick_consolidator: inputs.quick_consolidator
+          deep_reviewers: inputs.deep_reviewers
+          deep_consolidator: inputs.deep_consolidator
 
       # The exit condition. Inside the loop, flows.round is every round so far, this one last.
       approved:

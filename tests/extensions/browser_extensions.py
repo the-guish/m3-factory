@@ -17,10 +17,11 @@ import urllib.request
 from typing import Any
 
 import pytest
-from playwright.sync_api import Browser, ConsoleMessage, Page, expect
+from playwright.sync_api import Browser, ConsoleMessage, Page, Route, expect
 
 RUN_TIMEOUT = 60.0
 PULL_REQUEST = "https://github.com/example/web/pull/11"
+CLAUDE = "nvidia.fabric.claude"
 
 
 @pytest.fixture
@@ -217,9 +218,9 @@ def test_a_person_edits_the_reviewers_and_starts_a_review_with_report(page: Page
     assert run["status"] == "succeeded", run
     assert run["inputs"]["instructions"] == "Look at the session handling."
     assert run["output"]["reviewers"] == {
-        "reviewer-1": {"model": "haiku", "effort": "medium", "findings": 1},
-        "reviewer-2": {"model": "opus", "effort": "high", "findings": 2},
-        "reviewer-3": {"model": "haiku", "effort": "medium", "findings": 1},
+        "reviewer-1": {"harness": CLAUDE, "model": "haiku", "effort": "medium", "findings": 1},
+        "reviewer-2": {"harness": CLAUDE, "model": "opus", "effort": "high", "findings": 2},
+        "reviewer-3": {"harness": CLAUDE, "model": "haiku", "effort": "medium", "findings": 1},
     }
     # Two Haikus say high and Opus blocker: the majority is high.
     first = run["output"]["findings"][0]
@@ -259,6 +260,80 @@ def test_the_full_cycle_screen_refuses_a_branch_git_refuses(page: Page) -> None:
     assert form.get_by_label("Branch").evaluate("e => e.validationMessage")
     # The screen triage is off the menu: My Queue opens it with its task.
     expect(page.get_by_role("link", name="Triage a review")).to_have_count(0)
+    assert errors == []
+
+
+def test_the_full_cycle_screen_folds_each_review_s_agents(page: Page) -> None:
+    errors: list[str] = []
+    page.on("console", lambda message: errors.extend(_error_of(message)))
+    sent: list[dict[str, Any]] = []
+
+    def answer(route: Route) -> None:
+        sent.append(json.loads(route.request.post_data or "{}")["inputs"])
+        route.fulfill(status=201, json={"run_id": "0123456789abcdef"})
+
+    page.route("**/api/flows/full_cycle_code_review/runs", answer)
+    page.goto("/ui/#/x/multi-review/cycle")
+    form = page.locator("form.mr-form")
+    quick = form.locator('details[data-tier="quick"]')
+    deep = form.locator('details[data-tier="deep"]')
+
+    # Each review is folded, under a line that says its reviewers and its consolidator.
+    expect(quick.locator(":scope > summary")).to_contain_text(
+        "Claude Sonnet 5.5 · high \N{MULTIPLICATION SIGN}2, Claude Opus 5.5 · high; "
+        "consolidation: Claude Opus 5.5 · medium"
+    )
+    expect(deep.locator(":scope > summary")).to_contain_text(
+        "Claude Opus 5.5 · xhigh \N{MULTIPLICATION SIGN}2, Claude Fable 5.2 · xhigh"
+    )
+    expect(form.get_by_label("Model of quick reviewer-1")).to_be_hidden()
+    quick.locator(":scope > summary").click()
+    # The models and the efforts follow the harness: OpenCode takes no effort.
+    form.get_by_label("Harness of quick reviewer-3").select_option("nvidia.fabric.opencode")
+    expect(form.get_by_label("Effort of quick reviewer-3")).to_be_disabled()
+    # A new reviewer is the last one again.
+    form.get_by_role("button", name="Add a quick reviewer").click()
+    expect(form.get_by_label("Harness of quick reviewer-4")).to_have_value("nvidia.fabric.opencode")
+    form.get_by_role("button", name="Remove quick reviewer-1").click()
+    form.get_by_label("Effort of the quick consolidator").select_option("low")
+    expect(quick.locator(":scope > summary")).to_contain_text(
+        "Claude Sonnet 5.5 · high, Nemotron 3 Ultra on OpenCode \N{MULTIPLICATION SIGN}2; "
+        "consolidation: Claude Opus 5.5 · low"
+    )
+    expect(deep).to_have_js_property("open", False)
+    form.get_by_label("Harness of the implementer").select_option("nvidia.fabric.codex")
+    expect(form.get_by_label("Model of the implementer").locator("option:checked")).to_have_text(
+        "GPT-6.2 Sol"
+    )
+    form.get_by_label("Task").fill("Add a health check endpoint.")
+    form.get_by_label("Repository").fill("example/web")
+    form.get_by_label("Branch").fill("feature/health-check")
+    form.get_by_role("button", name="Start the full cycle").click()
+
+    expect(page).to_have_url(re.compile(r"/ui/#/my-runs$"))
+    (inputs,) = sent
+    assert inputs["implementer_harness"] == "nvidia.fabric.codex"
+    assert inputs["implementer_provider"] == "openrouter"
+    assert inputs["implementer_model"] == "openai/gpt-6.2-sol"
+    assert inputs["implementer_effort"] == "high"
+    opencode = {
+        "harness": "nvidia.fabric.opencode",
+        "model_provider": "openrouter",
+        "model": "nvidia/nemotron-3-ultra-550b-a55b",
+        "effort": "",
+    }
+    assert json.loads(inputs["quick_reviewers"]) == [
+        {
+            "harness": "nvidia.fabric.claude",
+            "model_provider": "anthropic",
+            "model": "claude-sonnet-5-5",
+            "effort": "high",
+        },
+        opencode,
+        opencode,
+    ]
+    assert json.loads(inputs["quick_consolidator"])["effort"] == "low"
+    assert len(json.loads(inputs["deep_reviewers"])) == 3
     assert errors == []
 
 

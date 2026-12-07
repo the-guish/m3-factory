@@ -342,10 +342,10 @@ case $(task_error "$run") in
 *'"result":{"status":"acknowledged","completed_by":{"name":"Ada of the journey"'*) ;;
 *) fail "neorc holds no acknowledgement by Ada for the run $run: $(task_error "$run")" ;;
 esac
-for expected in '"status":"succeeded"' '"reviewer-3":{"model":"opus","effort":"medium","findings":2}' \
+for expected in '"status":"succeeded"' '"reviewer-3":{"harness":"nvidia.fabric.claude","model":"opus","effort":"medium","findings":2}' \
     '"key":"G1","title":"Session token compared in variable time","description":' \
     '"severity":"blocker","links":{"reviewer-1":{"finding":1,"severity":"high"}' \
-    '"consolidated_by":{"model":"opus","effort":"medium"}'; do
+    '"consolidated_by":{"harness":"nvidia.fabric.claude","model":"opus","effort":"medium"}'; do
     case $answer in
     *"$expected"*) ;;
     *) fail "the run $run holds no $expected: $answer" ;;

@@ -3,10 +3,12 @@ in a pull request's CI, on the pull request's own branch.
 
 The flow ci_fix hands it a brief, in the task's ``prompt``, as one string of JSON: the pull
 request, its branch and head, the agent and its effort, and the failed checks with the end of
-their logs. The runner turns it into a code task whose base and branch are both the pull
-request's branch. The code worker checks the branch out, its agent commits the fix there, and the
-worker pushes the branch: the pull request gets the fix, and its CI runs again. The worker finds
-the pull request open on the branch, and opens no other.
+their logs. The agent is a name of ``AGENTS``, or a row of harness, provider and model that the
+function ``plan`` checked: full_cycle_code_review's implementer. The runner turns it into a
+code task whose base and branch are both the pull request's branch. The code worker checks the
+branch out, its agent commits the fix there, and the worker pushes the branch: the pull request
+gets the fix, and its CI runs again. The worker finds the pull request open on the branch, and
+opens no other.
 
 The code worker pushes a branch under ``m3/`` alone, as every code task's: the flow takes the
 pull requests of m3-factory's own code tasks. The runner asks the agent that
@@ -91,22 +93,37 @@ def question(brief: dict[str, Any]) -> str:
     )
 
 
-def code_task(brief: dict[str, Any]) -> dict[str, Any]:
-    """The code task of a fix: the pull request's branch is both its base and its branch."""
-    agent = AGENTS.get(str(brief.get("agent")))
+def _agent(brief: dict[str, Any]) -> tuple[str, str, str, str]:
+    """The harness, provider, model and effort of the brief's agent: a row, or a name of
+    ``AGENTS``."""
+    named, effort = brief.get("agent"), str(brief.get("effort") or "")
+    if isinstance(named, dict):
+        if not all(isinstance(named.get(k), str) for k in ("harness", "model_provider", "model")):
+            raise ValueError(f"agent: expected a row of harness, provider and model: {named!r}")
+        return named["harness"], named["model_provider"], named["model"], effort
+    agent = AGENTS.get(str(named))
     if agent is None:
-        raise ValueError(f"agent: expected one of {', '.join(AGENTS)}: {brief.get('agent')!r}")
-    effort = str(brief.get("effort"))
+        raise ValueError(f"agent: expected one of {', '.join(AGENTS)}: {named!r}")
     if effort not in agent["efforts"]:
-        raise ValueError(f"effort: {brief['agent']} takes one of {', '.join(agent['efforts'])}")
+        raise ValueError(f"effort: {named} takes one of {', '.join(agent['efforts'])}")
+    return agent["harness"], agent["provider"], agent["model"], effort
+
+
+def code_task(brief: dict[str, Any]) -> dict[str, Any]:
+    """The code task of a fix: the pull request's branch is both its base and its branch. An
+    empty effort is the harness's default."""
+    harness, provider, model, effort = _agent(brief)
     branch = task_branch(str(brief["branch"]))
     return {
         "kind": "code",
         "repositories": [{"name": str(brief["repository"]), "base_branch": branch}],
         "branch": branch,
         "prompt": question(brief),
-        "harness": {"adapter_id": agent["harness"], "settings": {"reasoning_effort": effort}},
-        "model": {"provider": agent["provider"], "model": agent["model"]},
+        "harness": {
+            "adapter_id": harness,
+            "settings": {"reasoning_effort": effort} if effort else {},
+        },
+        "model": {"provider": provider, "model": model},
     }
 
 

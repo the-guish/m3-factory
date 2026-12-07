@@ -424,12 +424,31 @@ async def test_a_head_without_ci_fails_the_round(
     assert "but the skipped DCO sign-off and no AI" in errors
 
 
+OPENCODE = {
+    "harness": "nvidia.fabric.opencode",
+    "model_provider": "openrouter",
+    "model": "nvidia/nemotron-3.5-lightning",
+}
+
+
 @pytest.mark.parametrize(
     ("inputs", "error"),
     [
         ({"pull_request": "https://gitlab.com/example/web/-/merge_requests/7"}, "pull_request"),
         ({"agent": "opencode"}, "agent: expected one of claude, codex"),
         ({"agent": "codex", "effort": "max"}, "effort: codex takes one of low, medium, high"),
+        ({"agent": "{not json"}, "agent: expected a name or a JSON row"),
+        (
+            {"agent": '{"harness": "nvidia.fabric.opencode", "model_provider": "openrouter"}'},
+            "agent: nvidia.fabric.opencode has no such model",
+        ),
+        (
+            {
+                "agent": json.dumps(OPENCODE),
+                "effort": "high",
+            },
+            "agent: nvidia.fabric.opencode takes an effort of none",
+        ),
     ],
 )
 def test_plan_refuses_inputs_off_the_lists(inputs: dict[str, str], error: str) -> None:
@@ -437,6 +456,21 @@ def test_plan_refuses_inputs_off_the_lists(inputs: dict[str, str], error: str) -
 
     with pytest.raises(ValueError, match=re.escape(error)):
         multi_review_ci.plan(**given)
+
+
+def test_an_agent_may_be_a_row_of_harness_provider_and_model() -> None:
+    sys.path.insert(0, str(PACK / "runners"))
+    from multi_review_fix import code_task
+
+    plan = multi_review_ci.plan(PULL_REQUEST, json.dumps(OPENCODE), "")
+    assert (plan["agent"], plan["effort"]) == (OPENCODE, "")
+    ci = {"branch": BRANCH, "head": _sha(1), "title": "Fix the login."}
+    brief = json.loads(multi_review_ci.brief(plan, {**ci, "failures": [], "more_failures": []}))
+
+    asked = code_task(brief)
+    # OpenCode takes no effort: the harness keeps its own.
+    assert asked["harness"] == {"adapter_id": "nvidia.fabric.opencode", "settings": {}}
+    assert asked["model"] == {"provider": "openrouter", "model": "nvidia/nemotron-3.5-lightning"}
 
 
 def test_plan_parses_the_pull_request() -> None:

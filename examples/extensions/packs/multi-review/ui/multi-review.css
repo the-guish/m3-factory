@@ -35,12 +35,14 @@
 .mr-response > summary { padding: 6px 10px; }
 .mr-response > p { margin: 4px 10px 4px 34px; }
 .mr-response[open] > p:last-child { margin-bottom: 10px; }
-/* The screen triage, of full_cycle_code_review: a card per finding, with its three decisions. */
-.mr-card { border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); padding: 8px 10px; display: grid; gap: 6px; }
-.mr-card > p { margin: 0; }
+/* The screen triage, of full_cycle_code_review: a card per finding, whose line opens as a merged
+   finding's does, and its three decisions under the line, folded or not. */
+.mr-card { border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); }
 .mr-card[data-decision] { border-left: 3px solid var(--accent); }
-.mr-card-head { display: flex; gap: 8px; align-items: baseline; }
-.mr-card textarea { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--ink); min-height: 48px; resize: vertical; }
+.mr-card > .mr-group { border: 0; background: transparent; }
+.mr-card textarea { display: block; box-sizing: border-box; width: calc(100% - 20px); font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--ink); min-height: 48px; resize: vertical; }
+/* Under the line, past its chevron. */
+.mr-card > .mr-choices { padding: 0 10px 8px 30px; }
 .mr-choices { display: flex; gap: 6px; }
 .mr-choice { font: inherit; cursor: pointer; padding: 2px 12px; border: 1px solid var(--line); border-radius: var(--pill); background: transparent; color: var(--ink); }
 .mr-choice:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
@@ -48,4 +50,9 @@
 .mr-choice[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--panel); font-weight: 600; }
 .mr-state { font-size: 0.85em; font-weight: 600; padding: 0 6px; border: 1px solid currentColor; border-radius: var(--pill); color: var(--muted); }
 .mr-state-stuck { color: var(--leased); }
+/* The screen cycle: a panel per review, which folds its reviewers and its consolidator under one
+   line, as a merged finding folds its reviewers' findings. */
+.mr-panels { display: grid; gap: 6px; }
+.mr-panel > summary .mr-title { font-size: 0.9em; }
+.mr-rows tfoot td { border-top: 1px dashed var(--line); padding-top: 6px; }
 .mr-actions > .muted { align-self: center; }

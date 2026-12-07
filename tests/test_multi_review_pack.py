@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import sys
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -36,7 +37,7 @@ ACKNOWLEDGEMENTS = "review-ack"
 
 sys.path.insert(0, str(PACK / "runners"))
 from multi_review import Consolidation, majority, problems_of  # noqa: E402
-from multi_review_functions import plan  # noqa: E402
+from multi_review_functions import AGENTS, collect, plan  # noqa: E402
 from packs_testing import code_location, forget_modules  # noqa: E402
 
 
@@ -55,6 +56,11 @@ def review_of(*rows: tuple[str, str], instructions: str = "") -> dict[str, JsonV
         "instructions": instructions,
         "deadline": DEADLINE,
     }
+
+
+def multi_review_of(*rows: tuple[str, str], instructions: str = "") -> dict[str, JsonValue]:
+    """multi_review's inputs: review_with_report's, and an empty consolidator, Opus at medium."""
+    return {**review_of(*rows, instructions=instructions), "consolidator": ""}
 
 
 THREE = (("haiku", "medium"), ("sonnet", "medium"), ("opus", "medium"))
@@ -81,16 +87,17 @@ async def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncItera
 async def test_three_reviewers_and_one_consolidation_grade_by_majority(
     cluster: LocalCluster,
 ) -> None:
-    run = await cluster.run("multi_review", review_of(*THREE), timeout=60)
+    run = await cluster.run("multi_review", multi_review_of(*THREE), timeout=60)
 
     assert run.status is RunStatus.SUCCEEDED, run.reason
     report: Any = run.output
+    claude = "nvidia.fabric.claude"
     assert report["reviewers"] == {
-        "reviewer-1": {"model": "haiku", "effort": "medium", "findings": 1},
-        "reviewer-2": {"model": "sonnet", "effort": "medium", "findings": 2},
-        "reviewer-3": {"model": "opus", "effort": "medium", "findings": 2},
+        "reviewer-1": {"harness": claude, "model": "haiku", "effort": "medium", "findings": 1},
+        "reviewer-2": {"harness": claude, "model": "sonnet", "effort": "medium", "findings": 2},
+        "reviewer-3": {"harness": claude, "model": "opus", "effort": "medium", "findings": 2},
     }
-    assert report["consolidated_by"] == {"model": "opus", "effort": "medium"}
+    assert report["consolidated_by"] == {"harness": claude, "model": "opus", "effort": "medium"}
     g1, g2 = report["findings"]
     # Haiku says high, Sonnet and Opus blocker: the majority is blocker.
     assert g1["key"] == "G1"
@@ -134,7 +141,7 @@ async def test_each_reviewer_asks_its_own_model_at_its_effort_with_the_instructi
 
     run = await cluster.run(
         "multi_review",
-        review_of(("haiku", "low"), ("haiku", "max"), instructions="Look at the SQL alone."),
+        multi_review_of(("haiku", "low"), ("haiku", "max"), instructions="Look at the SQL alone."),
         timeout=60,
     )
 
@@ -156,8 +163,71 @@ async def test_each_reviewer_asks_its_own_model_at_its_effort_with_the_instructi
     assert '"reviewer": "reviewer-2"' in consolidation["prompt"]
 
 
+async def test_a_row_names_its_harness_and_the_consolidator_its_own_agent(
+    cluster: LocalCluster,
+) -> None:
+    asked: list[dict[str, Any]] = []
+
+    class Agent(Runner):
+        async def run(self, task: Task, deadline: datetime) -> Outcome:
+            inputs: Any = task.inputs
+            asked.append(inputs)
+            if "summary" in inputs["answer_schema"]["properties"]:
+                return Outcome(
+                    result={"response": {"summary": "ok", "findings": []}, "usage": None}
+                )
+            return Outcome(result={"response": {"findings": []}, "usage": None})
+
+    use_runner(Agent(), "stand-in-agent")
+    codex = {
+        "harness": "nvidia.fabric.codex",
+        "model_provider": "openrouter",
+        "model": "openai/gpt-6.2-sol",
+        "effort": "high",
+    }
+    opencode = {
+        "harness": "nvidia.fabric.opencode",
+        "model_provider": "openrouter",
+        "model": "google/gemini-4-neon",
+        "effort": "",
+    }
+
+    run = await cluster.run(
+        "multi_review",
+        {
+            **multi_review_of(),
+            "reviewers": json.dumps([codex]),
+            "consolidator": json.dumps(opencode),
+        },
+        timeout=60,
+    )
+
+    assert run.status is RunStatus.SUCCEEDED, run.reason
+    reviewer, consolidation = asked
+    assert reviewer["harness"] == {
+        "adapter_id": "nvidia.fabric.codex",
+        "settings": {"reasoning_effort": "high"},
+    }
+    assert reviewer["model"] == {"provider": "openrouter", "model": "openai/gpt-6.2-sol"}
+    # OpenCode takes no effort: the harness keeps its own.
+    assert consolidation["harness"] == {"adapter_id": "nvidia.fabric.opencode", "settings": {}}
+    assert consolidation["model"] == {"provider": "openrouter", "model": "google/gemini-4-neon"}
+    report: Any = run.output
+    assert report["reviewers"]["reviewer-1"] == {
+        "harness": "nvidia.fabric.codex",
+        "model": "openai/gpt-6.2-sol",
+        "effort": "high",
+        "findings": 0,
+    }
+    assert report["consolidated_by"] == {
+        "harness": "nvidia.fabric.opencode",
+        "model": "google/gemini-4-neon",
+        "effort": "",
+    }
+
+
 async def test_a_reviewer_off_the_lists_fails_the_plan(cluster: LocalCluster) -> None:
-    run = await cluster.run("multi_review", review_of(("gpt", "medium")), timeout=30)
+    run = await cluster.run("multi_review", multi_review_of(("gpt", "medium")), timeout=30)
 
     assert run.status is RunStatus.FAILED
 
@@ -166,11 +236,63 @@ def test_plan_keys_the_reviewers_by_row_with_the_instructions() -> None:
     reviewers = json.dumps([dict(model=m, effort=e) for m, e in THREE])
 
     briefs = [json.loads(brief) for brief in plan(reviewers, " ")]
-    assert briefs == [
+    assert [{k: v for k, v in b.items() if k != "agent"} for b in briefs] == [
         {"key": "reviewer-1", "model": "haiku", "effort": "medium", "instructions": ""},
         {"key": "reviewer-2", "model": "sonnet", "effort": "medium", "instructions": ""},
         {"key": "reviewer-3", "model": "opus", "effort": "medium", "instructions": ""},
     ]
+    # A row without a harness is Claude Code's.
+    assert briefs[0]["agent"] == {
+        "harness": "nvidia.fabric.claude",
+        "model_provider": "anthropic",
+        "model": "claude-haiku-5-5",
+        "effort": "medium",
+    }
+
+
+def test_a_row_may_name_hermes_on_a_model_of_openrouter() -> None:
+    carbon = {
+        "harness": "nvidia.fabric.hermes",
+        "model_provider": "openrouter",
+        "model": "google/gemini-4-carbon",
+        "effort": "high",
+    }
+
+    (brief,) = [json.loads(b) for b in plan(json.dumps([carbon]), "")]
+    assert brief["agent"] == carbon
+    with pytest.raises(ValueError, match="takes an effort of"):
+        plan(json.dumps([{**carbon, "effort": "xhigh"}]), "")
+
+
+def test_the_full_cycle_screen_offers_the_agents_that_plan_takes() -> None:
+    """ui/agents.ts lists each harness's efforts and models, as AGENTS does."""
+    screen = (PACK / "ui" / "agents.ts").read_text()
+    offered: dict[str, tuple[tuple[str, ...], set[tuple[str, str]]]] = {}
+    for block in re.findall(
+        r"\{\s*id: [^{]*?efforts: \[[^\]]*\],\s*models: \[.*?\],\s*\}", screen, re.S
+    ):
+        harness = re.search(r'id: (?:"([^"]+)"|CLAUDE)', block)
+        assert harness is not None
+        efforts = tuple(re.findall(r'"([^"]+)"', re.search(r"efforts: \[([^\]]*)\]", block)[1]))  # type: ignore[index]
+        models = set(re.findall(r'provider: "([^"]+)", model: "([^"]+)"', block))
+        offered[harness[1] or "nvidia.fabric.claude"] = (efforts, models)
+
+    assert offered == {h: (tuple(a["efforts"]), a["models"]) for h, a in AGENTS.items()}
+
+    reviews = [{"reviewer": "reviewer-1", "findings": []}]
+
+    assert json.loads(collect(reviews, ""))["consolidator"] == {
+        "model": "opus",
+        "effort": "medium",
+        "agent": {
+            "harness": "nvidia.fabric.claude",
+            "model_provider": "anthropic",
+            "model": "claude-opus-5-5",
+            "effort": "medium",
+        },
+    }
+    with pytest.raises(ValueError, match="consolidator: expected a model"):
+        collect(reviews, '{"model": "gpt", "effort": "low"}')
 
 
 @pytest.mark.parametrize(
@@ -179,6 +301,18 @@ def test_plan_keys_the_reviewers_by_row_with_the_instructions() -> None:
         ([], "one row at least"),
         ([{"model": "haiku", "effort": "huge"}], "row 1"),
         ([{"model": "haiku", "effort": "low"}] * 11, "10 at most"),
+        ([{"harness": "nvidia.fabric.codex", "model": "claude-opus-5-5"}], "no such model"),
+        (
+            [
+                {
+                    "harness": "nvidia.fabric.codex",
+                    "model_provider": "openai",
+                    "model": "gpt-5.6-luna",
+                    "effort": "max",
+                }
+            ],
+            "takes an effort of",
+        ),
     ],
 )
 def test_plan_refuses_rows_off_the_lists(rows: list[dict[str, str]], error: str) -> None:
