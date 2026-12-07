@@ -419,8 +419,14 @@ fix or the person's triage.
 | medium or more | fewer | `unsure` | the person's triage |
 | medium or more | any | `refuted` | the person's triage |
 
-- **A refuted finding goes to the person**, a unanimous one too. The person may still mark it
-  Fix.
+- **A refuted finding goes to the person**, a unanimous one too, whichever review of the round
+  refuted it. The person may still mark it Fix.
+- **Each round hands on the refuted findings**, of its own review and of the reviews before it
+  in the person's round. The triage shows the findings left of the last review alone, so a
+  refuted finding of an earlier review would be lost there. The triage adds each one that no
+  card holds yet, by title, keyed `E1`, `E2`, ..., with the review it comes from.
+- **A refuted finding leaves the list** when a later review finds it again, by title, and
+  refutes it again, which keeps the later one, or sends it to the fix.
 
 ## The triage
 
@@ -432,7 +438,7 @@ request, how the reviews ended, and one card per finding:
 | on a card | what |
 |---|---|
 | the finding | its key, how many reviewers found it, such as `2/3`, its severity, title, place and description |
-| the verifier | its verdict on the card's line, `Confirmed`, `Refuted`, `Unsure` or `Not verified` for a low finding, and its reason under the description |
+| the verifier | its verdict on the card's line, `Confirmed`, `Refuted`, `Unsure` or `Not verified` for a low finding, and its reason under the description. A card of an earlier review names that review |
 | Fix, Ignore, Defer | three buttons, one pressed at a time |
 | notes | free text, which may stay empty |
 
@@ -458,7 +464,8 @@ Two buttons end the screen, Rework and Ready. The person decides on every card f
 - The cards come from the round's last review: the deep review, unless the quick loop is stuck.
   They hold its findings left, and its findings to fix when a loop is stuck.
 - The findings left of the reviews before it are left out: the last review read the code after
-  them.
+  them. A refuted finding of an earlier review is the exception: it comes as a card of its own,
+  keyed `E1`, `E2`, ..., which names its review ([The verifier](#the-verifier)).
 - A round with no finding left still waits for the person, with no card: Ready or Rework.
 
 ## The rules
@@ -695,7 +702,9 @@ The flow is built on these choices. Each line holds what the flow does, then the
 17. **The verifier's agent.** The implementer's harness, model and effort, in a session of its
     own, which reads the code with no memory of writing it. Other way: an agent of its own,
     chosen on the screen.
-18. **A refuted finding.** It goes to the person, with its reason, a unanimous one too. Other
-    way: the flow drops it, and a wrong verdict loses a true finding.
+18. **A refuted finding.** It goes to the person, with its reason, a unanimous one too, from
+    any review of the round: each round hands the refuted findings on to the triage. Other way:
+    the flow drops it, or keeps the last review's alone, and a wrong verdict loses a true
+    finding.
 19. **A low finding.** The verifier checks none: the votes alone decide, as before. Other way:
     it checks every finding, at the cost of an agent's time on findings that are worth a look.

@@ -28,6 +28,9 @@ round fixes, are:
 - an unsettled finding that the verifier confirmed.
 
 The others are **left** to the person's triage, each with the verifier's verdict and reason.
+The triage shows the findings left of the round's last review. A **refuted** finding of an
+earlier review of the round would be lost there, so each round carries its review's refuted
+findings forward, with those of the reviews before it, and the triage adds them, once each.
 
 The agent's **work** in a round follows from the rounds before it, which the flows read with
 ``past.``: the fix of a review's findings to fix, a person's rework, or the task's
@@ -477,13 +480,18 @@ def settled(rounds: list[dict[str, Any]], count: int, most: int) -> bool:
 def triage_brief(rounds: list[dict[str, Any]]) -> dict[str, Any]:
     """What the person's triage shows: how the reviews ended, and one card per finding that is
     left. The cards come from the round's last review: its findings left, and its findings to
-    fix too when a loop is stuck. Each card holds the verifier's ``check``, or ``None`` for a
+    fix too when a loop is stuck. Then come the findings that the verifier of an earlier review
+    of the round refuted, and that no card holds yet, by title: each keyed ``E1``, ``E2``, ...,
+    with the ``tier`` of its review. Each card holds the verifier's ``check``, or ``None`` for a
     finding it did not check. ``rounds`` are the rounds of the deep loop."""
     last = rounds[-1]
     review = last["review"]
     stuck = last["state"] != "clean"
-    to_fix = [{k: v for k, v in f.items() if k != "findings"} for f in review["to_fix"]]
+    to_fix = [_card(f) for f in review["to_fix"]]
     cards = (to_fix if stuck else []) + review["left"]
+    titles = {card["title"] for card in cards}
+    earlier = [f for f in last["refuted"] if f["title"] not in titles]
+    cards += [{**f, "key": f"E{n}"} for n, f in enumerate(earlier, start=1)]
     quick = [line for r in rounds for line in r["quick"]]
     counts = {
         "deep_reviews": sum(1 for r in rounds if r["deep"]),
@@ -654,6 +662,7 @@ def deep_outcome(quick: list[dict[str, Any]], deep: dict[str, Any] | None) -> di
     last = quick[-1]
     told = {
         "pull_request": last["pull_request"],
+        "refuted": last["refuted"],
         "quick": [
             {"work": q["work"], "pushed": q["pushed"], "state": q["state"], **_counts(q["review"])}
             for q in quick
@@ -671,6 +680,7 @@ def deep_outcome(quick: list[dict[str, Any]], deep: dict[str, Any] | None) -> di
     state = "found" if review["to_fix"] else "clean"
     return {
         **told,
+        "refuted": refuted(last["refuted"], review, "deep"),
         "state": state,
         "tier": "deep",
         "review": review,
@@ -680,6 +690,27 @@ def deep_outcome(quick: list[dict[str, Any]], deep: dict[str, Any] | None) -> di
 
 def _counts(review: dict[str, Any]) -> dict[str, int]:
     return {"to_fix": len(review["to_fix"]), "left": len(review["left"])}
+
+
+def _card(finding: dict[str, Any]) -> dict[str, Any]:
+    """A finding as a card shows it: without its reviewers' own findings."""
+    return {k: v for k, v in finding.items() if k != "findings"}
+
+
+def refuted(
+    carried: list[dict[str, Any]], review: dict[str, Any], tier: str
+) -> list[dict[str, Any]]:
+    """The refuted findings that a round hands on: ``carried``, of the reviews before it in the
+    person's round, then the refuted findings of its own ``review``, as ``agreed`` split it, each
+    with its review's ``tier``. A carried finding leaves when the review finds it again, by
+    title, and refutes it again or sends it to the fix. Otherwise it stays, until the triage."""
+    own = [
+        {**_card(f), "tier": tier}
+        for f in review["left"]
+        if f["check"] and f["check"]["verdict"] == "refuted"
+    ]
+    replaced = {f["title"] for f in review["to_fix"]} | {f["title"] for f in own}
+    return [f for f in carried if f["title"] not in replaced] + own
 
 
 # quick_review_round
@@ -699,6 +730,9 @@ def work(
     - ``none``: a person pressed Rework with no finding marked Fix. The reviews read the branch
       as it stands.
     - ``implement``: no round ran yet. The agent implements the task.
+
+    ``refuted`` are the refuted findings that the round before hands on, which ``outcome``
+    hands on in turn. A person's round starts with none: the triage before showed them.
     """
     told: dict[str, Any] = {"kind": "implement"}
     if quick_rounds:
@@ -708,6 +742,8 @@ def work(
     elif rounds:
         marked = rounds[-1]["marked"]
         told = {"kind": "rework", "findings": marked} if marked else {"kind": "none"}
+    before = quick_rounds or deep_rounds
+    told["refuted"] = before[-1]["refuted"] if before else []
     return json.dumps(told, ensure_ascii=False)
 
 
@@ -907,12 +943,25 @@ def outcome(
     ``done`` is the code task's result, and ``review`` the quick review, with its verifier's
     checks. ``found`` is a review with a finding to fix: the agent of the next round starts
     with their fix. ``review`` is ``None`` in a stuck round, whose agent committed no fix for a
-    review's findings: the round holds that review, which a person triages.
+    review's findings: the round holds that review, which a person triages. ``refuted`` are the
+    refuted findings of the round's review and of the reviews before it (``refuted``).
     """
     told = json.loads(work)
     did = {"pull_request": pull_request, "work": told["kind"], "pushed": _committed(done)}
     if review is None:
-        return {**did, "state": "stuck", "tier": told["tier"], "review": told["review"]}
+        return {
+            **did,
+            "state": "stuck",
+            "tier": told["tier"],
+            "review": told["review"],
+            "refuted": told["refuted"],
+        }
     kept = agreed(review)
     state = "found" if kept["to_fix"] else "clean"
-    return {**did, "state": state, "tier": "quick", "review": kept}
+    return {
+        **did,
+        "state": state,
+        "tier": "quick",
+        "review": kept,
+        "refuted": refuted(told["refuted"], kept, "quick"),
+    }

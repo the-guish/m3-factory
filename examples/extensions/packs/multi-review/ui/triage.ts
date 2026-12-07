@@ -21,6 +21,9 @@ interface Card {
   description: string;
   where: string;
   check: Check | null;
+  // The review that the finding comes from, on a card of an earlier review of the round, keyed
+  // E1, E2, ...: its verifier refuted it, and no later review sent it to the fix.
+  tier?: string;
 }
 
 interface Brief {
@@ -104,6 +107,7 @@ function card(c: Card, onChange: () => void): Drawn {
       found,
     ),
     ...(c.where ? [el("p", {}, el("code", {}, c.where))] : []),
+    ...(c.tier ? [el("p", { className: "muted" }, `From an earlier ${c.tier} review of this round.`)] : []),
     el("p", { className: "mr-description" }, c.description),
     ...(c.check ? [el("p", { className: "mr-reason" }, el("strong", {}, `Verifier, ${c.check.verdict}: `), c.check.reason)] : []),
     notes,

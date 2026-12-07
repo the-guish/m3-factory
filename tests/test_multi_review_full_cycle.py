@@ -666,6 +666,46 @@ async def test_the_verifier_sends_confirmed_findings_to_the_fix_and_refuted_ones
     )
 
 
+async def test_a_refuted_finding_of_a_quick_review_reaches_the_triage(
+    cluster: LocalCluster, github: tuple[StandInGitHub, str]
+) -> None:
+    # The quick review's one finding, of all three, is refuted: nothing is to fix, the quick
+    # loop ends clean, and the deep review, which finds nothing, is the one triaged.
+    scripted = agents(github[0], quick=[[("Unbounded retry", 3)]], deep=[])
+    scripted.checks = {"Unbounded retry": "refuted"}
+
+    output, (brief,) = await ended(cluster, ([("fix", "It is unbounded.")], "ready"))
+
+    assert scripted.did == ["implement", "quick", "deep"]
+    assert [(f["key"], f["title"], f["found"], f["tier"]) for f in brief["findings"]] == [
+        ("E1", "Unbounded retry", "3/3", "quick")
+    ]
+    assert brief["findings"][0]["check"]["verdict"] == "refuted"
+    assert brief["summary"].startswith(
+        "The reviews are clean: no finding to fix is left. 1 finding left to decide."
+    )
+    assert "| Unbounded retry | 3/3 | refuted | fix | It is unbounded. |" in output["report"]
+
+
+async def test_a_refuted_finding_beside_one_to_fix_reaches_the_triage_after_the_fix(
+    cluster: LocalCluster, github: tuple[StandInGitHub, str]
+) -> None:
+    # The first deep review refutes G1 and sends G2 to the fix. The next reviews, which read
+    # the fix, find nothing: the triage still shows G1, once.
+    scripted = agents(
+        github[0], quick=[], deep=[[("Unbounded retry", 3), ("No timeout on the probe", 3)]]
+    )
+    scripted.checks = {"Unbounded retry": "refuted"}
+
+    _, (brief,) = await ended(cluster, ([("ignore", "The caller bounds it.")], "ready"))
+
+    assert scripted.did == ["implement", "quick", "deep", "fix", "quick", "deep"]
+    assert "Unbounded retry" not in scripted.code[1]["prompt"]
+    assert [(f["key"], f["title"], f["tier"]) for f in brief["findings"]] == [
+        ("E1", "Unbounded retry", "deep")
+    ]
+
+
 async def test_a_review_with_low_findings_alone_asks_no_verifier(
     cluster: LocalCluster, github: tuple[StandInGitHub, str]
 ) -> None:
@@ -1096,6 +1136,7 @@ def test_a_unanimous_finding_is_to_fix_and_the_others_are_left_without_a_verdict
         "state": "found",
         "tier": "quick",
         "review": agreed,
+        "refuted": [],
     }
     clean = full_cycle.outcome(work, code_task, PULL_REQUEST, {**REVIEW, "findings": []})
     assert clean["state"] == "clean"
@@ -1109,6 +1150,69 @@ def test_a_unanimous_finding_is_to_fix_and_the_others_are_left_without_a_verdict
     stuck = full_cycle.deep_outcome([found], None)
     assert (stuck["state"], stuck["tier"], stuck["review"]) == ("stuck", "quick", agreed)
     assert stuck["deep"] is None
+
+
+def _split(*cards: tuple[str, str, str | None]) -> dict[str, Any]:
+    """A review as ``agreed`` splits it: each card's title, where it goes, and its verdict."""
+    split: dict[str, Any] = {"to_fix": [], "left": []}
+    for title, to, verdict in cards:
+        check = {"verdict": verdict, "reason": "why"} if verdict else None
+        split[to].append({"key": "G1", "title": title, "check": check})
+    return split
+
+
+def test_a_round_hands_on_the_refuted_findings_until_the_triage() -> None:
+    # A quick review refutes "Retry": the round hands it on, with its review's tier.
+    first = full_cycle.refuted(
+        [], _split(("Retry", "left", "refuted"), ("Typo", "left", None)), "quick"
+    )
+    assert first == [
+        {
+            "key": "G1",
+            "title": "Retry",
+            "check": {"verdict": "refuted", "reason": "why"},
+            "tier": "quick",
+        }
+    ]
+    # A later review that finds it no more, or leaves it unsure, keeps it.
+    assert full_cycle.refuted(first, _split(), "quick") == first
+    assert full_cycle.refuted(first, _split(("Retry", "left", "unsure")), "deep") == first
+    # One that refutes it again holds the later one, once. One that sends it to the fix drops it.
+    again = full_cycle.refuted(first, _split(("Retry", "left", "refuted")), "deep")
+    assert [(f["title"], f["tier"]) for f in again] == [("Retry", "deep")]
+    assert full_cycle.refuted(first, _split(("Retry", "to_fix", "confirmed")), "deep") == []
+
+    # The triage adds the refuted findings of earlier reviews that no card holds, keyed E1, ...
+    review = _split(("Probe", "left", "unsure"), ("Retry", "left", "refuted"))
+    carried = [
+        {
+            "key": "G2",
+            "title": "Cache",
+            "check": {"verdict": "refuted", "reason": "w"},
+            "tier": "quick",
+        },
+        {
+            "key": "G1",
+            "title": "Retry",
+            "check": {"verdict": "refuted", "reason": "w"},
+            "tier": "deep",
+        },
+    ]
+    last = {
+        "pull_request": PULL_REQUEST,
+        "state": "clean",
+        "tier": "deep",
+        "review": review,
+        "refuted": carried,
+        "quick": [{"work": "implement", "pushed": True, "state": "clean"}],
+        "deep": {"state": "clean"},
+    }
+    brief = full_cycle.triage_brief([last])
+    assert [(f["key"], f["title"], f.get("tier")) for f in brief["findings"]] == [
+        ("G1", "Probe", None),
+        ("G1", "Retry", None),
+        ("E1", "Cache", "quick"),
+    ]
 
 
 def _group(key: str, severity: str, reviewers: int) -> dict[str, Any]:
@@ -1212,21 +1316,23 @@ def test_the_verifier_reads_the_medium_findings_and_the_more_severe_ones_alone()
 
 
 def test_the_agent_s_work_follows_from_the_rounds_before() -> None:
-    quick, deep = {"review": {"to_fix": ["Q"]}}, {"review": {"to_fix": ["D"]}}
+    quick = {"review": {"to_fix": ["Q"]}, "refuted": [{"title": "Q's"}]}
+    deep = {"review": {"to_fix": ["D"]}, "refuted": [{"title": "D's"}]}
     marked = [{"title": "No timeout on the probe", "note": "Use {the} client's."}]
 
-    # No round yet: the implementation. Then the nearest loop's last round says what to do.
+    # No round yet: the implementation. Then the nearest loop's last round says what to do, and
+    # hands on its refuted findings. A person's round starts with none.
     implement = full_cycle.work([], [], [])
     review = full_cycle.work([{"marked": marked}], [deep], [{"review": {}}, quick])
     after_deep = full_cycle.work([{"marked": marked}], [deep], [])
     rework = full_cycle.work([{"marked": []}, {"marked": marked}], [], [])
     nothing = full_cycle.work([{"marked": []}], [], [])
     assert [json.loads(w) for w in (implement, review, after_deep, rework, nothing)] == [
-        {"kind": "implement"},
+        {"kind": "implement", "refuted": []},
         {"kind": "review", "tier": "quick", **quick},
         {"kind": "review", "tier": "deep", **deep},
-        {"kind": "rework", "findings": marked},
-        {"kind": "none"},
+        {"kind": "rework", "findings": marked, "refuted": []},
+        {"kind": "none", "refuted": []},
     ]
     assert [full_cycle.work_kind(w) for w in (implement, review, rework, nothing)] == [
         "work",
