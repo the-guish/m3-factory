@@ -188,8 +188,8 @@ async def test_a_row_names_its_harness_and_the_consolidator_its_own_agent(
     use_runner(Agent(), "stand-in-agent")
     codex = {
         "harness": "nvidia.fabric.codex",
-        "model_provider": "openrouter",
-        "model": "openai/gpt-6.2-sol",
+        "model_provider": "openai",
+        "model": "gpt-5.6-luna",
         "effort": "high",
     }
     hermes = {
@@ -215,7 +215,7 @@ async def test_a_row_names_its_harness_and_the_consolidator_its_own_agent(
         "adapter_id": "nvidia.fabric.codex",
         "settings": {"reasoning_effort": "high"},
     }
-    assert reviewer["model"] == {"provider": "openrouter", "model": "openai/gpt-6.2-sol"}
+    assert reviewer["model"] == {"provider": "openai", "model": "gpt-5.6-luna"}
     assert consolidation["harness"] == {
         "adapter_id": "nvidia.fabric.hermes",
         "settings": {"reasoning_effort": "low"},
@@ -224,7 +224,7 @@ async def test_a_row_names_its_harness_and_the_consolidator_its_own_agent(
     report: Any = run.output
     assert report["reviewers"]["reviewer-1"] == {
         "harness": "nvidia.fabric.codex",
-        "model": "openai/gpt-6.2-sol",
+        "model": "gpt-5.6-luna",
         "effort": "high",
         "findings": 0,
     }

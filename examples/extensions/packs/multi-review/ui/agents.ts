@@ -39,8 +39,6 @@ const HARNESSES: Harness[] = [
     label: "Codex",
     efforts: ["low", "medium", "high"],
     models: [
-      { provider: "openrouter", model: "openai/gpt-6.2-sol", label: "GPT-6.2 Sol" },
-      { provider: "openrouter", model: "openai/gpt-6.1-terra", label: "GPT-6.1 Terra" },
       { provider: "openai", model: "gpt-5.6-luna", label: "GPT-5.6 Luna, on ChatGPT" },
       { provider: "openai", model: "gpt-5.6-terra", label: "GPT-5.6 Terra, on ChatGPT" },
     ],
@@ -80,7 +78,7 @@ function harnessOf(id: string): Harness {
   return HARNESSES.find((h) => h.id === id) ?? HARNESSES[0];
 }
 
-/** An agent in a few words: "Claude Opus 5.5 · high", or "GPT-6.2 Sol on Codex · high". */
+/** An agent in a few words: "Claude Opus 5.5 · high", or "GPT-5.6 Luna, on ChatGPT on Codex · high". */
 export function agentLabel(agent: Agent): string {
   const harness = harnessOf(agent.harness);
   const model = harness.models.find((m) => m.provider === agent.model_provider && m.model === agent.model);

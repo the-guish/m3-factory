@@ -6,8 +6,8 @@
 
 A row names an agent: a reviewer or the consolidator. It holds a harness, a model of the
 harness's, with its provider, and an effort of the harness's, as ``AGENTS`` lists them:
-``{"harness": "nvidia.fabric.codex", "model_provider": "openrouter", "model":
-"openai/gpt-6.2-sol", "effort": "high"}``. The screens send rows of this kind. A row without a
+``{"harness": "nvidia.fabric.codex", "model_provider": "openai", "model": "gpt-5.6-luna",
+"effort": "high"}``. The screens send rows of this kind. A row without a
 harness is Claude Code's, with a model of ``MODELS``: ``{"model": "opus", "effort": "medium"}``.
 ``agent`` checks a row, and the briefs carry the agent that it names.
 """
@@ -29,14 +29,12 @@ AGENTS: dict[str, dict[str, Any]] = {
             ("anthropic", "claude-fable-5-2"),
         },
     },
-    # Codex and Hermes reach their models through OpenRouter, and Codex the provider openai's on
-    # a ChatGPT plan, as examples/extensions/catalog.toml lists them. OpenCode is off the list:
-    # Fabric's adapter takes no effort.
+    # Codex reaches the provider openai's models on the person's ChatGPT plan, and Hermes its
+    # models through OpenRouter, as examples/extensions/catalog.toml lists them. OpenCode is off
+    # the list: Fabric's adapter takes no effort.
     "nvidia.fabric.codex": {
         "efforts": ("low", "medium", "high"),
         "models": {
-            ("openrouter", "openai/gpt-6.2-sol"),
-            ("openrouter", "openai/gpt-6.1-terra"),
             ("openai", "gpt-5.6-luna"),
             ("openai", "gpt-5.6-terra"),
         },

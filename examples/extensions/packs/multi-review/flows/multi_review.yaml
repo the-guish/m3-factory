@@ -26,7 +26,7 @@ inputs:
   pull_request: string
   # The reviewers, as a JSON list of rows: [{"model": "haiku", "effort": "medium"}, ...], or
   # rows that name their harness too: [{"harness": "nvidia.fabric.codex", "model_provider":
-  # "openrouter", "model": "openai/gpt-6.2-sol", "effort": "high"}, ...].
+  # "openai", "model": "gpt-5.6-luna", "effort": "high"}, ...].
   reviewers: string
   # The agent of the consolidation, as one row of the same JSON; empty for Opus at medium.
   consolidator: string

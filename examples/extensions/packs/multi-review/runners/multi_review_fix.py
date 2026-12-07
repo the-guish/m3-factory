@@ -35,11 +35,11 @@ AGENTS: dict[str, dict[str, Any]] = {
         "model": "claude-opus-5-5",
         "efforts": ("low", "medium", "high", "xhigh", "max"),
     },
-    # Codex reaches GPT through OpenRouter: the worker's settings name OpenRouter's route.
+    # Codex reaches GPT on the person's ChatGPT plan: the worker's settings name its sign-in.
     "codex": {
         "harness": "nvidia.fabric.codex",
-        "provider": "openrouter",
-        "model": "openai/gpt-6.2-sol",
+        "provider": "openai",
+        "model": "gpt-5.6-luna",
         "efforts": ("low", "medium", "high"),
     },
 }

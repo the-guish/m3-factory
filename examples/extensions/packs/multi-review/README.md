@@ -33,7 +33,7 @@ The rows start as:
 
 - A row's harness is Claude Code, Codex or Hermes. Its models and its efforts are the
   harness's, as the table of harnesses below lists them.
-- Codex offers GPT. Hermes offers Gemini and Nemotron.
+- Codex offers GPT on the person's ChatGPT plan. Hermes offers Gemini and Nemotron.
 - The run needs one row at least. The same model may appear twice, at the same effort or not.
 - Reviewers are named by their row: `reviewer-1` is the first row, `reviewer-2` the second.
 - The screen sends each row as JSON with its harness, as the full cycle's screen does.
@@ -64,19 +64,19 @@ plan ──► review (fan-out, one per row) ──► collect ──► consoli
 harness, with a model and an effort of that harness:
 
 ```json
-{"harness": "nvidia.fabric.codex", "model_provider": "openrouter", "model": "openai/gpt-6.2-sol", "effort": "high"}
+{"harness": "nvidia.fabric.codex", "model_provider": "openai", "model": "gpt-5.6-luna", "effort": "high"}
 ```
 
 | harness | models | efforts |
 |---|---|---|
 | `nvidia.fabric.claude`, Claude Code | `anthropic`: `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2` | `low`, `medium`, `high`, `xhigh`, `max` |
-| `nvidia.fabric.codex`, Codex | `openrouter`: `openai/gpt-6.2-sol`, `openai/gpt-6.1-terra`; `openai`, on a ChatGPT plan: `gpt-5.6-luna`, `gpt-5.6-terra` | `low`, `medium`, `high` |
+| `nvidia.fabric.codex`, Codex | `openai`, on a ChatGPT plan: `gpt-5.6-luna`, `gpt-5.6-terra` | `low`, `medium`, `high` |
 | `nvidia.fabric.hermes`, Hermes | `openrouter`: `google/gemini-4-neon`, `google/gemini-4-hydrogen`, `google/gemini-4-carbon`, `nvidia/nemotron-3-ultra-550b-a55b`, `nvidia/nemotron-3.5-super-vl`, `nvidia/nemotron-3.5-lightning` | `low`, `medium`, `high` |
 
 `multi_review_functions.AGENTS` holds the list, and the screens' `ui/agents.ts` the same. A
 harness and a provider also need the code worker's settings: `examples/extensions/agent.yaml`
-runs Codex and Hermes with an OpenRouter key. OpenCode is off the list: Fabric's OpenCode
-adapter takes no effort.
+runs Codex on the person's ChatGPT plan, and Hermes with an OpenRouter key. OpenCode is off the
+list: Fabric's OpenCode adapter takes no effort.
 
 ### A reviewer
 
@@ -190,7 +190,7 @@ CI on the fix. It loops until CI passes.
 | input | what |
 |---|---|
 | `pull_request` | its link, such as `https://github.com/owner/name/pull/7` |
-| `agent` | `claude`, Claude Code on Opus 5.5; or `codex`, Codex on GPT-6.2 Sol, through OpenRouter. Or a row of harness, provider and model, as JSON, as `multi_review`'s rows name them: `full_cycle_code_review` passes its implementer so |
+| `agent` | `claude`, Claude Code on Opus 5.5; or `codex`, Codex on GPT-5.6 Luna, on the person's ChatGPT plan. Or a row of harness, provider and model, as JSON, as `multi_review`'s rows name them: `full_cycle_code_review` passes its implementer so |
 | `effort` | `low`, `medium`, `high`, `xhigh` or `max` for `claude`; `low`, `medium` or `high` for `codex`; for a row, one of its harness's, or empty for the harness's default |
 
 The run has no deadline. A round waits as long as CI runs, and each fix's agent works for
