@@ -12,7 +12,7 @@
 #     M3_SANDBOX_IMAGE    an image built already, in place of m3-sandbox
 #     M3_GATEWAY_PORT     the gateway's port, 17670 by default, as in agent.yaml
 #
-# With an OPENROUTER_API_KEY in .env, the settings add Codex and OpenCode, on the models of
+# With an OPENROUTER_API_KEY in .env, the settings add Codex, OpenCode and Hermes, on the models of
 # OpenRouter, and the gateway's provider m3-openrouter. With the M3_CHATGPT_ACCESS_TOKEN that
 # chatgpt.sh writes, they add Codex on the ChatGPT plan, and the gateway's provider m3-chatgpt. The
 # script reads whether .env holds a key, and writes no key.
@@ -63,7 +63,7 @@ image = "$id"
 # a placeholder of each, and the gateway swaps it on its way to GitHub, Anthropic, OpenRouter or
 # ChatGPT.
 providers = [$providers]
-task_discovery_paths = ["/opt/opencode/node_modules/nemo-fabric-adapters-opencode"]
+task_discovery_paths = ["/opt/opencode/node_modules/nemo-fabric-adapters-opencode", "/opt/hermes-adapter"]
 
 # git and the worker's API calls reach GitHub straight, with the placeholder of GITHUB_TOKEN.
 [github]
@@ -115,7 +115,12 @@ base_url = "https://openrouter.ai/api/v1"
 [harnesses."nvidia.fabric.opencode".models.openrouter]
 api_key_env = "OPENROUTER_API_KEY"
 base_url = "https://openrouter.ai/api/v1"
+
+# Hermes takes the same route. Its adapter names the provider openrouter itself.
+[harnesses."nvidia.fabric.hermes".models.openrouter]
+api_key_env = "OPENROUTER_API_KEY"
+base_url = "https://openrouter.ai/api/v1"
 TOML
-    printf 'The settings add Codex and OpenCode, for the OPENROUTER_API_KEY of .env.\n'
+    printf 'The settings add Codex, OpenCode and Hermes, for the OPENROUTER_API_KEY of .env.\n'
 fi
 printf 'Wrote worker/settings.toml, for the image %s.\n' "$id"
