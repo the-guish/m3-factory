@@ -1,7 +1,9 @@
 // The screen of a full_cycle_code_review's task triage: My Queue opens it, at
 // #/x/multi-review/triage?task=<id>, in the place of neorc's UI. It shows the pull request, how
-// the reviews ended, and one card per finding that is left. The person decides Fix, Ignore or
-// Defer on each card, with a note, then presses Rework or Ready, which completes the task with
+// the reviews ended, and one card per finding that is left. A card's line opens to the finding's
+// place, its description and a note, as the screen ack's merged findings open; its three
+// decisions stay under the line. The person decides Fix, Ignore or Defer on each card, then
+// presses Rework or Ready, which completes the task with
 // {"decision": [...], "notes": [...], "verdict": "rework" | "ready"}.
 import type { ConsoleError, ConsoleHost } from "m3-console";
 
@@ -38,7 +40,8 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-/** One finding's card: its line, its place and description, the three decisions and a note. */
+/** One finding's card: its line, which opens to its place, description and a note, and the
+ * three decisions under it, always shown. */
 interface Drawn {
   node: HTMLElement;
   decision: () => string;
@@ -68,12 +71,12 @@ function card(c: Card, onChange: () => void): Drawn {
   notes.setAttribute("aria-label", `Notes on ${c.key}`);
   const found = el("span", { className: "mr-found" }, c.found);
   found.title = `Found by ${c.found} reviewers`;
-  const node = el(
-    "section",
-    { className: "mr-card" },
+  const details = el(
+    "details",
+    { className: "mr-group" },
     el(
-      "div",
-      { className: "mr-card-head" },
+      "summary",
+      {},
       el("strong", {}, c.key),
       el("span", { className: `mr-sev mr-sev-${c.severity}` }, c.severity),
       el("span", { className: "mr-title" }, c.title),
@@ -81,9 +84,9 @@ function card(c: Card, onChange: () => void): Drawn {
     ),
     ...(c.where ? [el("p", {}, el("code", {}, c.where))] : []),
     el("p", { className: "mr-description" }, c.description),
-    choices,
     notes,
   );
+  const node = el("section", { className: "mr-card" }, details, choices);
   node.dataset.key = c.key;
   return {
     node,

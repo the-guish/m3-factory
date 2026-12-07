@@ -201,6 +201,8 @@ class Agents(Runner):
         self.code: list[dict[str, Any]] = []
         self.reviewers: list[tuple[str, str, str]] = []
         """Each reviewer's tier, model and effort."""
+        self.consolidators: list[tuple[str, str, str]] = []
+        """Each consolidation's harness, model and effort."""
         self.questions: list[str] = []
         """Each review's question, as its first reviewer read it."""
         self.heads: list[str] = []
@@ -218,6 +220,7 @@ class Agents(Runner):
         if properties == {"findings"}:
             reviews = stand_in_agent._reviews_in(inputs["prompt"])
             self._slot = 0
+            self.consolidators.append(_agent_of(inputs))
             return Outcome(
                 result={"response": stand_in_agent._consolidation(reviews), "usage": None}
             )
@@ -252,8 +255,7 @@ class Agents(Runner):
         )
 
     def _review(self, inputs: dict[str, Any]) -> Outcome:
-        effort = inputs["harness"]["settings"]["reasoning_effort"]
-        model = inputs["model"]["model"]
+        _, model, effort = _agent_of(inputs)
         if self._slot == 0:
             self._tier = "deep" if effort == "xhigh" else "quick"
             self.did.append(self._tier)
@@ -276,6 +278,16 @@ class Agents(Runner):
         ]
         self._slot += 1
         return Outcome(result={"response": {"summary": "A scripted review.", "findings": findings}})
+
+
+def _agent_of(inputs: dict[str, Any]) -> tuple[str, str, str]:
+    """The harness, model and effort that a task asks: an empty effort is the harness's own."""
+    harness = inputs["harness"]
+    return (
+        harness["adapter_id"],
+        inputs["model"]["model"],
+        harness["settings"].get("reasoning_effort", ""),
+    )
 
 
 def _image_env() -> dict[str, str]:
@@ -319,7 +331,37 @@ def agents(github: StandInGitHub, quick: list[Found], deep: list[Found]) -> Agen
     return scripted
 
 
-INPUTS: dict[str, JsonValue] = {"task": TASK, "branch": BRANCH, "repository": REPOSITORY}
+def row(harness: str, provider: str, model: str, effort: str) -> dict[str, str]:
+    """An agent's row, as the screen sends it."""
+    return {"harness": harness, "model_provider": provider, "model": model, "effort": effort}
+
+
+def claude(model: str, effort: str) -> dict[str, str]:
+    return row("nvidia.fabric.claude", "anthropic", model, effort)
+
+
+AGENTS: dict[str, JsonValue] = {
+    "implementer_harness": "nvidia.fabric.claude",
+    "implementer_provider": "anthropic",
+    "implementer_model": "claude-opus-5-5",
+    "implementer_effort": "high",
+    "quick_reviewers": json.dumps(
+        [claude("claude-sonnet-5-5", "high")] * 2 + [claude("claude-opus-5-5", "high")]
+    ),
+    "quick_consolidator": json.dumps(claude("claude-opus-5-5", "medium")),
+    "deep_reviewers": json.dumps(
+        [claude("claude-opus-5-5", "xhigh")] * 2 + [claude("claude-fable-5-2", "xhigh")]
+    ),
+    "deep_consolidator": json.dumps(claude("claude-opus-5-5", "medium")),
+}
+"""The screen's agents, by default."""
+
+INPUTS: dict[str, JsonValue] = {
+    "task": TASK,
+    "branch": BRANCH,
+    "repository": REPOSITORY,
+    **AGENTS,
+}
 
 Answer = tuple[list[tuple[str, str]], str]
 """A person's triage: a decision and a note per card, then the verdict."""
@@ -359,10 +401,12 @@ async def errors_of(cluster: LocalCluster, run_id: Any) -> str:
     return "\n".join(error for error in errors if error)
 
 
-async def ended(cluster: LocalCluster, *answers: Answer) -> tuple[Any, list[dict[str, Any]]]:
-    """A run of the flow to its end, with a person's answers. Returns its output and the
-    triages' briefs."""
-    run = await cluster.client.start_run("full_cycle_code_review", INPUTS)
+async def ended(
+    cluster: LocalCluster, *answers: Answer, inputs: dict[str, JsonValue] | None = None
+) -> tuple[Any, list[dict[str, Any]]]:
+    """A run of the flow to its end, with a person's answers, on ``INPUTS`` changed by
+    ``inputs``. Returns its output and the triages' briefs."""
+    run = await cluster.client.start_run("full_cycle_code_review", {**INPUTS, **(inputs or {})})
     answering = asyncio.ensure_future(person(cluster, *answers))
     done = await cluster.wait(run.id, timeout=120)
     if done.status is not RunStatus.SUCCEEDED:
@@ -537,6 +581,48 @@ async def test_a_task_goes_through_ci_both_reviews_and_a_person_to_ready(
     limits = [deadline - started for deadline in scripted.deadlines]
     for limit, minutes in zip(limits, (120, 60, 60, 120), strict=True):
         assert timedelta(minutes=minutes - 1) < limit < timedelta(minutes=minutes + 1)
+
+
+async def test_the_person_s_agents_implement_review_and_consolidate(
+    cluster: LocalCluster, github: tuple[StandInGitHub, str]
+) -> None:
+    scripted = agents(github[0], quick=[], deep=[])
+    nemotron = row("nvidia.fabric.opencode", "openrouter", "nvidia/nemotron-3.5-lightning", "")
+
+    await ended(
+        cluster,
+        ([], "ready"),
+        inputs={
+            "implementer_harness": "nvidia.fabric.codex",
+            "implementer_provider": "openrouter",
+            "implementer_model": "openai/gpt-6.2-sol",
+            "implementer_effort": "medium",
+            # Two quick reviewers, of two harnesses, and OpenCode at its own effort.
+            "quick_reviewers": json.dumps(
+                [row("nvidia.fabric.codex", "openai", "gpt-5.6-luna", "low"), nemotron]
+            ),
+            "quick_consolidator": json.dumps(nemotron),
+            "deep_reviewers": json.dumps([claude("claude-fable-5-2", "xhigh")]),
+            "deep_consolidator": json.dumps(claude("claude-sonnet-5-5", "max")),
+        },
+    )
+
+    assert scripted.did == ["implement", "quick", "deep"]
+    implement = scripted.code[0]
+    assert implement["harness"] == {
+        "adapter_id": "nvidia.fabric.codex",
+        "settings": {"reasoning_effort": "medium"},
+    }
+    assert implement["model"] == {"provider": "openrouter", "model": "openai/gpt-6.2-sol"}
+    assert scripted.reviewers == [
+        ("quick", "gpt-5.6-luna", "low"),
+        ("quick", "nvidia/nemotron-3.5-lightning", ""),
+        ("deep", "claude-fable-5-2", "xhigh"),
+    ]
+    assert scripted.consolidators == [
+        ("nvidia.fabric.opencode", "nvidia/nemotron-3.5-lightning", ""),
+        ("nvidia.fabric.claude", "claude-sonnet-5-5", "max"),
+    ]
 
 
 async def test_a_quick_loop_at_its_last_round_goes_to_the_person(
@@ -811,12 +897,24 @@ async def test_a_wrong_triage_fails_the_run_with_the_reason(
         ({"branch": "feature/x.lock"}, "branch: expected a branch"),
         ({"branch": "/feature"}, "branch: expected a branch"),
         ({"task": "  "}, "task: expected the task's description"),
+        ({"implementer_harness": "nvidia.fabric.aider"}, "implementer: expected a harness"),
+        ({"implementer_model": "openai/gpt-6.2-sol"}, "implementer: .* has no such model"),
+        ({"implementer_effort": "huge"}, "implementer: .* takes an effort"),
+        ({"quick_reviewers": "[]"}, "the quick review's reviewers: expected one row"),
+        (
+            {"deep_reviewers": json.dumps([claude("claude-opus-5-5", "xhigh"), {"model": "gpt"}])},
+            "the deep review's reviewers: row 2",
+        ),
+        (
+            {"deep_consolidator": json.dumps(row("nvidia.fabric.opencode", "x", "y", ""))},
+            "the deep review's consolidator: .* has no such model",
+        ),
     ],
 )
 async def test_prepare_refuses_wrong_inputs_before_it_asks_github(
     inputs: dict[str, str], error: str
 ) -> None:
-    given = {"repository": REPOSITORY, "branch": BRANCH, "task": TASK, **inputs}
+    given: dict[str, Any] = {**INPUTS, **inputs}
 
     with pytest.raises(ValueError, match=error):
         await full_cycle.prepare(**given)

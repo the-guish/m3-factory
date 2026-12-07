@@ -1,7 +1,7 @@
 # One round of the deep loop of full_cycle_code_review_round: the agent works and the quick
 # review runs, in the quick loop, then the deep review reads the result.
 name: deep_review_round
-version: 2.0.0
+version: 3.0.0
 
 inputs:
   task: string
@@ -13,6 +13,15 @@ inputs:
   # The rounds of the person before this one's, and the rounds of the deep loop before this one.
   rounds: list[dict]
   deep_rounds: list[dict]
+  # The agents, as full_cycle_code_review's.
+  implementer_harness: string
+  implementer_provider: string
+  implementer_model: string
+  implementer_effort: string
+  quick_reviewers: string
+  quick_consolidator: string
+  deep_reviewers: string
+  deep_consolidator: string
 
 output: tasks.deep_outcome
 
@@ -37,6 +46,12 @@ steps:
           rounds: inputs.rounds
           deep_rounds: inputs.deep_rounds
           quick_rounds: past.flows.quick_round
+          implementer_harness: inputs.implementer_harness
+          implementer_provider: inputs.implementer_provider
+          implementer_model: inputs.implementer_model
+          implementer_effort: inputs.implementer_effort
+          quick_reviewers: inputs.quick_reviewers
+          quick_consolidator: inputs.quick_consolidator
 
       # The exit condition. True at the loop's last round too, as deep_settled.
       quick_settled:
@@ -79,17 +94,17 @@ steps:
               params:
                 after: tasks.pull_request
 
-            # The sub-flow multi_review, of this pack, as it is: 2 Opus and 1 Fable at xhigh, in
-            # parallel, then the consolidation. No fix follows it here: the agent of the next
-            # round starts with it.
+            # The sub-flow multi_review, of this pack, as it is: the deep review's reviewers in
+            # parallel, 2 Opus and 1 Fable at xhigh by the screen's default, then the
+            # consolidation. No fix follows it here: the agent of the next round starts with it.
             review:
               flow: multi_review
               params:
                 pull_request: tasks.pull_request
+                reviewers: inputs.deep_reviewers
+                consolidator: inputs.deep_consolidator
                 instructions: inputs.instructions
                 deadline: tasks.review_deadline
-              fixed_params:
-                reviewers: '[{"model": "opus", "effort": "xhigh"}, {"model": "opus", "effort": "xhigh"}, {"model": "fable", "effort": "xhigh"}]'
           output: flows.review
         stuck:
           steps: {}

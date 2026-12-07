@@ -60,10 +60,10 @@ flowchart TD
         subgraph deep["deep loop · max 3"]
             subgraph quick["quick loop · max 5"]
                 s2[2 · the code agent works<br/>on its own m3/ branch]:::agent --> s3[[3 · ci_fix]]:::flow
-                s3 --> s4[[4 · quick review<br/>2 Sonnet + 1 Opus · high]]:::flow
+                s3 --> s4[[4 · quick review<br/>the quick reviewers]]:::flow
                 s4 --> q{a 3/3 finding?}
             end
-            q -- no --> s5[[5 · deep review<br/>2 Opus + 1 Fable · xhigh]]:::flow
+            q -- no --> s5[[5 · deep review<br/>the deep reviewers]]:::flow
             s5 --> d{a 3/3 finding?}
         end
         d -- no --> s6{{6 · a person triages<br/>the unsettled findings}}:::person
@@ -145,8 +145,8 @@ full_cycle_code_review              the run a person starts
       ├─ quick_review_round         a round of the quick loop, 5 at most
       │  ├─ ci_fix                  as it is
       │  │  └─ ci_fix_round         as it is, 5 at most
-      │  └─ multi_review            as it is: the quick review, 2 Sonnet + 1 Opus, high
-      └─ multi_review               as it is: the deep review, 2 Opus + 1 Fable, xhigh
+      │  └─ multi_review            as it is: the quick review, with the quick reviewers
+      └─ multi_review               as it is: the deep review, with the deep reviewers
 ```
 
 Each flow's file holds a comment per step. The diagrams below draw each flow as neorc's UI
@@ -252,7 +252,7 @@ flowchart TD
     subgraph deep["deep · switch"]
         subgraph deep_clean_case["case clean"]
             pull_request --> review_deadline
-            pull_request --> review[[review<br/>sub-flow multi_review<br/>2 Opus + 1 Fable · xhigh]]:::flow
+            pull_request --> review[[review<br/>sub-flow multi_review<br/>the deep reviewers]]:::flow
             review_deadline --> review
         end
         subgraph deep_stuck_case["case stuck"]
@@ -275,8 +275,9 @@ flowchart TD
    rounds before it. **quick_settled** ends it once a round is clean, or stuck, or the fifth.
 2. **quick_gate** names the case of the switch: `clean` when the last quick review found no 3/3
    finding, `stuck` otherwise.
-3. **deep**, on `clean`: **review** is `multi_review`, as it is, with 2 Opus and 1 Fable at
-   `xhigh`. On `stuck` the deep review does not run: the round goes to the person.
+3. **deep**, on `clean`: **review** is `multi_review`, as it is, with the deep reviewers and
+   consolidator, the run's `deep_reviewers` and `deep_consolidator`: 2 Opus and 1 Fable at
+   `xhigh` by default. On `stuck` the deep review does not run: the round goes to the person.
 4. **deep_outcome** is the round: `clean`, `found` or `stuck`, with its last review. `found` is
    a deep review with a 3/3 finding. It sends the deep loop around: the agent of the next round
    starts with their fix, and the fix goes through CI and the quick review first.
@@ -312,7 +313,7 @@ flowchart TD
     subgraph reviewers["reviewers · switch"]
         subgraph review_case["case review"]
             ci[[ci<br/>sub-flow ci_fix]]:::flow --> review_deadline
-            review_deadline --> review[[review<br/>sub-flow multi_review<br/>2 Sonnet + 1 Opus · high]]:::flow
+            review_deadline --> review[[review<br/>sub-flow multi_review<br/>the quick reviewers]]:::flow
         end
         subgraph stuck_case["case stuck"]
             none2[no step]:::none
@@ -351,8 +352,9 @@ flowchart TD
 5. **reviewers**, on `review`, is CI and the quick review of what the agent did:
    - **ci** is `ci_fix`, as it is: it waits for CI on the pull request's head, and has the
      agent fix what fails, five times at most.
-   - **review** is `multi_review`, as it is, with 2 Sonnet and 1 Opus at `high`: the reviewers
-     in parallel, then the consolidation. **review_deadline** gives it its time limit, from
+   - **review** is `multi_review`, as it is, with the quick reviewers and consolidator, the run's
+     `quick_reviewers` and `quick_consolidator`: 2 Sonnet and 1 Opus at `high` by default. The
+     reviewers run in parallel, then the consolidation. **review_deadline** gives it its time limit, from
      when CI passed. It puts the review after CI.
 6. **outcome** is the round: the agent's work, then `clean`, `found` or `stuck`, with the
    review. `found` is a review with a 3/3 finding, and sends the quick loop around. A stuck
@@ -419,7 +421,7 @@ Two buttons end the screen, Rework and Ready. The person decides on every card f
   fails after `ci_fix`'s fifth fix. The agent's branch and its pull request stay, and a new run
   with the same branch carries on.
 - **One round of the person runs 15 quick reviews and 3 deep reviews at most.** Each review has
-  three reviewers and one consolidation. The agent works once per quick round at most, before
+  its reviewers, 3 by default, and one consolidation. The agent works once per quick round at most, before
   the round's review.
 
 ### The ledger
@@ -572,9 +574,12 @@ The flow is built on these choices. Each line holds what the flow does, then the
 3. **Ready with a finding marked Fix.** Ready ends the run, and the report lists the finding as
    not done. Other way: the agent fixes it, CI runs, and the run ends with no review of that
    fix.
-4. **The inputs.** `task`, `branch` and `repository`. The agent is Claude Code on Opus 5.5 at
-   `high`, for the implementation, the fixes and `ci_fix`, fixed in the flows. Other way:
-   `agent` and `effort` as inputs, as `ci_fix` takes them.
+4. **The inputs.** `task`, `branch`, `repository`, and the agents: the implementer, as four
+   strings, since `m3_tasks:code_task` takes its harness, provider, model and effort apart; and
+   each review's reviewers and consolidator, as JSON, as `multi_review` takes them. The screen
+   offers Claude Code on Opus 5.5 at `high` as the implementer by default. `ci_fix` keeps Claude
+   Code on Opus 5.5 at `high`, fixed in the flows. Other way: `ci_fix` on the implementer too,
+   which its runner's `agent` would need to take a model.
 5. **The agent's branch.** `m3/<branch>`, such as `m3/feature/health-check`, so one person's
    branch has one pull request of the flow at a time. Other way: a name per run, such as
    `m3/<branch>-<run>`, and a pull request per run.

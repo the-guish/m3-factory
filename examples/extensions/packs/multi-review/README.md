@@ -44,10 +44,11 @@ plan ──► review (fan-out, one per row) ──► collect ──► consoli
 ```
 
 1. **plan**: checks the rows, and turns them into one brief per reviewer: its key, model,
-   effort, and the instructions.
+   effort, agent, and the instructions.
 2. **review**: a fan-out over the briefs. Each branch is one reviewer, on the code worker, with
    its own model and effort. It answers a list of findings.
-3. **collect**: waits for every branch, and puts the reviews in one brief for the consolidation.
+3. **collect**: waits for every branch, and puts the reviews and the consolidator in one brief for
+   the consolidation.
 4. **consolidate**: one agent, in one task, merges the findings and grades them. It also runs on
    the code worker.
 5. **report**: the merged findings in Markdown, beside the structured output: the run's output.
@@ -56,6 +57,24 @@ plan ──► review (fan-out, one per row) ──► collect ──► consoli
 (`multi_review_functions.py`), which the functions worker runs on the queue `m3-functions`.
 `review` and `consolidate` run m3-factory's `m3_tasks:review_task` on the code worker's queue,
 `m3-code`, with the pack's runners `multi-review` and `multi-review-consolidate`.
+
+`multi_review` takes the rows of the form as `reviewers`, and its consolidator as
+`consolidator`: one row of the same JSON, empty for Opus 5.5 at medium. A row may also name its
+harness, with a model and an effort of that harness:
+
+```json
+{"harness": "nvidia.fabric.codex", "model_provider": "openrouter", "model": "openai/gpt-6.2-sol", "effort": "high"}
+```
+
+| harness | models | efforts |
+|---|---|---|
+| `nvidia.fabric.claude`, Claude Code | `anthropic`: `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2` | `low`, `medium`, `high`, `xhigh`, `max` |
+| `nvidia.fabric.codex`, Codex | `openrouter`: `openai/gpt-6.2-sol`, `openai/gpt-6.1-terra`; `openai`, on a ChatGPT plan: `gpt-5.6-luna`, `gpt-5.6-terra` | `low`, `medium`, `high` |
+| `nvidia.fabric.opencode`, OpenCode | `openrouter`: `nvidia/nemotron-3-ultra-550b-a55b`, `nvidia/nemotron-3.5-super-vl`, `nvidia/nemotron-3.5-lightning`, `google/gemini-4-neon`, `google/gemini-4-hydrogen`, `mistralai/mistral-large-4-0` | none: the effort is empty, the harness's default |
+
+`multi_review_functions.AGENTS` holds the list, and the screens' `ui/agents.ts` the same. A
+harness and a provider also need the code worker's settings: `examples/extensions/agent.yaml`
+runs Codex and OpenCode with an OpenRouter key.
 
 ### A reviewer
 
@@ -124,7 +143,8 @@ It answers, for example:
   group, each link names a real finding with the severity its reviewer gave, and each group's
   severity is the majority of its links. A wrong answer gets one more question, with what is
   wrong in it. A second wrong answer fails the task, with the reason.
-- The consolidation runs on Opus 5.5, at medium effort.
+- The consolidation runs on the flow's `consolidator`. `review_with_report` names Opus 5.5, at
+  medium effort.
 
 ## The flow, `review_with_report`
 
@@ -291,6 +311,9 @@ sub-flows, and holds its rules.
 | `task` | the task's description, as the agent reads it |
 | `branch` | the person's branch, such as `feature/health-check`. The flow creates it from `main` when GitHub has none |
 | `repository` | the repository on GitHub, as `owner/name` |
+| `implementer_harness`, `implementer_provider`, `implementer_model`, `implementer_effort` | the implementer: the agent of every code task of the run, the implementation, the fixes and the reworks. A harness, a model and an effort, as `multi_review`'s rows name them |
+| `quick_reviewers`, `quick_consolidator` | the quick review's reviewers and consolidator, as `multi_review`'s `reviewers` and `consolidator` |
+| `deep_reviewers`, `deep_consolidator` | the deep review's, the same way |
 
 ```
 full_cycle_code_review:        prepare ──► round (full_cycle_code_review_round, in a loop of 20) ──► report
@@ -304,14 +327,14 @@ quick_review_round:            the agent's work (switch) ──► ci (ci_fix) �
 2. **The agent's work** is the first step of every quick round. The first one implements the
    task: a code task on the agent's branch, which starts from the person's branch. The code
    worker opens its draft pull request into the person's branch. A later one fixes what the
-   round before left: the findings that all three reviewers of a review found, or the findings
+   round before left: the findings that every reviewer of a review found, or the findings
    that a person marked Fix.
-3. **The quick loop**, 5 rounds at most: the agent's work, `ci_fix`, then a multi review with 2
-   Sonnet and 1 Opus at `high`. A review with a 3/3 finding sends the loop around, and the next
-   round starts with their fix.
-4. **The deep loop**, 3 rounds at most: the quick loop, then a multi review with 2 Opus and 1
-   Fable at `xhigh`. Its fix of the 3/3 findings starts the next round, and goes through the
-   quick loop before the deep review runs again.
+3. **The quick loop**, 5 rounds at most: the agent's work, `ci_fix`, then the quick review, a
+   multi review with the quick reviewers: 2 Sonnet and 1 Opus at `high` by default. A review with
+   a 3/3 finding sends the loop around, and the next round starts with their fix.
+4. **The deep loop**, 3 rounds at most: the quick loop, then the deep review, a multi review with
+   the deep reviewers: 2 Opus and 1 Fable at `xhigh` by default. Its fix of the 3/3 findings
+   starts the next round, and goes through the quick loop before the deep review runs again.
 5. **The triage**, 20 rounds at most: a person decides Fix, Ignore or Defer on each finding
    that is left, with a note, then presses Ready or Rework. Rework starts the next round: the
    agent fixes the findings marked Fix, and the reviews run again.
@@ -330,8 +353,10 @@ quick_review_round:            the agent's work (switch) ──► ci (ci_fix) �
 - **The triage** is a task on `review-triage`. The console's My Queue opens it on the pack's
   screen "Triage a review", `ui/triage.ts`, which the task's fixed param
   `m3_screen: x/multi-review/triage` names. The screen shows the pull request, how the reviews
-  ended, and a card per finding: its key, how many reviewers found it, severity, title, place and
-  description, three buttons Fix, Ignore and Defer, and a note. Rework and Ready complete the
+  ended, and a card per finding. A card's line holds its key, severity, title and how many
+  reviewers found it, and opens to its place, its description and a note, as a merged finding
+  of "Acknowledge a review" opens. Its three buttons, Fix, Ignore and Defer, stay under the line,
+  folded or not. Rework and Ready complete the
   task, once every card has its decision. `examples/extensions` adds `review-triage` to
   `M3_FACTORY_CONSOLE_MY_QUEUES`, and gives the console's caller
   `neorc/queues/review-triage:respond`.
@@ -339,8 +364,11 @@ quick_review_round:            the agent's work (switch) ──► ci (ci_fix) �
   of the three and one note per card, and a verdict of `rework` or `ready`. A wrong result fails
   the run, with the reason. Opened in neorc's own UI, the task offers a text field for its
   result.
-- **The agent** is Claude Code on Opus 5.5 at `high`. Its work is one code task, on the code
-  worker's default runner, and the fix of `ci_fix` runs on the agent of `MULTI_REVIEW_AGENT`.
+- **The agent** is the person's implementer, Claude Code on Opus 5.5 at `high` by default. Its
+  work is one code task, on the code worker's default runner. The fix of `ci_fix` runs on
+  Claude Code on Opus 5.5 at `high`, whatever the implementer, on the agent of
+  `MULTI_REVIEW_AGENT`. `prepare` checks every agent of the run, so a wrong one fails the run
+  before any agent works.
   The stand-in agent answers no code task, so the flow takes the real agent, as `ci_fix` does.
 - **The token** is the functions worker's, as for `ci_fix`. The flow also creates the person's
   branch and writes the ledger: a fine-grained token takes `contents: write` and
@@ -356,6 +384,13 @@ The console's screen "Full cycle code review", `ui/cycle.ts`, starts a run. It t
 the repository and the branch, checks the last two as `prepare` does, and sends the person to My
 Runs. Each triage then comes to My Queue.
 
+- **The implementer** is a row of harness, model and effort. The models and the efforts follow
+  the harness.
+- **Each review** is a panel, folded under one line that names its reviewers and its
+  consolidator, as a merged finding of "Acknowledge a review" folds. The panel opens to a table:
+  a row per reviewer, which the person edits, removes or adds to, from 1 to 10, and the
+  consolidator's row last. A new reviewer starts as the last one.
+
 ## The run's output
 
 `report` returns `multi_review`'s output, which is also `review_with_report`'s:
@@ -364,11 +399,11 @@ Runs. Each triage then comes to My Queue.
 {
   "pull_request": "https://github.com/owner/name/pull/7",
   "reviewers": {
-    "reviewer-1": {"model": "haiku", "effort": "medium", "findings": 3},
-    "reviewer-2": {"model": "sonnet", "effort": "medium", "findings": 2},
-    "reviewer-3": {"model": "opus", "effort": "medium", "findings": 4}
+    "reviewer-1": {"harness": "nvidia.fabric.claude", "model": "haiku", "effort": "medium", "findings": 3},
+    "reviewer-2": {"harness": "nvidia.fabric.claude", "model": "sonnet", "effort": "medium", "findings": 2},
+    "reviewer-3": {"harness": "nvidia.fabric.claude", "model": "opus", "effort": "medium", "findings": 4}
   },
-  "consolidated_by": {"model": "opus", "effort": "medium"},
+  "consolidated_by": {"harness": "nvidia.fabric.claude", "model": "opus", "effort": "medium"},
   "findings": [{"key": "G1", "...": "..."}],
   "reviews": {"reviewer-1": {"summary": "...", "findings": ["..."]}},
   "report": "## Multi review of ...\n..."
@@ -393,7 +428,7 @@ where the report comes once the reviewers end. The run's output is read in neorc
 | `flows/queues.toml` | the worker queue `m3-functions`, of every pack's functions, and the external queues `review-ack` and `review-triage` |
 | `runners/` | `multi-review`, `multi-review-consolidate` and `multi-review-ci-fix`, which `runners.toml` lists |
 | `functions/` | `multi_review_functions.py`, with `plan`, `collect` and `report`; `multi_review_ci.py`, with `ci_fix`'s CI reads; and `multi_review_full_cycle.py`, with the tasks of `full_cycle_code_review`. The functions worker runs them |
-| `ui/` | the screens "Review with report", which starts `review_with_report`, and "Full cycle code review", which starts `full_cycle_code_review`. Off the menu, "Acknowledge a review" completes the task `acknowledge`, and "Triage a review" the task `triage` |
+| `ui/` | the screens "Review with report", which starts `review_with_report`, and "Full cycle code review", which starts `full_cycle_code_review`, with `agents.ts`, its choices of agents. Off the menu, "Acknowledge a review" completes the task `acknowledge`, and "Triage a review" the task `triage` |
 | `docs/` | `full_cycle_code_review.md`: the flow's diagrams, rules and decisions |
 
 ## Why it is built this way

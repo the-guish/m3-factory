@@ -4,7 +4,7 @@
 #    effort, and the person's instructions.
 # 2. reviews: one review per brief, a fan-out. Each lists findings, graded blocker, high, medium
 #    or low.
-# 3. collect: the reviews, as the brief of the consolidation.
+# 3. collect: the reviews and the consolidator, as the brief of the consolidation.
 # 4. consolidate: one agent merges the findings into groups G1, G2, ..., links each group to its
 #    reviewers' findings, and grades it by their majority vote.
 # 5. report: the groups and the reviews, with a report in Markdown: the run's output.
@@ -18,14 +18,18 @@
 # It has no screen of its own: other flows call it as a sub-flow, such as review_with_report of
 # this pack, whose screen starts the runs.
 name: multi_review
-version: 1.0.1
+version: 2.0.0
 
 inputs:
   # The link of the pull request, such as https://github.com/example/web/pull/7. The code worker
   # keeps a clone of its repository.
   pull_request: string
-  # The reviewers, as a JSON list of rows: [{"model": "haiku", "effort": "medium"}, ...].
+  # The reviewers, as a JSON list of rows: [{"model": "haiku", "effort": "medium"}, ...], or
+  # rows that name their harness too: [{"harness": "nvidia.fabric.codex", "model_provider":
+  # "openrouter", "model": "openai/gpt-6.2-sol", "effort": "high"}, ...].
   reviewers: string
+  # The agent of the consolidation, as one row of the same JSON; empty for Opus at medium.
+  consolidator: string
   # The person's instructions for every reviewer; empty for none.
   instructions: string
   # When the run ends, every review and the consolidation included.
@@ -62,6 +66,7 @@ steps:
     handler: multi_review_functions:collect
     params:
       reviews: tasks.review
+      consolidator: inputs.consolidator
 
   consolidate:
     queue: m3-code

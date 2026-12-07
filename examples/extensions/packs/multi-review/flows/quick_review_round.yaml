@@ -2,7 +2,7 @@
 # review read the result. Every piece of the agent's work in full_cycle_code_review runs here,
 # first in its round, so a review always follows it.
 name: quick_review_round
-version: 2.0.0
+version: 3.0.0
 
 inputs:
   task: string
@@ -15,6 +15,13 @@ inputs:
   rounds: list[dict]
   deep_rounds: list[dict]
   quick_rounds: list[dict]
+  # The agents, as full_cycle_code_review's: the implementer, and the quick review's.
+  implementer_harness: string
+  implementer_provider: string
+  implementer_model: string
+  implementer_effort: string
+  quick_reviewers: string
+  quick_consolidator: string
 
 output: tasks.outcome
 
@@ -73,9 +80,9 @@ steps:
                 work: tasks.work
 
             # A code task, as the console's "+ Code Task" starts one, on the worker's default
-            # runner, M3_RUNNER. The agent is Claude Code on Opus 5.5, as the claude of ci_fix.
-            # It commits on its branch, and the code worker pushes it. The first push opens the
-            # draft pull request into the person's branch.
+            # runner, M3_RUNNER, with the implementer that the person chose: Claude Code on Opus
+            # 5.5 at high by the screen's default. It commits on its branch, and the code worker
+            # pushes it. The first push opens the draft pull request into the person's branch.
             implement:
               queue: m3-code
               handler: m3_tasks:code_task
@@ -86,11 +93,10 @@ steps:
                 branch: inputs.work_branch
                 prompt: tasks.prompt
                 deadline: tasks.deadline
-              fixed_params:
-                harness: nvidia.fabric.claude
-                reasoning_effort: high
-                model_provider: anthropic
-                model: claude-opus-5-5
+                harness: inputs.implementer_harness
+                reasoning_effort: inputs.implementer_effort
+                model_provider: inputs.implementer_provider
+                model: inputs.implementer_model
           output: tasks.implement
         # Rework with no finding marked Fix: the reviews read the branch as it stands.
         none:
@@ -144,17 +150,17 @@ steps:
               params:
                 after: flows.ci
 
-            # The sub-flow multi_review, of this pack, as it is: 2 Sonnet and 1 Opus at high, in
-            # parallel, then the consolidation. No fix follows it here: the agent of the next
-            # round starts with it.
+            # The sub-flow multi_review, of this pack, as it is: the quick review's reviewers in
+            # parallel, 2 Sonnet and 1 Opus at high by the screen's default, then the
+            # consolidation. No fix follows it here: the agent of the next round starts with it.
             review:
               flow: multi_review
               params:
                 pull_request: tasks.pull_request
+                reviewers: inputs.quick_reviewers
+                consolidator: inputs.quick_consolidator
                 instructions: inputs.instructions
                 deadline: tasks.review_deadline
-              fixed_params:
-                reviewers: '[{"model": "sonnet", "effort": "high"}, {"model": "sonnet", "effort": "high"}, {"model": "opus", "effort": "high"}]'
           output: flows.review
         stuck:
           steps: {}

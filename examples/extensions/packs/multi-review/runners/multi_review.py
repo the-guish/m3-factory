@@ -1,10 +1,15 @@
 """The runners of the pack multi-review: reviewers of a pull request, and their consolidation.
 
 - ``multi-review``: one reviewer. Its brief, in the task's ``prompt``, names its key, model,
-  effort and the person's instructions. It answers a list of findings, each graded blocker,
-  high, medium or low.
+  effort, agent and the person's instructions. It answers a list of findings, each graded
+  blocker, high, medium or low.
 - ``multi-review-consolidate``: merges every reviewer's findings into groups, G1, G2, ..., and
-  grades each group by its reviewers' majority vote. Its brief, in ``prompt``, holds the reviews.
+  grades each group by its reviewers' majority vote. Its brief, in ``prompt``, holds the reviews
+  and the consolidator.
+
+A brief's ``agent`` is the harness, the model with its provider, and the effort that the runner
+asks, as the function ``plan`` or ``collect`` checked them. A brief without one asks Claude Code,
+on the model that ``MODELS`` names: the consolidation then runs on ``CONSOLIDATOR``.
 
 The flow multi_review hands each runner its brief as one string of JSON: review_task takes fixed
 params, and a reference can't reach into a fan-out's item. Each runner asks the agent that
@@ -41,7 +46,7 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 SEVERITIES = ("blocker", "high", "medium", "low")
 """Most severe first: a tie in a vote goes to the one earlier here."""
 
-CONSOLIDATOR = ("opus", "medium")
+CONSOLIDATOR = {"model": "opus", "effort": "medium"}
 
 Severity = Literal["blocker", "high", "medium", "low"]
 _Text = Annotated[str, Field(min_length=1, max_length=4000)]
@@ -188,6 +193,30 @@ def _brief(task: Task) -> dict[str, Any]:
     return brief
 
 
+def _agent(brief: dict[str, Any]) -> dict[str, str]:
+    """The agent that a brief names: its own ``agent``, or Claude Code on the model that its
+    ``model`` names among ``MODELS``."""
+    chosen = brief.get("agent")
+    if isinstance(chosen, dict):
+        if not all(isinstance(chosen.get(k), str) for k in ("harness", "model_provider", "model")):
+            raise ValueError(f"expected an agent of harness, provider and model: {chosen!r}")
+        return {
+            "harness": chosen["harness"],
+            "model_provider": chosen["model_provider"],
+            "model": chosen["model"],
+            "effort": str(chosen.get("effort") or ""),
+        }
+    model, effort = brief.get("model"), brief.get("effort")
+    if model not in MODELS or effort not in EFFORTS:
+        raise ValueError(f"no model {model!r} at effort {effort!r}")
+    return {
+        "harness": HARNESS,
+        "model_provider": PROVIDER,
+        "model": MODELS[model],
+        "effort": effort,
+    }
+
+
 def _pull_request(task: Task) -> str:
     inputs = task.inputs if isinstance(task.inputs, dict) else {}
     pull_request = inputs.get("pull_request")
@@ -202,18 +231,23 @@ class _Asks(Runner):
     answer: ClassVar[type[_Answer]]
 
     async def ask(
-        self, task: Task, deadline: datetime, question: str, model: str, effort: str
+        self, task: Task, deadline: datetime, question: str, agent: dict[str, str]
     ) -> _Answer | Outcome:
+        effort = agent["effort"]
         asked: dict[str, Any] = {
             "kind": "review",
             "pull_request": _pull_request(task),
             "prompt": question,
             "answer_schema": self.answer.model_json_schema(),
-            "harness": {"adapter_id": HARNESS, "settings": {"reasoning_effort": effort}},
-            "model": {"provider": PROVIDER, "model": MODELS[model]},
+            # An empty effort is the harness's default.
+            "harness": {
+                "adapter_id": agent["harness"],
+                "settings": {"reasoning_effort": effort} if effort else {},
+            },
+            "model": {"provider": agent["model_provider"], "model": agent["model"]},
         }
-        agent = await the_runner(os.environ.get(AGENT) or "fabric-openshell")
-        outcome = await agent.run(Task(id=task.id, inputs=asked, deadline=task.deadline), deadline)
+        runner = await the_runner(os.environ.get(AGENT) or "fabric-openshell")
+        outcome = await runner.run(Task(id=task.id, inputs=asked, deadline=task.deadline), deadline)
         if outcome.error is not None:
             return outcome
         response = outcome.result.get("response") if isinstance(outcome.result, dict) else None
@@ -224,7 +258,7 @@ class _Asks(Runner):
 
 
 class MultiReview(_Asks):
-    """``multi-review``: one reviewer of the pull request, on its brief's model and effort."""
+    """``multi-review``: one reviewer of the pull request, on its brief's agent."""
 
     answer = Review
 
@@ -232,14 +266,16 @@ class MultiReview(_Asks):
         try:
             brief = _brief(task)
             key, model, effort = brief["key"], brief["model"], brief["effort"]
-            if model not in MODELS or effort not in EFFORTS:
-                raise ValueError(f"{key}: no model {model!r} at effort {effort!r}")
+            try:
+                agent = _agent(brief)
+            except ValueError as error:
+                raise ValueError(f"{key}: {error}") from None
         except (ValueError, KeyError) as error:
             return Outcome(error=f"the reviewer's brief: {error}")
         question = REVIEW_QUESTION
         if instructions := str(brief.get("instructions") or "").strip():
             question += f"\n\nThe person who asked for this review adds:\n\n{instructions}"
-        answer = await self.ask(task, deadline, question, model, effort)
+        answer = await self.ask(task, deadline, question, agent)
         if isinstance(answer, Outcome):
             return answer
         assert isinstance(answer, Review)
@@ -250,6 +286,7 @@ class MultiReview(_Asks):
         return Outcome(
             result={
                 "reviewer": key,
+                "harness": agent["harness"],
                 "model": model,
                 "effort": effort,
                 "summary": answer.summary,
@@ -265,10 +302,13 @@ class MultiReviewConsolidate(_Asks):
 
     async def run(self, task: Task, deadline: datetime) -> Outcome:
         try:
+            brief = _brief(task)
             reviews = {
-                str(review["reviewer"]): list(review["findings"])
-                for review in _brief(task)["reviews"]
+                str(review["reviewer"]): list(review["findings"]) for review in brief["reviews"]
             }
+            consolidator = brief.get("consolidator") or CONSOLIDATOR
+            model, effort = consolidator["model"], consolidator["effort"]
+            agent = _agent(consolidator)
         except (ValueError, KeyError, TypeError) as error:
             return Outcome(error=f"the consolidation's brief: {error}")
         shown = [
@@ -282,8 +322,7 @@ class MultiReviewConsolidate(_Asks):
             for reviewer, findings in reviews.items()
         ]
         question = f"{CONSOLIDATE_QUESTION}\n\n```json\n{json.dumps(shown, indent=2)}\n```"
-        model, effort = CONSOLIDATOR
-        answer = await self.ask(task, deadline, question, model, effort)
+        answer = await self.ask(task, deadline, question, agent)
         if isinstance(answer, Outcome):
             return answer
         assert isinstance(answer, Consolidation)
@@ -293,7 +332,7 @@ class MultiReviewConsolidate(_Asks):
                 f"{question}\n\nA previous answer got this wrong, fix every point:\n\n"
                 + "\n".join(f"- {problem}" for problem in problems)
             )
-            answer = await self.ask(task, deadline, again, model, effort)
+            answer = await self.ask(task, deadline, again, agent)
             if isinstance(answer, Outcome):
                 return answer
             assert isinstance(answer, Consolidation)
@@ -301,6 +340,7 @@ class MultiReviewConsolidate(_Asks):
                 return Outcome(error="the consolidation is wrong: " + "; ".join(problems))
         return Outcome(
             result={
+                "harness": agent["harness"],
                 "model": model,
                 "effort": effort,
                 "findings": [group.model_dump(mode="json") for group in answer.findings],

@@ -51,6 +51,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import multi_review_ci
+import multi_review_functions
 
 from m3_worker_basic.github import GitHub, GitHubError
 
@@ -61,8 +62,8 @@ WORK_PREFIX = "m3/"
 """Where the agent's branch is: the code worker pushes to a branch under ``m3/`` alone."""
 
 AGENT, EFFORT = "claude", "high"
-"""The agent and its effort, as ``multi_review_ci.AGENTS`` names them. The flows hold the same
-for the agent's code task and for ci_fix."""
+"""The agent of ci_fix and its effort, as ``multi_review_ci.AGENTS`` names them. The flows hold
+the same for ci_fix. The agent of the code tasks is the person's implementer."""
 
 MAX_ROUNDS = 20
 """The rounds of the person's loop at most: the ``max_cycles`` of full_cycle_code_review."""
@@ -157,12 +158,26 @@ def _cut(text: str, most: int) -> str:
 # full_cycle_code_review
 
 
-async def prepare(repository: str, branch: str, task: str) -> str:
+async def prepare(
+    repository: str,
+    branch: str,
+    task: str,
+    implementer_harness: str,
+    implementer_provider: str,
+    implementer_model: str,
+    implementer_effort: str,
+    quick_reviewers: str,
+    quick_consolidator: str,
+    deep_reviewers: str,
+    deep_consolidator: str,
+) -> str:
     """The run's inputs, checked, and the agent's branch, ``m3/<branch>``: the branch of every
     code task.
 
     ``branch`` is the person's branch: GitHub gets it from ``main`` when it has none. An open
-    pull request of the agent's branch into another branch fails the run.
+    pull request of the agent's branch into another branch fails the run. The implementer and
+    the agents of both reviews are checked against ``multi_review_functions.AGENTS`` here, so a
+    wrong one fails the run before any agent works.
     """
     repository, branch = repository.strip(), branch.strip()
     if not _REPOSITORY.match(repository):
@@ -174,6 +189,16 @@ async def prepare(repository: str, branch: str, task: str) -> str:
         )
     if not task.strip():
         raise ValueError("task: expected the task's description")
+    agents(
+        {
+            "harness": implementer_harness,
+            "model_provider": implementer_provider,
+            "model": implementer_model,
+            "effort": implementer_effort,
+        },
+        quick=(quick_reviewers, quick_consolidator),
+        deep=(deep_reviewers, deep_consolidator),
+    )
     own = WORK_PREFIX + branch
     owner = repository.split("/", 1)[0]
     async with GitHub() as github:
@@ -195,6 +220,19 @@ async def prepare(repository: str, branch: str, task: str) -> str:
                 f"or enter {into}"
             )
     return own
+
+
+def agents(implementer: dict[str, str], quick: tuple[str, str], deep: tuple[str, str]) -> None:
+    """Checks the run's agents: the implementer's row, and each review's reviewers and
+    consolidator, as JSON. An empty consolidator is ``multi_review_functions.CONSOLIDATOR``.
+    Raises ``ValueError``, which names the wrong one."""
+    multi_review_functions.agent(implementer, "implementer")
+    for tier, (reviewers, consolidator) in (("quick", quick), ("deep", deep)):
+        try:
+            multi_review_functions.reviewers_of(reviewers)
+            multi_review_functions.consolidator_of(consolidator)
+        except ValueError as error:
+            raise ValueError(f"the {tier} review's {error}") from None
 
 
 async def _head_of_branch(github: GitHub, repository: str, branch: str) -> str | None:
