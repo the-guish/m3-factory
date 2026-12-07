@@ -71,10 +71,11 @@ harness, with a model and an effort of that harness:
 | `nvidia.fabric.claude`, Claude Code | `anthropic`: `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2` | `low`, `medium`, `high`, `xhigh`, `max` |
 | `nvidia.fabric.codex`, Codex | `openrouter`: `openai/gpt-6.2-sol`, `openai/gpt-6.1-terra`; `openai`, on a ChatGPT plan: `gpt-5.6-luna`, `gpt-5.6-terra` | `low`, `medium`, `high` |
 | `nvidia.fabric.opencode`, OpenCode | `openrouter`: `nvidia/nemotron-3-ultra-550b-a55b`, `nvidia/nemotron-3.5-super-vl`, `nvidia/nemotron-3.5-lightning`, `google/gemini-4-neon`, `google/gemini-4-hydrogen`, `mistralai/mistral-large-4-0` | none: the effort is empty, the harness's default |
+| `nvidia.fabric.hermes`, Hermes | `openrouter`: `google/gemini-4-neon`, `google/gemini-4-hydrogen`, `google/gemini-4-carbon`, `nvidia/nemotron-3-ultra-550b-a55b`, `nvidia/nemotron-3.5-super-vl`, `nvidia/nemotron-3.5-lightning` | `low`, `medium`, `high` |
 
 `multi_review_functions.AGENTS` holds the list, and the screens' `ui/agents.ts` the same. A
 harness and a provider also need the code worker's settings: `examples/extensions/agent.yaml`
-runs Codex and OpenCode with an OpenRouter key.
+runs Codex, OpenCode and Hermes with an OpenRouter key.
 
 ### A reviewer
 

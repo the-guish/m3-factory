@@ -57,6 +57,19 @@ const HARNESSES: Harness[] = [
       { provider: "openrouter", model: "mistralai/mistral-large-4-0", label: "Mistral Large 4" },
     ],
   },
+  {
+    id: "nvidia.fabric.hermes",
+    label: "Hermes",
+    efforts: ["low", "medium", "high"],
+    models: [
+      { provider: "openrouter", model: "google/gemini-4-neon", label: "Gemini 4 Neon" },
+      { provider: "openrouter", model: "google/gemini-4-hydrogen", label: "Gemini 4 Hydrogen" },
+      { provider: "openrouter", model: "google/gemini-4-carbon", label: "Gemini 4 Carbon" },
+      { provider: "openrouter", model: "nvidia/nemotron-3-ultra-550b-a55b", label: "Nemotron 3 Ultra" },
+      { provider: "openrouter", model: "nvidia/nemotron-3.5-super-vl", label: "Nemotron 3.5 Super VL" },
+      { provider: "openrouter", model: "nvidia/nemotron-3.5-lightning", label: "Nemotron 3.5 Lightning" },
+    ],
+  },
 ];
 
 /** Claude Code on a model of Claude's, at an effort. */

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import sys
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -36,7 +37,7 @@ ACKNOWLEDGEMENTS = "review-ack"
 
 sys.path.insert(0, str(PACK / "runners"))
 from multi_review import Consolidation, majority, problems_of  # noqa: E402
-from multi_review_functions import collect, plan  # noqa: E402
+from multi_review_functions import AGENTS, collect, plan  # noqa: E402
 from packs_testing import code_location, forget_modules  # noqa: E402
 
 
@@ -249,7 +250,35 @@ def test_plan_keys_the_reviewers_by_row_with_the_instructions() -> None:
     }
 
 
-def test_collect_names_the_consolidator_opus_at_medium_by_default() -> None:
+def test_a_row_may_name_hermes_on_a_model_of_openrouter() -> None:
+    carbon = {
+        "harness": "nvidia.fabric.hermes",
+        "model_provider": "openrouter",
+        "model": "google/gemini-4-carbon",
+        "effort": "high",
+    }
+
+    (brief,) = [json.loads(b) for b in plan(json.dumps([carbon]), "")]
+    assert brief["agent"] == carbon
+    with pytest.raises(ValueError, match="takes an effort of"):
+        plan(json.dumps([{**carbon, "effort": "xhigh"}]), "")
+
+
+def test_the_full_cycle_screen_offers_the_agents_that_plan_takes() -> None:
+    """ui/agents.ts lists each harness's efforts and models, as AGENTS does."""
+    screen = (PACK / "ui" / "agents.ts").read_text()
+    offered: dict[str, tuple[tuple[str, ...], set[tuple[str, str]]]] = {}
+    for block in re.findall(
+        r"\{\s*id: [^{]*?efforts: \[[^\]]*\],\s*models: \[.*?\],\s*\}", screen, re.S
+    ):
+        harness = re.search(r'id: (?:"([^"]+)"|CLAUDE)', block)
+        assert harness is not None
+        efforts = tuple(re.findall(r'"([^"]+)"', re.search(r"efforts: \[([^\]]*)\]", block)[1]))  # type: ignore[index]
+        models = set(re.findall(r'provider: "([^"]+)", model: "([^"]+)"', block))
+        offered[harness[1] or "nvidia.fabric.claude"] = (efforts, models)
+
+    assert offered == {h: (tuple(a["efforts"]), a["models"]) for h, a in AGENTS.items()}
+
     reviews = [{"reviewer": "reviewer-1", "findings": []}]
 
     assert json.loads(collect(reviews, ""))["consolidator"] == {

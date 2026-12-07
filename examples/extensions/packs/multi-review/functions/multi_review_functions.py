@@ -29,8 +29,8 @@ AGENTS: dict[str, dict[str, Any]] = {
             ("anthropic", "claude-fable-5-2"),
         },
     },
-    # Codex and OpenCode reach their models through OpenRouter, and Codex the provider openai's
-    # on a ChatGPT plan, as examples/extensions/catalog.toml lists them.
+    # Codex, OpenCode and Hermes reach their models through OpenRouter, and Codex the provider
+    # openai's on a ChatGPT plan, as examples/extensions/catalog.toml lists them.
     "nvidia.fabric.codex": {
         "efforts": ("low", "medium", "high"),
         "models": {
@@ -50,6 +50,19 @@ AGENTS: dict[str, dict[str, Any]] = {
             ("openrouter", "google/gemini-4-neon"),
             ("openrouter", "google/gemini-4-hydrogen"),
             ("openrouter", "mistralai/mistral-large-4-0"),
+        },
+    },
+    # Hermes reaches Gemini and Nemotron through OpenRouter. The worker turns the effort into
+    # the adapter's own reasoning_config.
+    "nvidia.fabric.hermes": {
+        "efforts": ("low", "medium", "high"),
+        "models": {
+            ("openrouter", "google/gemini-4-neon"),
+            ("openrouter", "google/gemini-4-hydrogen"),
+            ("openrouter", "google/gemini-4-carbon"),
+            ("openrouter", "nvidia/nemotron-3-ultra-550b-a55b"),
+            ("openrouter", "nvidia/nemotron-3.5-super-vl"),
+            ("openrouter", "nvidia/nemotron-3.5-lightning"),
         },
     },
 }
