@@ -45,6 +45,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
+import multi_review_functions
 
 from m3_worker_basic.github import GitHub, GitHubError
 
@@ -52,8 +53,9 @@ AGENTS = {
     "claude": ("low", "medium", "high", "xhigh", "max"),
     "codex": ("low", "medium", "high"),
 }
-"""The agents of a fix, each with its efforts. The runner ``multi-review-ci-fix`` holds the same
-lists."""
+"""The agents of a fix by name, each with its efforts. The runner ``multi-review-ci-fix`` holds
+the same lists. An agent may also be a row of harness, provider and model, as JSON, which
+``multi_review_functions.AGENTS`` checks: full_cycle_code_review's implementer."""
 
 MAX_FIXES = 5
 """The fixes at most, one a round: the ``max_cycles`` of ci_fix's loop."""
@@ -89,22 +91,37 @@ _PULL_REQUEST = re.compile(
 
 def plan(pull_request: str, agent: str, effort: str) -> dict[str, Any]:
     """The run's inputs, checked: the pull request's repository and number, the agent, the
-    effort. A wrong input fails the run before any wait."""
+    effort. A wrong input fails the run before any wait.
+
+    ``agent`` is a name of ``AGENTS``, or a row as JSON: ``{"harness": ..., "model_provider":
+    ..., "model": ...}``. The plan holds a row as an object, which the runner asks as it is.
+    """
     match = _PULL_REQUEST.match(pull_request.strip())
     if match is None:
         raise ValueError(
             f"pull_request: expected a link such as https://github.com/owner/name/pull/7, "
             f"not {pull_request!r}"
         )
-    if agent not in AGENTS:
-        raise ValueError(f"agent: expected one of {', '.join(AGENTS)}, not {agent!r}")
-    if effort not in AGENTS[agent]:
+    chosen: str | dict[str, str] = agent
+    if agent.lstrip().startswith("{"):
+        try:
+            row = json.loads(agent)
+        except json.JSONDecodeError as error:
+            raise ValueError(f"agent: expected a name or a JSON row: {error}") from None
+        if not isinstance(row, dict):
+            raise ValueError(f"agent: expected a row of harness, provider and model: {agent!r}")
+        checked = multi_review_functions.agent({**row, "effort": effort}, "agent")
+        effort = checked.pop("effort")
+        chosen = checked
+    elif agent not in AGENTS:
+        raise ValueError(f"agent: expected one of {', '.join(AGENTS)}, or a row, not {agent!r}")
+    elif effort not in AGENTS[agent]:
         raise ValueError(f"effort: {agent} takes one of {', '.join(AGENTS[agent])}, not {effort!r}")
     return {
         "pull_request": match.group(0).rstrip("/"),
         "repository": match.group("repository"),
         "number": int(match.group("number")),
-        "agent": agent,
+        "agent": chosen,
         "effort": effort,
     }
 

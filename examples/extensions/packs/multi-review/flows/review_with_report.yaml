@@ -9,7 +9,7 @@
 #
 # The screen "Review with report" starts its runs. The run's output is the report.
 name: review_with_report
-version: 1.1.0
+version: 1.2.0
 
 inputs:
   # As multi_review's: the pull request's link, the reviewers as a JSON list of rows of model and
@@ -29,6 +29,9 @@ steps:
       reviewers: inputs.reviewers
       instructions: inputs.instructions
       deadline: inputs.deadline
+    fixed_params:
+      # The screen chooses no consolidator: Opus at medium.
+      consolidator: '{"model": "opus", "effort": "medium"}'
 
   # The pack's screen ui/ack.ts completes it with {"status": "acknowledged", "completed_by":
   # {"name": ..., "email": ...}}. The task has no form: neorc checks nothing of the result, and

@@ -1,7 +1,7 @@
 # One round of full_cycle_code_review's loop of the person: the agent works and the reviews run,
 # in the deep loop, then a person triages what is left.
 name: full_cycle_code_review_round
-version: 2.1.0
+version: 3.0.0
 
 inputs:
   task: string
@@ -10,6 +10,15 @@ inputs:
   work_branch: string
   # The rounds of the person before this one, each as its round_outcome.
   rounds: list[dict]
+  # The agents, as full_cycle_code_review's.
+  implementer_harness: string
+  implementer_provider: string
+  implementer_model: string
+  implementer_effort: string
+  quick_reviewers: string
+  quick_consolidator: string
+  deep_reviewers: string
+  deep_consolidator: string
 
 output: tasks.round_outcome
 
@@ -42,6 +51,14 @@ steps:
           instructions: tasks.ledger
           rounds: inputs.rounds
           deep_rounds: past.flows.deep_round
+          implementer_harness: inputs.implementer_harness
+          implementer_provider: inputs.implementer_provider
+          implementer_model: inputs.implementer_model
+          implementer_effort: inputs.implementer_effort
+          quick_reviewers: inputs.quick_reviewers
+          quick_consolidator: inputs.quick_consolidator
+          deep_reviewers: inputs.deep_reviewers
+          deep_consolidator: inputs.deep_consolidator
 
       # The exit condition. True at the loop's last round too: neorc fails a run whose loop is
       # not done after max_cycles, and a loop at its last round goes to the person.
