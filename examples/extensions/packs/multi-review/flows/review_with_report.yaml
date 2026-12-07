@@ -12,8 +12,8 @@ name: review_with_report
 version: 1.2.0
 
 inputs:
-  # As multi_review's: the pull request's link, the reviewers as a JSON list of rows of model and
-  # effort, the person's instructions for every reviewer, and when the reviews must end.
+  # As multi_review's: the pull request's link, the reviewers as a JSON list of rows of harness,
+  # model and effort, the person's instructions for every reviewer, and when the reviews must end.
   pull_request: string
   reviewers: string
   instructions: string

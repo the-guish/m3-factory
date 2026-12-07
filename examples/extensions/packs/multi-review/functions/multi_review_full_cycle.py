@@ -74,9 +74,6 @@ MAIN = "main"
 WORK_PREFIX = "m3/"
 """Where the agent's branch is: the code worker pushes to a branch under ``m3/`` alone."""
 
-AGENT, EFFORT = "claude", "high"
-"""An agent of ci_fix and its effort, as ``multi_review_ci.AGENTS`` names them, which ``record``
-reads the pull request's link with. The fixes of ci_fix run on the person's implementer."""
 
 MAX_ROUNDS = 20
 """The rounds of the person's loop at most: the ``max_cycles`` of full_cycle_code_review."""
@@ -577,10 +574,9 @@ async def record(brief: dict[str, Any], triage: dict[str, Any]) -> dict[str, Any
     }
     if not decided:
         return {**counts, "dropped": 0, "comment": None}
-    plan = multi_review_ci.plan(brief["pull_request"], AGENT, EFFORT)
-    repository = plan["repository"]
+    repository, number = multi_review_ci.pull_request_of(brief["pull_request"])[1:]
     async with GitHub() as github:
-        found = await _ledger_comment(github, repository, plan["number"])
+        found = await _ledger_comment(github, repository, number)
         # A hand may have written a decision of any size: each one is cut as a new one is.
         kept = [
             _entry(
@@ -595,9 +591,7 @@ async def record(brief: dict[str, Any], triage: dict[str, Any]) -> dict[str, Any
         if found:
             written = await github.patch(f"/repos/{repository}/issues/comments/{found['id']}", body)
         else:
-            written = await github.post(
-                f"/repos/{repository}/issues/{plan['number']}/comments", body
-            )
+            written = await github.post(f"/repos/{repository}/issues/{number}/comments", body)
     return {**counts, "dropped": len(held) - len(entries), "comment": written.get("html_url")}
 
 

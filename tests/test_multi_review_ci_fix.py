@@ -225,10 +225,18 @@ async def errors_of(cluster: LocalCluster, run_id: Any) -> str:
     return "\n".join(errors)
 
 
+OPUS = {
+    "harness": "nvidia.fabric.claude",
+    "model_provider": "anthropic",
+    "model": "claude-opus-5-5",
+}
+LUNA = {"harness": "nvidia.fabric.codex", "model_provider": "openai", "model": "gpt-5.6-luna"}
+
+
 def fix_of(
-    agent: str = "claude", effort: str = "high", link: str = PULL_REQUEST
+    agent: dict[str, str] = OPUS, effort: str = "high", link: str = PULL_REQUEST
 ) -> dict[str, JsonValue]:
-    return {"pull_request": link, "agent": agent, "effort": effort}
+    return {"pull_request": link, "agent": json.dumps(agent), "effort": effort}
 
 
 DCO = check("DCO sign-off and no AI", "failure", id=90)
@@ -302,7 +310,7 @@ async def test_failed_ci_gets_a_fix_on_the_pull_request_s_branch_until_it_passes
 
     # A link with a slash at its end is the same pull request.
     started = datetime.now(UTC)
-    run = await cluster.run("ci_fix", fix_of("codex", "medium", PULL_REQUEST + "/"), timeout=60)
+    run = await cluster.run("ci_fix", fix_of(LUNA, "medium", PULL_REQUEST + "/"), timeout=60)
 
     assert run.status is RunStatus.SUCCEEDED, run.reason
     output: Any = run.output
@@ -339,7 +347,7 @@ async def test_failed_ci_gets_a_fix_on_the_pull_request_s_branch_until_it_passes
         "adapter_id": "nvidia.fabric.codex",
         "settings": {"reasoning_effort": "medium"},
     }
-    assert first["model"] == {"provider": "openrouter", "model": "openai/gpt-6.2-sol"}
+    assert first["model"] == {"provider": "openai", "model": "gpt-5.6-luna"}
     prompt = first["prompt"]
     assert f"CI fails on the pull request {PULL_REQUEST}: Fix the login." in prompt
     assert f"is checked out at\nits head, {_sha(1)}." in prompt
@@ -424,8 +432,8 @@ async def test_a_head_without_ci_fails_the_round(
     assert "but the skipped DCO sign-off and no AI" in errors
 
 
-OPENCODE = {
-    "harness": "nvidia.fabric.opencode",
+HERMES = {
+    "harness": "nvidia.fabric.hermes",
     "model_provider": "openrouter",
     "model": "nvidia/nemotron-3.5-lightning",
 }
@@ -435,24 +443,31 @@ OPENCODE = {
     ("inputs", "error"),
     [
         ({"pull_request": "https://gitlab.com/example/web/-/merge_requests/7"}, "pull_request"),
-        ({"agent": "opencode"}, "agent: expected one of claude, codex"),
-        ({"agent": "codex", "effort": "max"}, "effort: codex takes one of low, medium, high"),
-        ({"agent": "{not json"}, "agent: expected a name or a JSON row"),
+        # ci_fix has no agents of its own: it takes a row, as the full cycle's implementer.
+        ({"agent": "claude"}, "agent: expected a JSON row of harness, provider and model"),
+        ({"agent": "{not json"}, "agent: expected a JSON row of harness, provider and model"),
+        ({"agent": '["claude"]'}, "agent: expected a row of harness, provider and model"),
         (
-            {"agent": '{"harness": "nvidia.fabric.opencode", "model_provider": "openrouter"}'},
-            "agent: nvidia.fabric.opencode has no such model",
+            {"agent": json.dumps(LUNA), "effort": "max"},
+            "agent: nvidia.fabric.codex takes an effort",
         ),
         (
-            {
-                "agent": json.dumps(OPENCODE),
-                "effort": "high",
-            },
-            "agent: nvidia.fabric.opencode takes an effort of none",
+            {"agent": '{"harness": "nvidia.fabric.hermes", "model_provider": "openrouter"}'},
+            "agent: nvidia.fabric.hermes has no such model",
+        ),
+        (
+            {"agent": json.dumps(HERMES), "effort": "max"},
+            "agent: nvidia.fabric.hermes takes an effort of ('low', 'medium', 'high')",
+        ),
+        # Fabric's OpenCode adapter takes no effort: the pack offers no OpenCode.
+        (
+            {"agent": json.dumps({**HERMES, "harness": "nvidia.fabric.opencode"})},
+            "agent: expected a harness of",
         ),
     ],
 )
 def test_plan_refuses_inputs_off_the_lists(inputs: dict[str, str], error: str) -> None:
-    given = {"pull_request": PULL_REQUEST, "agent": "claude", "effort": "high", **inputs}
+    given = {"pull_request": PULL_REQUEST, "agent": json.dumps(OPUS), "effort": "high", **inputs}
 
     with pytest.raises(ValueError, match=re.escape(error)):
         multi_review_ci.plan(**given)
@@ -462,23 +477,23 @@ def test_an_agent_may_be_a_row_of_harness_provider_and_model() -> None:
     sys.path.insert(0, str(PACK / "runners"))
     from multi_review_fix import code_task
 
-    plan = multi_review_ci.plan(PULL_REQUEST, json.dumps(OPENCODE), "")
-    assert (plan["agent"], plan["effort"]) == (OPENCODE, "")
+    plan = multi_review_ci.plan(PULL_REQUEST, json.dumps(HERMES), "")
+    assert (plan["agent"], plan["effort"]) == (HERMES, "")
     ci = {"branch": BRANCH, "head": _sha(1), "title": "Fix the login."}
     brief = json.loads(multi_review_ci.brief(plan, {**ci, "failures": [], "more_failures": []}))
 
     asked = code_task(brief)
-    # OpenCode takes no effort: the harness keeps its own.
-    assert asked["harness"] == {"adapter_id": "nvidia.fabric.opencode", "settings": {}}
+    # An empty effort: the harness keeps its own.
+    assert asked["harness"] == {"adapter_id": "nvidia.fabric.hermes", "settings": {}}
     assert asked["model"] == {"provider": "openrouter", "model": "nvidia/nemotron-3.5-lightning"}
 
 
 def test_plan_parses_the_pull_request() -> None:
-    assert multi_review_ci.plan(PULL_REQUEST + "/", "claude", "max") == {
+    assert multi_review_ci.plan(PULL_REQUEST + "/", json.dumps(OPUS), "max") == {
         "pull_request": PULL_REQUEST,
         "repository": REPOSITORY,
         "number": 7,
-        "agent": "claude",
+        "agent": OPUS,
         "effort": "max",
     }
 
@@ -520,14 +535,10 @@ def test_a_job_s_log_ends_at_its_failed_step(log: str, kept: str) -> None:
     assert multi_review_ci._failed_step(log) == kept
 
 
-def test_the_loop_s_cycles_are_the_fixes_and_the_runner_s_agents_the_plan_s() -> None:
-    sys.path.insert(0, str(PACK / "runners"))
-    from multi_review_fix import AGENTS
-
+def test_the_loop_s_cycles_are_the_fixes() -> None:
     cycles = re.findall(r"max_cycles: (\d+)", (PACK / "flows" / "ci_fix.yaml").read_text())
 
     assert cycles == [str(multi_review_ci.MAX_FIXES)]
-    assert {name: agent["efforts"] for name, agent in AGENTS.items()} == multi_review_ci.AGENTS
 
 
 def test_the_pack_brings_the_runner_of_the_fixes() -> None:

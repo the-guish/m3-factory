@@ -188,15 +188,15 @@ async def test_a_row_names_its_harness_and_the_consolidator_its_own_agent(
     use_runner(Agent(), "stand-in-agent")
     codex = {
         "harness": "nvidia.fabric.codex",
-        "model_provider": "openrouter",
-        "model": "openai/gpt-6.2-sol",
+        "model_provider": "openai",
+        "model": "gpt-5.6-luna",
         "effort": "high",
     }
-    opencode = {
-        "harness": "nvidia.fabric.opencode",
+    hermes = {
+        "harness": "nvidia.fabric.hermes",
         "model_provider": "openrouter",
         "model": "google/gemini-4-neon",
-        "effort": "",
+        "effort": "low",
     }
 
     run = await cluster.run(
@@ -204,7 +204,7 @@ async def test_a_row_names_its_harness_and_the_consolidator_its_own_agent(
         {
             **multi_review_of(),
             "reviewers": json.dumps([codex]),
-            "consolidator": json.dumps(opencode),
+            "consolidator": json.dumps(hermes),
         },
         timeout=60,
     )
@@ -215,21 +215,23 @@ async def test_a_row_names_its_harness_and_the_consolidator_its_own_agent(
         "adapter_id": "nvidia.fabric.codex",
         "settings": {"reasoning_effort": "high"},
     }
-    assert reviewer["model"] == {"provider": "openrouter", "model": "openai/gpt-6.2-sol"}
-    # OpenCode takes no effort: the harness keeps its own.
-    assert consolidation["harness"] == {"adapter_id": "nvidia.fabric.opencode", "settings": {}}
+    assert reviewer["model"] == {"provider": "openai", "model": "gpt-5.6-luna"}
+    assert consolidation["harness"] == {
+        "adapter_id": "nvidia.fabric.hermes",
+        "settings": {"reasoning_effort": "low"},
+    }
     assert consolidation["model"] == {"provider": "openrouter", "model": "google/gemini-4-neon"}
     report: Any = run.output
     assert report["reviewers"]["reviewer-1"] == {
         "harness": "nvidia.fabric.codex",
-        "model": "openai/gpt-6.2-sol",
+        "model": "gpt-5.6-luna",
         "effort": "high",
         "findings": 0,
     }
     assert report["consolidated_by"] == {
-        "harness": "nvidia.fabric.opencode",
+        "harness": "nvidia.fabric.hermes",
         "model": "google/gemini-4-neon",
-        "effort": "",
+        "effort": "low",
     }
 
 
