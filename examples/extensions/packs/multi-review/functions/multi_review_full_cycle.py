@@ -11,16 +11,26 @@ flow that runs them:
 - full_cycle_code_review_round, one round of the person's loop: ``ledger``, ``settled``,
   ``triage_brief``, ``record`` and ``round_outcome``.
 - deep_review_round, one round of the deep loop: ``settled``, ``gate``, ``pull_request_of``,
-  ``review_deadline`` and ``deep_outcome``.
+  ``review_deadline``, ``verify_brief``, ``verified`` and ``deep_outcome``.
 - quick_review_round, one round of the quick loop: ``work``, ``work_kind``, ``base``,
   ``prompt``, ``deadline``, ``pull_request``, ``review_gate``, ``ci_agent``,
-  ``review_deadline`` and ``outcome``.
+  ``review_deadline``, ``verify_brief``, ``verified`` and ``outcome``.
 
 A finding that every reviewer of a review found is **unanimous**, 3/3 with three reviewers. A
-finding that fewer found is **unsettled**. A fix takes the unanimous ones alone.
+finding that fewer found is **unsettled**. A finding's severity is its reviewers' majority vote.
+After each review a **verifier**, a code agent on the implementer's model in a session of its
+own, checks each medium, high and blocker finding against the code: ``confirmed``, ``refuted``
+or ``unsure``. It checks no low finding. The findings **to fix**, which the agent of the next
+round fixes, are:
+
+- a unanimous finding that the verifier did not refute: a low one, a confirmed one or an unsure
+  one;
+- an unsettled finding that the verifier confirmed.
+
+The others are **left** to the person's triage, each with the verifier's verdict and reason.
 
 The agent's **work** in a round follows from the rounds before it, which the flows read with
-``past.``: the fix of a review's unanimous findings, a person's rework, or the task's
+``past.``: the fix of a review's findings to fix, a person's rework, or the task's
 implementation when no round ran yet. Every piece of it is one code task, on the agent's branch.
 The pull request of that branch is read from GitHub where a step needs it.
 
@@ -78,6 +88,12 @@ DECISIONS = ("fix", "ignore", "defer")
 VERDICTS = ("rework", "ready")
 """How a person ends a triage, as the screen triage names them."""
 
+CHECKS = ("confirmed", "refuted", "unsure")
+"""A verifier's verdicts on a finding, as the runner multi-review-verify gives them."""
+
+VERIFIED = ("blocker", "high", "medium")
+"""The severities that the verifier checks: a low finding gets no verdict."""
+
 LEDGER = "<!-- m3:multi-review:ledger -->"
 """The first line of the ledger: the pull request's comment with the decisions that hold."""
 _LEDGER_DATA = re.compile(r"<!-- m3:multi-review:ledger:data (.*?) -->", re.DOTALL)
@@ -92,11 +108,12 @@ MOST_DETAIL_CHARS = 2000
 of the fix."""
 
 REVIEW_QUESTION = """\
-Every reviewer of a review found the problems below in the work on the branch {branch}, which is
-checked out.
+A review found the problems below in the work on the branch {branch}, which is checked out.
+Every reviewer found each one, or a verifier checked it in the code and confirmed it.
 
 Fix each finding. Read what each reviewer says of it: the place, what is wrong, and the fix that
-the reviewer proposes. Find the cause in the code, and fix the cause.
+the reviewer proposes. Read the verifier's reason too, where the finding has one. Find the cause
+in the code, and fix the cause.
 
 - Keep the fix to what the findings need. Leave the rest of the work as it is.
 - Run the tests that cover what you change, when you can, and see them pass.
@@ -300,10 +317,11 @@ def report(rounds: list[dict[str, Any]]) -> dict[str, Any]:
             "",
             f"### The decisions of round {number}",
             "",
-            "| finding | found by | decision | note |",
-            "|---|---|---|---|",
+            "| finding | found by | verifier | decision | note |",
+            "|---|---|---|---|---|",
             *(
-                f"| {_cell(f['title'])} | {f['found']} | {f['decision']} | {_cell(f['note'])} |"
+                f"| {_cell(f['title'])} | {f['found']} | {f['check'] or 'not verified'} "
+                f"| {f['decision']} | {_cell(f['note'])} |"
                 for f in r["findings"]
             ),
         ]
@@ -458,13 +476,14 @@ def settled(rounds: list[dict[str, Any]], count: int, most: int) -> bool:
 
 def triage_brief(rounds: list[dict[str, Any]]) -> dict[str, Any]:
     """What the person's triage shows: how the reviews ended, and one card per finding that is
-    left. The cards come from the round's last review: its unsettled findings, and its unanimous
-    ones too when a loop is stuck. ``rounds`` are the rounds of the deep loop."""
+    left. The cards come from the round's last review: its findings left, and its findings to
+    fix too when a loop is stuck. Each card holds the verifier's ``check``, or ``None`` for a
+    finding it did not check. ``rounds`` are the rounds of the deep loop."""
     last = rounds[-1]
     review = last["review"]
     stuck = last["state"] != "clean"
-    unanimous = [{k: v for k, v in f.items() if k != "findings"} for f in review["unanimous"]]
-    cards = (unanimous if stuck else []) + review["unsettled"]
+    to_fix = [{k: v for k, v in f.items() if k != "findings"} for f in review["to_fix"]]
+    cards = (to_fix if stuck else []) + review["left"]
     quick = [line for r in rounds for line in r["quick"]]
     counts = {
         "deep_reviews": sum(1 for r in rounds if r["deep"]),
@@ -492,16 +511,16 @@ def _summary(last: dict[str, Any], cards: list[dict[str, Any]], counts: dict[str
         left = (
             f"{_count(len(cards), 'finding')} left to decide." if cards else "No finding is left."
         )
-        return f"The reviews are clean: no finding of every reviewer is left. {left} {ran}"
-    agreed = _count(len(review["unanimous"]), "finding")
+        return f"The reviews are clean: no finding to fix is left. {left} {ran}"
+    agreed = _count(len(review["to_fix"]), "finding")
     # The quick loop's last round ran no review: its agent committed no fix.
     if last["quick"][-1]["state"] == "stuck":
         return (
-            f"The {tier} review is stuck: the agent committed no fix for its {agreed} of every "
-            f"reviewer. Decide on each. {ran}"
+            f"The {tier} review is stuck: the agent committed no fix of its {agreed} to fix. "
+            f"Decide on each. {ran}"
         )
     return (
-        f"The {tier} review is stuck: its last round still found {agreed} of every reviewer. "
+        f"The {tier} review is stuck: its last round still found {agreed} to fix. "
         f"Decide on each. {ran}"
     )
 
@@ -592,9 +611,15 @@ def round_outcome(
         "deep_rounds": [
             {"state": r["state"], "quick": r["quick"], "deep": r["deep"]} for r in rounds
         ],
-        # Without the descriptions: the person's loop hands every round to its exit condition.
+        # Without the descriptions and the verifier's reasons: the person's loop hands every round
+        # to its exit condition. ``check`` is the verifier's verdict, or None.
         "findings": [
-            {k: f[k] for k in ("key", "found", "severity", "title", "where", "decision", "note")}
+            {
+                **{k: f[k] for k in ("key", "found", "severity", "title", "where")},
+                "check": f["check"]["verdict"] if f.get("check") else None,
+                "decision": f["decision"],
+                "note": f["note"],
+            }
             for f in decided
         ],
         "marked": [f for f in decided if f["decision"] == "fix"],
@@ -606,8 +631,8 @@ def round_outcome(
 
 
 def gate(rounds: list[dict[str, Any]]) -> str:
-    """The case of the round's switch deep: ``clean`` when the quick loop's last review found
-    no unanimous finding, ``stuck`` otherwise. The deep review runs after a clean one alone."""
+    """The case of the round's switch deep: ``clean`` when the quick loop's last review left
+    no finding to fix, ``stuck`` otherwise. The deep review runs after a clean one alone."""
     return "clean" if rounds[-1]["state"] == "clean" else "stuck"
 
 
@@ -621,9 +646,10 @@ def deep_outcome(quick: list[dict[str, Any]], deep: dict[str, Any] | None) -> di
     """One round of the deep loop: ``clean``, ``found`` or ``stuck``, with its last review and
     that review's ``tier``. The output of deep_review_round.
 
-    ``deep`` is the deep review, and ``found`` is one with a unanimous finding: the agent of the
-    next round starts with their fix. ``deep`` is ``None`` after a quick loop that is not clean:
-    the round is stuck, and holds what the quick loop's last round holds.
+    ``deep`` is the deep review, with its verifier's checks, and ``found`` is one with a finding
+    to fix: the agent of the next round starts with their fix. ``deep`` is ``None`` after a
+    quick loop that is not clean: the round is stuck, and holds what the quick loop's last round
+    holds.
     """
     last = quick[-1]
     told = {
@@ -642,7 +668,7 @@ def deep_outcome(quick: list[dict[str, Any]], deep: dict[str, Any] | None) -> di
             "deep": None,
         }
     review = agreed(deep)
-    state = "found" if review["unanimous"] else "clean"
+    state = "found" if review["to_fix"] else "clean"
     return {
         **told,
         "state": state,
@@ -653,7 +679,7 @@ def deep_outcome(quick: list[dict[str, Any]], deep: dict[str, Any] | None) -> di
 
 
 def _counts(review: dict[str, Any]) -> dict[str, int]:
-    return {"unanimous": len(review["unanimous"]), "unsettled": len(review["unsettled"])}
+    return {"to_fix": len(review["to_fix"]), "left": len(review["left"])}
 
 
 # quick_review_round
@@ -667,7 +693,7 @@ def work(
     """What the agent does in a round of the quick loop, as one string of JSON with a ``kind``.
     It follows from the rounds before this one, the nearest loop first:
 
-    - ``review``: a quick review, or else a deep review, found unanimous findings. The agent
+    - ``review``: a quick review, or else a deep review, found findings to fix. The agent
       fixes them. ``review`` is that review, and ``tier`` says which one.
     - ``rework``: a person pressed Rework. The agent fixes the ``findings`` marked Fix.
     - ``none``: a person pressed Rework with no finding marked Fix. The reviews read the branch
@@ -702,9 +728,9 @@ async def base(repository: str, work_branch: str) -> str:
 
 def prompt(work: str, task: str, work_branch: str) -> str:
     """What the agent reads: the task itself for the implementation, and a question with the
-    findings for a fix. A review's fix holds its unanimous findings alone, each with every
-    reviewer's place, detail and fix. A person's rework holds the findings marked Fix, each with
-    its note, and the task."""
+    findings for a fix. A review's fix holds its findings to fix alone, each with every
+    reviewer's place, detail and fix, and the verifier's check. A person's rework holds the
+    findings marked Fix, each with its note, and the task."""
     told = json.loads(work)
     if told["kind"] == "implement":
         return task
@@ -713,7 +739,7 @@ def prompt(work: str, task: str, work_branch: str) -> str:
         branch=work_branch,
         task=_cut(task.strip(), MOST_TASK_CHARS),
         findings=json.dumps(
-            told["review"]["unanimous"] if review else told["findings"],
+            told["review"]["to_fix"] if review else told["findings"],
             indent=2,
             ensure_ascii=False,
         ),
@@ -779,26 +805,78 @@ def review_deadline(after: Any) -> datetime:
     return datetime.now(UTC) + _minutes(REVIEW_MINUTES, 60)
 
 
+def _own(review: dict[str, Any], group: dict[str, Any]) -> list[dict[str, Any]]:
+    """Each reviewer's own finding of a merged one, its long texts cut."""
+    own = []
+    for reviewer, link in sorted(group["links"].items()):
+        found = review["reviews"][reviewer]["findings"][link["finding"] - 1]
+        own.append(
+            {
+                "reviewer": reviewer,
+                **{k: found[k] for k in ("severity", "title", "file", "line")},
+                "detail": _cut(str(found["detail"]), MOST_DETAIL_CHARS),
+                "fix": _cut(str(found["fix"]), MOST_DETAIL_CHARS),
+            }
+        )
+    return own
+
+
+def verify_brief(
+    review: dict[str, Any], instructions: str, harness: str, provider: str, model: str, effort: str
+) -> str:
+    """The brief of the runner multi-review-verify, as one string of JSON: the review's
+    findings of ``VERIFIED`` severities, whatever their votes, each with its reviewers' own
+    findings, and the implementer as the verifier's agent, which ``prepare`` checked. A review
+    with no such finding gives a brief with none, and the runner asks no agent."""
+    findings = [
+        {
+            "key": group["key"],
+            "severity": group["severity"],
+            "title": group["title"],
+            "description": _cut(group["description"], MOST_DESCRIPTION_CHARS),
+            "findings": _own(review, group),
+        }
+        for group in review["findings"]
+        if group["severity"] in VERIFIED
+    ]
+    agent = {"harness": harness, "model_provider": provider, "model": model, "effort": effort}
+    brief = {"agent": agent, "instructions": instructions, "findings": findings}
+    return json.dumps(brief, ensure_ascii=False)
+
+
+def verified(review: dict[str, Any], verification: dict[str, Any]) -> dict[str, Any]:
+    """The multi review with the verifier's ``checks``, a verdict and a reason per finding it
+    checked, and who checked them, ``verified_by``. A check of a finding that the review has
+    not, or a verdict that is not one of ``CHECKS``, fails the round."""
+    keys = {group["key"] for group in review["findings"]}
+    checks = verification["checks"]
+    for check in checks:
+        if check["key"] not in keys or check["verdict"] not in CHECKS:
+            raise ValueError(f"the verifier's check is not of the review: {check!r}")
+    return {
+        **review,
+        "checks": checks,
+        "verified_by": {k: verification[k] for k in ("harness", "model", "effort")},
+    }
+
+
 def agreed(review: dict[str, Any]) -> dict[str, Any]:
-    """A multi review as a round keeps it, its merged findings split. ``unanimous`` are those
-    that every reviewer's findings link to, each with its reviewers' own findings, which the
-    fix's agent reads. ``unsettled`` are the others. The long texts are cut: a loop hands every
-    round's outcome to its exit condition, and a task's inputs fit in 1 MiB."""
+    """A multi review as a round keeps it, its merged findings split, each with the verifier's
+    ``check``: its verdict and reason, or ``None`` for a finding it did not check.
+
+    ``to_fix`` are the findings that the agent of the next round fixes, each with its reviewers'
+    own findings, which the fix's agent reads: a unanimous finding that the verifier did not
+    refute, and any finding that the verifier confirmed. ``left`` are the others, which go to
+    the person's triage. The long texts are cut: a loop hands every round's outcome to its exit
+    condition, and a task's inputs fit in 1 MiB."""
     total = len(review["reviewers"])
-    split: dict[str, list[dict[str, Any]]] = {"unanimous": [], "unsettled": []}
+    checks = {check["key"]: check for check in review.get("checks") or []}
+    split: dict[str, list[dict[str, Any]]] = {"to_fix": [], "left": []}
     for group in review["findings"]:
-        own = []
-        for reviewer, link in sorted(group["links"].items()):
-            found = review["reviews"][reviewer]["findings"][link["finding"] - 1]
-            own.append(
-                {
-                    "reviewer": reviewer,
-                    **{k: found[k] for k in ("severity", "title", "file", "line")},
-                    "detail": _cut(str(found["detail"]), MOST_DETAIL_CHARS),
-                    "fix": _cut(str(found["fix"]), MOST_DETAIL_CHARS),
-                }
-            )
+        own = _own(review, group)
         places = [f["file"] + (f":{f['line']}" if f["line"] else "") for f in own]
+        check = checks.get(group["key"])
+        verdict = check["verdict"] if check else None
         card = {
             "key": group["key"],
             "found": f"{len(own)}/{total}",
@@ -806,11 +884,17 @@ def agreed(review: dict[str, Any]) -> dict[str, Any]:
             "title": group["title"],
             "description": _cut(group["description"], MOST_DESCRIPTION_CHARS),
             "where": ", ".join(dict.fromkeys(places)),
+            "check": (
+                {"verdict": verdict, "reason": _cut(str(check["reason"]), MOST_DESCRIPTION_CHARS)}
+                if check
+                else None
+            ),
         }
-        if len(own) == total:
-            split["unanimous"].append({**card, "findings": own})
+        unanimous = len(own) == total
+        if verdict == "confirmed" or (unanimous and verdict != "refuted"):
+            split["to_fix"].append({**card, "findings": own})
         else:
-            split["unsettled"].append(card)
+            split["left"].append(card)
     return {"reviewers": review["reviewers"], **split}
 
 
@@ -820,15 +904,15 @@ def outcome(
     """One round of the quick loop: the agent's work, then ``clean``, ``found`` or ``stuck``,
     with its review and that review's ``tier``. The output of quick_review_round.
 
-    ``done`` is the code task's result, and ``review`` the quick review. ``found`` is a review
-    with a unanimous finding: the agent of the next round starts with their fix. ``review`` is
-    ``None`` in a stuck round, whose agent committed no fix for a review's findings: the round
-    holds that review, which a person triages.
+    ``done`` is the code task's result, and ``review`` the quick review, with its verifier's
+    checks. ``found`` is a review with a finding to fix: the agent of the next round starts
+    with their fix. ``review`` is ``None`` in a stuck round, whose agent committed no fix for a
+    review's findings: the round holds that review, which a person triages.
     """
     told = json.loads(work)
     did = {"pull_request": pull_request, "work": told["kind"], "pushed": _committed(done)}
     if review is None:
         return {**did, "state": "stuck", "tier": told["tier"], "review": told["review"]}
     kept = agreed(review)
-    state = "found" if kept["unanimous"] else "clean"
+    state = "found" if kept["to_fix"] else "clean"
     return {**did, "state": state, "tier": "quick", "review": kept}

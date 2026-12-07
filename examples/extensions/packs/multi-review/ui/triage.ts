@@ -1,11 +1,17 @@
 // The screen of a full_cycle_code_review's task triage: My Queue opens it, at
 // #/x/multi-review/triage?task=<id>, in the place of neorc's UI. It shows the pull request, how
-// the reviews ended, and one card per finding that is left. A card's line opens to the finding's
-// place, its description and a note, as the screen ack's merged findings open; its three
-// decisions stay under the line. The person decides Fix, Ignore or Defer on each card, then
+// the reviews ended, and one card per finding that is left. A card's line shows the verifier's
+// verdict, and opens to the finding's place, its description, the verifier's reason and a note,
+// as the screen ack's merged findings open; its three decisions stay under the line. The person decides Fix, Ignore or Defer on each card, then
 // presses Rework or Ready, which completes the task with
 // {"decision": [...], "notes": [...], "verdict": "rework" | "ready"}.
 import type { ConsoleError, ConsoleHost } from "m3-console";
+
+// The verifier's verdict on a finding, and why. A low finding has none.
+interface Check {
+  verdict: string;
+  reason: string;
+}
 
 interface Card {
   key: string;
@@ -14,6 +20,7 @@ interface Card {
   title: string;
   description: string;
   where: string;
+  check: Check | null;
 }
 
 interface Brief {
@@ -30,6 +37,14 @@ const DECISIONS: [string, string][] = [
   ["defer", "Defer"],
 ];
 
+// As multi_review_full_cycle.CHECKS names them, and a finding the verifier did not check.
+const CHECKS: Record<string, string> = {
+  confirmed: "Confirmed",
+  refuted: "Refuted",
+  unsure: "Unsure",
+  none: "Not verified",
+};
+
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   props: Partial<HTMLElementTagNameMap[K]> = {},
@@ -40,8 +55,9 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-/** One finding's card: its line, which opens to its place, description and a note, and the
- * three decisions under it, always shown. */
+/** One finding's card: its line, with the verifier's verdict, which opens to its place,
+ * description, the verifier's reason and a note, and the three decisions under it, always
+ * shown. */
 interface Drawn {
   node: HTMLElement;
   decision: () => string;
@@ -71,6 +87,10 @@ function card(c: Card, onChange: () => void): Drawn {
   notes.setAttribute("aria-label", `Notes on ${c.key}`);
   const found = el("span", { className: "mr-found" }, c.found);
   found.title = `Found by ${c.found} reviewers`;
+  const verdict = c.check?.verdict ?? "none";
+  const checked = el("span", { className: `mr-check mr-check-${verdict}` }, CHECKS[verdict] ?? verdict);
+  checked.title = c.check ? "The verifier's verdict" : "The verifier checks no low finding";
+  checked.dataset.check = verdict;
   const details = el(
     "details",
     { className: "mr-group" },
@@ -80,10 +100,12 @@ function card(c: Card, onChange: () => void): Drawn {
       el("strong", {}, c.key),
       el("span", { className: `mr-sev mr-sev-${c.severity}` }, c.severity),
       el("span", { className: "mr-title" }, c.title),
+      checked,
       found,
     ),
     ...(c.where ? [el("p", {}, el("code", {}, c.where))] : []),
     el("p", { className: "mr-description" }, c.description),
+    ...(c.check ? [el("p", { className: "mr-reason" }, el("strong", {}, `Verifier, ${c.check.verdict}: `), c.check.reason)] : []),
     notes,
   );
   const node = el("section", { className: "mr-card" }, details, choices);

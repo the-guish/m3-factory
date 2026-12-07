@@ -2,7 +2,7 @@
 # review read the result. Every piece of the agent's work in full_cycle_code_review runs here,
 # first in its round, so a review always follows it.
 name: quick_review_round
-version: 3.1.0
+version: 3.2.0
 
 inputs:
   task: string
@@ -27,8 +27,8 @@ output: tasks.outcome
 
 steps:
   # What the agent does in this round, as JSON. It follows from the rounds before: the fix of
-  # what every reviewer of the last review found, a person's rework, or the task's
-  # implementation when no round ran yet.
+  # the last review's findings to fix, a person's rework, or the task's implementation when no
+  # round ran yet.
   work:
     queue: m3-functions
     handler: multi_review_full_cycle:work
@@ -61,8 +61,9 @@ steps:
                 work_branch: inputs.work_branch
 
             # What the agent reads: the task, or the findings to fix. A review's fix holds the
-            # unanimous findings alone, and never an unsettled one. A person's rework holds the
-            # findings marked Fix, each with the person's note, and the task.
+            # unanimous findings that the verifier did not refute, and the others that it
+            # confirmed. A person's rework holds the findings marked Fix, each with the
+            # person's note, and the task.
             prompt:
               queue: m3-functions
               handler: multi_review_full_cycle:prompt
@@ -122,8 +123,8 @@ steps:
       work: tasks.work
       done: switches.implementer
 
-  # CI, then the quick review, of what the agent did. A stuck round runs neither, and goes to
-  # the person: the same code would get the same findings.
+  # CI, then the quick review and its verifier, of what the agent did. A stuck round runs
+  # none, and goes to the person: the same code would get the same findings.
   reviewers:
     switch:
       on: tasks.review_gate
@@ -169,7 +170,51 @@ steps:
                 consolidator: inputs.quick_consolidator
                 instructions: inputs.instructions
                 deadline: tasks.review_deadline
-          output: flows.review
+
+            # The verifier's brief: the review's medium, high and blocker findings, whatever
+            # their votes, and the implementer as the verifier.
+            verify_brief:
+              queue: m3-functions
+              handler: multi_review_full_cycle:verify_brief
+              params:
+                review: flows.review
+                instructions: inputs.instructions
+                harness: inputs.implementer_harness
+                provider: inputs.implementer_provider
+                model: inputs.implementer_model
+                effort: inputs.implementer_effort
+
+            # The verification's time limit, MULTI_REVIEW_REVIEW_MINUTES from the review's end.
+            verify_deadline:
+              queue: m3-functions
+              handler: multi_review_full_cycle:review_deadline
+              params:
+                after: flows.review
+
+            # The verifier: a review task, on the implementer's model in a session of its own,
+            # which reads the pull request's head and changes nothing. It gives each finding of
+            # its brief confirmed, refuted or unsure, with its reason. A brief with no finding
+            # asks no agent.
+            verify:
+              queue: m3-code
+              handler: m3_tasks:review_task
+              params:
+                run_id: neorc.flow_run_id
+                pull_request: tasks.pull_request
+                deadline: tasks.verify_deadline
+                prompt: tasks.verify_brief
+              fixed_params:
+                runner: multi-review-verify
+
+            # The review with the verifier's checks: outcome splits it into the findings to
+            # fix and the findings left.
+            verified:
+              queue: m3-functions
+              handler: multi_review_full_cycle:verified
+              params:
+                review: flows.review
+                verification: tasks.verify
+          output: tasks.verified
         stuck:
           steps: {}
           output: null

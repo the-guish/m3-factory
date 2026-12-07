@@ -1,7 +1,7 @@
 # One round of full_cycle_code_review's loop of the person: the agent works and the reviews run,
 # in the deep loop, then a person triages what is left.
 name: full_cycle_code_review_round
-version: 3.0.0
+version: 3.1.0
 
 inputs:
   task: string
@@ -40,8 +40,8 @@ steps:
       max_cycles: 3
       exit_condition: deep_settled
     steps:
-      # One round: the quick loop, then the deep review. past. hands it the rounds before it: its
-      # agent starts with the fix of what every reviewer of the deep review before found.
+      # One round: the quick loop, then the deep review and its verifier. past. hands it the
+      # rounds before it: its agent starts with the fix of the deep review's findings to fix.
       deep_round:
         flow: deep_review_round
         params:
@@ -81,7 +81,7 @@ steps:
       rounds: flows.deep_round
 
   # A person decides Fix, Ignore or Defer on each card, with a note, then presses Ready or
-  # Rework. No agent ran since the last review. The pack's screen ui/triage.ts completes it with
+  # Rework. Each card shows the verifier's verdict and reason. The pack's screen ui/triage.ts completes it with
   # {"decision": ["fix", "ignore", ...], "notes": ["...", "", ...], "verdict": "ready"}. The task
   # has no form: record checks the result, and a wrong one fails the run.
   triage:

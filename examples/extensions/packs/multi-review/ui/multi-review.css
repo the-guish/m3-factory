@@ -48,6 +48,12 @@
 .mr-choice:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .mr-choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .mr-choice[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--panel); font-weight: 600; }
+/* The verifier's verdict on a card's line: refuted stands out, as the person decides against a
+   reviewer there. */
+.mr-check { font-size: 0.85em; padding: 0 6px; border: 1px dashed currentColor; border-radius: var(--pill); white-space: nowrap; color: var(--muted); }
+.mr-check-confirmed { color: var(--accent); border-style: solid; }
+.mr-check-refuted { color: var(--leased); border-style: solid; }
+.mr-reason { border-left: 2px solid var(--line); padding-left: 8px; }
 .mr-state { font-size: 0.85em; font-weight: 600; padding: 0 6px; border: 1px solid currentColor; border-radius: var(--pill); color: var(--muted); }
 .mr-state-stuck { color: var(--leased); }
 /* The screen cycle: a panel per review, which folds its reviewers and its consolidator under one
