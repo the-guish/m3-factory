@@ -23,9 +23,8 @@ function signInScreen() {
   view.querySelector("#sign-in").onclick = () => signIn();
 }
 
-// neorc's queues and tasks, through the console's API. neorc reports no workers yet.
+// neorc's queues and tasks, through the console's API.
 let queues = [], tasks = [], byId = {}, loadError = "", loaded = false;
-const workers = [];
 
 async function load() {
   try {
@@ -132,14 +131,6 @@ function sortable(rows, cols, p, def) {
 
 function bindSort(p) {
   view.querySelectorAll(".sort").forEach((b) => (b.onclick = () => setParams({ ...p, sort: b.dataset.sort, dir: b.dataset.dir, page: "" })));
-}
-
-// A meter: the fill carries the severity, the track is a lighter step of the same colour.
-function meter(frac, label) {
-  const pct = Math.max(0, Math.min(1, frac)) * 100;
-  const level = pct >= 90 ? "crit" : pct >= 70 ? "warn" : "ok";
-  return `<span class="meter m-${level}" role="meter" aria-valuenow="${Math.round(pct)}" aria-valuemin="0" aria-valuemax="100">
-    <i data-w="${pct}"></i></span><span class="mlabel">${label}</span>`;
 }
 
 // ---------- queues ----------
@@ -855,47 +846,6 @@ function toast(msg) {
   setTimeout(() => el.remove(), 3500);
 }
 
-// ---------- workers ----------
-
-const LATE = 25; // seconds without a heartbeat before a worker shows as late
-
-function workersScreen() {
-  const p = params();
-  const running = (w) => tasks.filter((t) => t.state === "leased" && t.worker === w.id);
-  const since = (w) => (Date.now() - Date.parse(w.lastBeat)) / 1000;
-  const status = (w) => (since(w) > LATE ? "late" : running(w).length ? "busy" : "idle");
-  const mib = (m) => (m >= 1024 ? `${(m / 1024).toFixed(1)} GiB` : `${m} MiB`);
-  const cols = [
-    { k: "id", label: "worker", get: (w) => w.id, cell: (w) => `<span class="mono">${esc(w.id)}</span>` },
-    { k: "queue", label: "queue", get: (w) => w.queue, cell: (w) => queueLink(w.queue) },
-    { k: "status", label: "status", get: (w) => ["late", "busy", "idle"].indexOf(status(w)), cell: (w) => `<span class="wstat w-${status(w)}">${status(w)}</span>` },
-    { k: "beat", label: "last heartbeat", get: (w) => -since(w), cell: (w) => `<span data-ago="${w.lastBeat}">${ago(w.lastBeat)}</span>`, cls: (w) => (status(w) === "late" ? "st-warn" : "") },
-    { k: "cpu", label: "cpu", num: true, get: (w) => w.cpu, cell: (w) => meter(w.cpu / 100, `${w.cpu}%`) },
-    { k: "mem", label: "memory", num: true, get: (w) => w.mem / w.memLimit, cell: (w) => meter(w.mem / w.memLimit, `${mib(w.mem)} / ${mib(w.memLimit)}`) },
-    { k: "running", label: "running tasks", num: true, get: (w) => running(w).length,
-      cell: (w) => { const r = running(w); return r.length ? `${r.length} <span class="small">${r.map((t) => taskLink(t.id)).join(" ")}</span>` : '<span class="muted">0</span>'; } },
-  ];
-  const { head, body } = sortable(workers, cols, p, { sort: "id", dir: "asc" });
-  const count = (s) => workers.filter((w) => status(w) === s).length;
-
-  view.innerHTML = `
-    <header class="page"><h1>Workers</h1></header>
-    <section class="stats">
-      <div class="card stat"><span class="lbl">Workers</span><span class="val">${workers.length}</span></div>
-      <div class="card stat"><span class="lbl">Busy</span><span class="val">${count("busy")}</span></div>
-      <div class="card stat"><span class="lbl">Idle</span><span class="val">${count("idle")}</span></div>
-      <div class="card stat"><span class="lbl">Late heartbeat</span><span class="val ${count("late") ? "st-warn" : ""}">${count("late")}</span></div>
-    </section>
-    <section class="card scroll">
-      <table class="tasks wtable">
-        <thead><tr>${head}</tr></thead>
-        <tbody>${body.map((cells) => `<tr>${cells}</tr>`).join("")}</tbody>
-      </table>
-    </section>
-    <p class="muted small">neorc reports no workers yet, so this list stays empty. A worker without a heartbeat for more than ${LATE} s shows as late. CPU and memory meters turn amber at 70% and red at 90%.</p>`;
-  bindSort(p);
-}
-
 // ---------- preferences ----------
 
 function preferencesScreen() {
@@ -1068,7 +1018,6 @@ function listScreen(screen, read = load) {
       if (mine !== shown) return;
       if (!view.contains(document.activeElement) || !document.activeElement.matches("input, select")) {
         screen();
-        view.querySelectorAll("[data-w]").forEach((el) => (el.style.width = `${el.dataset.w}%`));
       }
       clearTimeout(refreshTimer);
       refreshTimer = setTimeout(() => mine === shown && again(), REFRESH_MS);
@@ -1096,11 +1045,9 @@ function route() {
   else if (top === "code-task") codeTaskScreen();
   else if (top === "my-runs") listScreen(myRunsScreen, loadMyRuns);
   else if (top === "my-queue") listScreen(myQueueScreen, loadMyQueue);
-  else if (top === "workers") listScreen(workersScreen);
   else if (top === "preferences") preferencesScreen();
   else if (top === "x") extensionScreen(id, part);
   else listScreen(queuesScreen);
-  view.querySelectorAll("[data-w]").forEach((el) => (el.style.width = `${el.dataset.w}%`));
   view.focus({ preventScroll: true });
 }
 
