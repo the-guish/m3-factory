@@ -9,7 +9,7 @@ flow that runs them:
 
 - full_cycle_code_review: ``prepare``, ``approved`` and ``report``.
 - full_cycle_code_review_round, one round of the person's loop: ``ledger``, ``settled``,
-  ``triage_brief``, ``record`` and ``round_outcome``.
+  ``triage_brief`` and ``round_outcome``.
 - deep_review_round, one round of the deep loop: ``settled``, ``gate``, ``pull_request_of``,
   ``review_deadline``, ``verify_brief``, ``verified`` and ``deep_outcome``.
 - quick_review_round, one round of the quick loop: ``work``, ``work_kind``, ``base``,
@@ -37,10 +37,13 @@ The agent's **work** in a round follows from the rounds before it, which the flo
 implementation when no round ran yet. Every piece of it is one code task, on the agent's branch.
 The pull request of that branch is read from GitHub where a step needs it.
 
+A person's **decisions** are kept in the run alone. Each round of the person holds them in its
+outcome, and ``ledger`` reads the rounds before for the findings ignored and deferred. A new run
+starts with none.
+
 GitHub is read and written with the functions worker's own client and token, of
 ``m3_worker_basic.github``. ``prepare`` creates the person's branch, which takes
-``contents: write``. ``record`` writes the ledger, a comment of the pull request, which takes
-``pull_requests: write``.
+``contents: write``.
 
 The variables of this module:
 
@@ -94,10 +97,6 @@ CHECKS = ("confirmed", "refuted", "unsure")
 VERIFIED = ("blocker", "high", "medium")
 """The severities that the verifier checks: a low finding gets no verdict."""
 
-LEDGER = "<!-- m3:multi-review:ledger -->"
-"""The first line of the ledger: the pull request's comment with the decisions that hold."""
-_LEDGER_DATA = re.compile(r"<!-- m3:multi-review:ledger:data (.*?) -->", re.DOTALL)
-
 MOST_TASK_CHARS = 20_000
 """The most of the task's description that the reviewers read."""
 MOST_DESCRIPTION_CHARS = 2000
@@ -146,13 +145,9 @@ The findings, as JSON:
 ```json
 {findings}
 ```"""
-MOST_LEDGER_BYTES = 60_000
-"""The most of the ledger's comment, in UTF-8. GitHub takes 65,536 characters in a comment, and
-refuses a longer one: the write would fail after the person's triage. A text holds no more
-characters than bytes, so the bound holds however GitHub counts."""
 MOST_TITLE_CHARS, MOST_WHERE_CHARS, MOST_NOTE_CHARS = 200, 300, 500
-"""The most of each text of a decision that the ledger keeps. So a decision has a most size,
-and the last one always fits."""
+"""The most of each text of a decision that the reviewers read. Their instructions travel to
+every review as one string, and a task's inputs fit in 1 MiB."""
 
 _REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 # The parts of a branch that m3/<branch> may hold, as m3_core.branches has the rule of a task's
@@ -352,15 +347,32 @@ def _cell(text: str) -> str:
 # full_cycle_code_review_round
 
 
-async def ledger(repository: str, work_branch: str, task: str) -> str:
+def ledger(task: str, rounds: list[dict[str, Any]]) -> str:
     """What every reviewer of this round reads, as multi_review's ``instructions``: the task
     that the pull request implements, and the findings that a person ignored or deferred in the
-    rounds before, which the ledger keeps on the pull request. The first round of a new branch
-    has no pull request yet, and so no ledger."""
-    async with GitHub() as github:
-        opened = await _open_pull(github, repository, work_branch)
-        found = opened and await _ledger_comment(github, repository, int(opened["number"]))
-    return instructions(task, entries_of(str(found["body"])) if found else [])
+    rounds before. ``rounds`` are those rounds of the person, each as its ``round_outcome``: the
+    run keeps the decisions, and a new run starts with none."""
+    return instructions(task, held(rounds))
+
+
+def held(rounds: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The decisions that hold after these rounds of the person: the findings ignored and
+    deferred, each with its place and its note, their texts cut. A finding keeps its last
+    decision, by its title: one that a person marked Fix later holds no longer."""
+    last: dict[str, dict[str, Any]] = {}
+    for r in rounds:
+        for f in r["findings"]:
+            last[f["title"]] = f
+    return [
+        {
+            "decision": f["decision"],
+            "title": _cut(f["title"], MOST_TITLE_CHARS),
+            "where": _cut(f["where"], MOST_WHERE_CHARS),
+            "note": _cut(f["note"], MOST_NOTE_CHARS),
+        }
+        for f in last.values()
+        if f["decision"] in ("ignore", "defer")
+    ]
 
 
 def instructions(task: str, entries: list[dict[str, Any]]) -> str:
@@ -383,87 +395,6 @@ def instructions(task: str, entries: list[dict[str, Any]]) -> str:
             note = f" The person's note: {entry['note']}" if entry.get("note") else ""
             lines.append(f"- {entry['title']}{where}: {decided}.{note}")
     return "\n".join(lines)
-
-
-async def _ledger_comment(github: GitHub, repository: str, number: int) -> dict[str, Any] | None:
-    """The ledger: the pull request's first comment that starts with ``LEDGER``."""
-    for page in range(1, 11):
-        listed = await github.get(
-            f"/repos/{repository}/issues/{number}/comments", per_page=100, page=page
-        )
-        for comment in listed:
-            if str(comment.get("body") or "").startswith(LEDGER):
-                found: dict[str, Any] = comment
-                return found
-        if len(listed) < 100:
-            break
-    return None
-
-
-def entries_of(body: str) -> list[dict[str, Any]]:
-    """The decisions that a ledger holds. A ledger that ``record`` did not write fails the
-    round: a lost decision would let a fix go against a person."""
-    match = _LEDGER_DATA.search(body)
-    try:
-        entries = json.loads(match.group(1)) if match else None
-    except json.JSONDecodeError:
-        entries = None
-    if not isinstance(entries, list) or not all(
-        isinstance(e, dict) and e.get("decision") in ("ignore", "defer") and e.get("title")
-        for e in entries
-    ):
-        raise RuntimeError(
-            "the pull request's ledger of review decisions is not as the flow wrote it: "
-            "delete that comment, or mend it"
-        )
-    return entries
-
-
-def ledger_body(entries: list[dict[str, Any]]) -> str:
-    """The ledger's comment: the decisions as a table, for people, and as JSON in an HTML
-    comment, which ``entries_of`` reads."""
-    # A decision's text may hold "-->": < and > travel escaped, as JSON takes them.
-    data = json.dumps(entries, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
-    rows = [
-        f"| {'deferred' if e['decision'] == 'defer' else 'ignored'} | {_cell(e['title'])} "
-        f"| {_cell(e.get('where') or '')} | {_cell(e.get('note') or '')} |"
-        for e in entries
-    ]
-    return "\n".join(
-        [
-            LEDGER,
-            "## Review decisions",
-            "",
-            "A person decided on these findings in a triage of `full_cycle_code_review`. The "
-            "reviewers of the next rounds are told not to report them again.",
-            "",
-            "| decision | finding | where | note |",
-            "|---|---|---|---|",
-            *rows,
-            "",
-            f"<!-- m3:multi-review:ledger:data {data} -->",
-        ]
-    )
-
-
-def _entry(decision: str, title: str, where: str, note: str) -> dict[str, Any]:
-    """A decision as the ledger keeps it, each of its texts cut."""
-    return {
-        "decision": decision,
-        "title": _cut(title, MOST_TITLE_CHARS),
-        "where": _cut(where, MOST_WHERE_CHARS),
-        "note": _cut(note, MOST_NOTE_CHARS),
-    }
-
-
-def fitting(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The last of these decisions whose ledger fits in one comment of GitHub's: the oldest
-    leave first. The ledger writes each decision twice, in its table and in its data, so a count
-    of decisions bounds nothing."""
-    kept = list(entries)
-    while kept and len(ledger_body(kept).encode()) > MOST_LEDGER_BYTES:
-        del kept[0]
-    return kept
 
 
 def settled(rounds: list[dict[str, Any]], count: int, most: int) -> bool:
@@ -559,51 +490,15 @@ def _decided(brief: dict[str, Any], triage: dict[str, Any]) -> list[dict[str, An
     ]
 
 
-async def record(brief: dict[str, Any], triage: dict[str, Any]) -> dict[str, Any]:
-    """Writes the person's decisions that hold to the ledger: the findings ignored and deferred,
-    each with its note. The ledger keeps the last decision of a finding, by its title, and the
-    decisions that fit in one comment: ``dropped`` counts the oldest ones that left."""
-    decided = [
-        _entry(f["decision"], f["title"], f["where"], f["note"])
-        for f in _decided(brief, triage)
-        if f["decision"] in ("ignore", "defer")
-    ]
-    counts = {
-        "ignored": sum(1 for e in decided if e["decision"] == "ignore"),
-        "deferred": sum(1 for e in decided if e["decision"] == "defer"),
-    }
-    if not decided:
-        return {**counts, "dropped": 0, "comment": None}
-    repository, number = multi_review_ci.pull_request_of(brief["pull_request"])[1:]
-    async with GitHub() as github:
-        found = await _ledger_comment(github, repository, number)
-        # A hand may have written a decision of any size: each one is cut as a new one is.
-        kept = [
-            _entry(
-                e["decision"], str(e["title"]), str(e.get("where") or ""), str(e.get("note") or "")
-            )
-            for e in (entries_of(str(found["body"])) if found else [])
-        ]
-        titles = {e["title"] for e in decided}
-        held = [*(e for e in kept if e["title"] not in titles), *decided]
-        entries = fitting(held)
-        body = {"body": ledger_body(entries)}
-        if found:
-            written = await github.patch(f"/repos/{repository}/issues/comments/{found['id']}", body)
-        else:
-            written = await github.post(f"/repos/{repository}/issues/{number}/comments", body)
-    return {**counts, "dropped": len(held) - len(entries), "comment": written.get("html_url")}
-
-
 def round_outcome(
     rounds: list[dict[str, Any]],
     brief: dict[str, Any],
     triage: dict[str, Any],
-    recorded: dict[str, Any],
 ) -> dict[str, Any]:
     """The round of the person: how the reviews ended, each finding with the person's decision,
     and Ready or Rework. ``marked`` are the findings marked Fix, each with its note: on Rework,
-    the agent of the next round starts with them. The output of full_cycle_code_review_round."""
+    the agent of the next round starts with them. ``findings`` keep the decisions for the rounds
+    after this one: ``ledger`` reads them there. The output of full_cycle_code_review_round."""
     decided = _decided(brief, triage)
     return {
         "pull_request": brief["pull_request"],
@@ -625,7 +520,6 @@ def round_outcome(
             for f in decided
         ],
         "marked": [f for f in decided if f["decision"] == "fix"],
-        "ledger": recorded,
     }
 
 

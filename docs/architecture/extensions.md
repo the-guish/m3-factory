@@ -99,7 +99,7 @@ module of every pack's `functions/` to the root of the code location:
   `M3_GITHUB_TOKEN`, and `M3_GITHUB_API_URL`, `https://api.github.com` by default. A pack's
   function imports it, and names no token of its own. The token grants what the packs need
   together: multi-review's `ci_fix` reads pull requests, checks, statuses and Actions' logs,
-  and its `full_cycle_code_review` creates a branch and writes a comment of a pull request.
+  and its `full_cycle_code_review` creates a branch.
   `examples/extensions/agent.yaml` hands it `.env`'s `GITHUB_TOKEN`, as a file.
 - **A function's dependencies are the worker's.** `m3-worker-basic` holds neorc's worker and its
   `httpx`. A package that a pack needs goes in an image of the deployment's own, which `BASE`
