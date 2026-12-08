@@ -125,6 +125,17 @@ def test_my_queue_is_on_the_menu_below_my_runs_and_keeps_its_hooks() -> None:
     assert '<tr data-task-id="' in script
 
 
+def test_the_menu_holds_five_screens_and_no_workers_note() -> None:
+    """README.md, "Screens": neorc reports no workers, so the console has no Workers screen."""
+    script = (STATIC / "app.js").read_text()
+    index = (STATIC / "index.html").read_text()
+
+    tops = re.findall(r'<a href="#/([a-z-]+)" data-top="\1">', index)
+    assert tops == ["code-task", "my-runs", "my-queue", "queues", "tasks"]
+    assert "mockflag" not in index
+    assert 'top === "workers"' not in script
+
+
 def test_a_screen_off_the_menu_stays_off_it_and_my_queue_opens_a_task_s_screen() -> None:
     """docs/architecture/extensions.md, "A task's screen"."""
     script = (STATIC / "app.js").read_text()
