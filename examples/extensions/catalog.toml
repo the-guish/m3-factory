@@ -51,6 +51,11 @@ label = "GPT-6.1 Terra"
 
 [[agents.models]]
 provider = "openai"
+model = "gpt-5.6-terra"
+label = "GPT-5.6 Terra, on ChatGPT"
+
+[[agents.models]]
+provider = "openai"
 model = "gpt-6-astra"
 label = "GPT-6 Astra, on ChatGPT"
 
@@ -63,11 +68,6 @@ label = "GPT-5.6 Sol, on ChatGPT"
 provider = "openai"
 model = "gpt-5.6-luna"
 label = "GPT-5.6 Luna, on ChatGPT"
-
-[[agents.models]]
-provider = "openai"
-model = "gpt-5.6-terra"
-label = "GPT-5.6 Terra, on ChatGPT"
 
 [[agents]]
 harness = "nvidia.fabric.opencode"
