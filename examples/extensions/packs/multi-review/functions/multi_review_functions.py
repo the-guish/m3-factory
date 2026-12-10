@@ -35,6 +35,8 @@ AGENTS: dict[str, dict[str, Any]] = {
     "nvidia.fabric.codex": {
         "efforts": ("low", "medium", "high"),
         "models": {
+            ("openai", "gpt-6-astra"),
+            ("openai", "gpt-5.6-sol"),
             ("openai", "gpt-5.6-luna"),
             ("openai", "gpt-5.6-terra"),
         },

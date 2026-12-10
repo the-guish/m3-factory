@@ -5,7 +5,7 @@ The flow takes a task to a pull request that a person calls ready, in three nest
 round of the innermost one starts with the code agent's work on m3/<branch>: the implementation,
 the fix of a review's findings to fix, or a person's rework. ci_fix, the multi reviews and their
 verifier follow it, and a person triages the rest. A stand-in for GitHub's API, in this process,
-holds the branches, the pull request, its checks and its comments. One scripted agent stands in
+holds the branches, the pull request and its checks. One scripted agent stands in
 for every agent: the implementer, the reviewers, the consolidation, the verifier and the fixes.
 The test answers the triage as a person would.
 """
@@ -45,8 +45,6 @@ WORK = "m3/feature/health-check"
 PULL_REQUEST = f"https://github.com/{REPOSITORY}/pull/7"
 TASK = "Add a health check that answers 200 on /health."
 TRIAGE = "review-triage"
-COMMENT = 65_536
-"""The most characters of a comment that GitHub takes."""
 
 sys.path.insert(0, str(PACK / "functions"))
 sys.path.insert(0, str(CODE_WORKER / "runners"))
@@ -61,13 +59,12 @@ def _sha(n: int) -> str:
 
 
 class StandInGitHub:
-    """GitHub's API for one repository: its branches, one pull request, the checks of each
-    commit and the pull request's comments."""
+    """GitHub's API for one repository: its branches, one pull request and the checks of each
+    commit."""
 
     def __init__(self) -> None:
         self.branches = {"main": _sha(1)}
         self.pull: dict[str, Any] | None = None
-        self.comments: list[dict[str, Any]] = []
         self.calls: list[tuple[str, str]] = []
         self.checked: set[str] = set()
         """The commits whose checks were read."""
@@ -134,22 +131,6 @@ class StandInGitHub:
             return 200, {"total_count": 1, "check_runs": [run]}
         if method == "GET" and re.fullmatch(rf"{repo}/commits/\w+/status", path):
             return 200, {"statuses": []}
-        if (method, path) == ("GET", f"{repo}/issues/7/comments"):
-            return 200, self.comments
-        if method in ("POST", "PATCH") and "/comments" in path and len(body["body"]) > COMMENT:
-            return 422, {"message": f"body is too long (maximum is {COMMENT} characters)"}
-        if (method, path) == ("POST", f"{repo}/issues/7/comments"):
-            comment = {
-                "id": len(self.comments) + 1,
-                "body": body["body"],
-                "html_url": f"{PULL_REQUEST}#issuecomment-{len(self.comments) + 1}",
-            }
-            self.comments.append(comment)
-            return 201, comment
-        if method == "PATCH" and (match := re.fullmatch(rf"{repo}/issues/comments/(\d+)", path)):
-            comment = self.comments[int(match.group(1)) - 1]
-            comment["body"] = body["body"]
-            return 200, comment
         return 404, {"message": "Not Found"}
 
 
@@ -170,7 +151,7 @@ def github() -> Iterator[tuple[StandInGitHub, str]]:
             self.end_headers()
             self.wfile.write(data)
 
-        do_GET = do_POST = do_PATCH = _answer
+        do_GET = do_POST = _answer
 
         def log_message(self, *_: object) -> None:
             pass
@@ -542,7 +523,7 @@ async def test_a_task_goes_through_ci_both_reviews_and_a_person_to_ready(
     assert "Magic number" not in rework
 
     # Every reviewer reads the task. The reviewers of the next round also read what the person
-    # ignored, from the pull request's ledger.
+    # ignored, from the round before.
     assert f"The pull request implements this task:\n\n{TASK}" in scripted.questions[0]
     assert "A person already decided" not in scripted.questions[4]
     for question in scripted.questions[5:]:
@@ -555,18 +536,12 @@ async def test_a_task_goes_through_ci_both_reviews_and_a_person_to_ready(
         )
     assert [f["title"] for f in second["findings"]] == ["Probe is not documented"]
 
-    # The ledger is one comment of the pull request, with every decision that holds.
-    (comment,) = stand_in.comments
-    assert comment["body"].startswith(full_cycle.LEDGER)
-    assert (
-        "| ignored | Magic number | app/health.py:11 | It is a protocol constant. |"
-        in (comment["body"])
-    )
-    assert "| deferred | Probe is not documented |" in comment["body"]
-    assert [(e["decision"], e["title"]) for e in full_cycle.entries_of(comment["body"])] == [
-        ("ignore", "Magic number"),
-        ("defer", "Probe is not documented"),
+    # The run keeps the decisions: the flow writes the person's branch to GitHub, and nothing
+    # to the pull request.
+    assert [call for call in stand_in.calls if call[0] != "GET"] == [
+        ("POST", f"/repos/{REPOSITORY}/git/refs")
     ]
+    assert not [path for _, path in stand_in.calls if "/comments" in path]
 
     assert output["pull_request"] == PULL_REQUEST
     assert output["state"] == "ready"
@@ -881,63 +856,6 @@ async def test_a_rework_without_a_commit_still_gets_its_reviews(
     assert (after["work"], after["pushed"], after["state"]) == ("rework", False, "clean")
 
 
-async def test_a_ledger_that_fills_its_comment_drops_its_oldest_decisions(
-    cluster: LocalCluster, github: tuple[StandInGitHub, str]
-) -> None:
-    stand_in = github[0]
-    # Decisions with long notes, as rounds before left them: as many as GitHub takes. The last
-    # one is as a hand wrote it, with texts of any length.
-    by_hand = {"decision": "defer", "title": "T" * 900, "where": "w" * 900, "note": "x" * 900}
-    before: list[dict[str, Any]] = [by_hand]
-    while len(full_cycle.ledger_body(before)) <= COMMENT:
-        earlier = {
-            "decision": "ignore",
-            "title": f"Earlier finding {len(before):02d}",
-            "where": "app/health.py:10",
-            "note": "n" * 500,
-        }
-        before.insert(-1, earlier)
-    del before[-2]
-    body = full_cycle.ledger_body(before)
-    assert COMMENT - 2000 < len(body) <= COMMENT
-    assert len(before) > 40
-    stand_in.comments.append({"id": 1, "body": body, "html_url": f"{PULL_REQUEST}#issuecomment-1"})
-    scripted = agents(
-        stand_in, quick=[], deep=[[("No timeout on the probe", 2), ("Magic number", 1)]]
-    )
-
-    # One more decision, with a note longer than the ledger keeps. GitHub would refuse the
-    # ledger with it, and the run would fail after the person's triage.
-    output, _ = await ended(
-        cluster,
-        ([("fix", "Use the client's own timeout."), ("ignore", "é" * 800)], "rework"),
-        ([], "ready"),
-    )
-
-    (comment,) = stand_in.comments
-    assert len(comment["body"].encode()) <= full_cycle.MOST_LEDGER_BYTES < COMMENT
-    kept = full_cycle.entries_of(comment["body"])
-    # The last decisions stay, the new one last, and the oldest ones left.
-    assert kept[-1] == {
-        "decision": "ignore",
-        "title": "Magic number",
-        "where": "app/health.py:11",
-        "note": "é" * 499 + "…",
-    }
-    assert kept[0]["title"].startswith("Earlier finding ")
-    assert kept[0]["title"] != before[0]["title"]
-    dropped = output["rounds"][0]["ledger"]["dropped"]
-    assert dropped == len(before) + 1 - len(kept) > 0
-    # Each text of a decision is cut, a hand's too.
-    by_hand = kept[-2]
-    assert (len(by_hand["title"]), len(by_hand["where"]), len(by_hand["note"])) == (200, 300, 500)
-    # The round went on: the rework ran, and the next round's reviewers read the new decision.
-    assert scripted.did == ["implement", "quick", "deep", "rework", "quick", "deep"]
-    assert "- Magic number (`app/health.py:11`): ignored." in scripted.questions[-1]
-    assert f"- {before[0]['title']} (" not in scripted.questions[-1]
-    assert f"- {kept[0]['title']} (" in scripted.questions[-1]
-
-
 async def test_a_run_carries_on_from_the_agent_s_branch_while_its_pull_request_is_open(
     cluster: LocalCluster, github: tuple[StandInGitHub, str]
 ) -> None:
@@ -1012,7 +930,7 @@ async def test_a_wrong_triage_fails_the_run_with_the_reason(
     cluster: LocalCluster, github: tuple[StandInGitHub, str], result: JsonValue, why: str
 ) -> None:
     # The triage has no form, so neorc takes any result: the pack's screen sends the right one,
-    # and record refuses the others before anything is written.
+    # and round_outcome refuses the others.
     agents(github[0], quick=[], deep=[[("No timeout on the probe", 2), ("Magic number", 1)]])
     run = await cluster.client.start_run("full_cycle_code_review", INPUTS)
     while not (waiting := await cluster.manager.pending_tasks(TRIAGE)):
@@ -1379,53 +1297,49 @@ def test_the_agent_s_work_follows_from_the_rounds_before() -> None:
     }
 
 
-def test_the_ledger_reads_back_what_it_wrote() -> None:
-    entries = [
-        {"decision": "ignore", "title": "A | B --> C", "where": "a.py:1", "note": "<!-- no -->"},
-        {"decision": "defer", "title": "Later", "where": "", "note": ""},
+def test_the_ledger_holds_the_last_decision_of_each_finding() -> None:
+    def decided(*findings: tuple[str, str, str]) -> dict[str, Any]:
+        return {
+            "findings": [
+                {"title": title, "where": "app/health.py:10", "decision": decision, "note": note}
+                for title, decision, note in findings
+            ]
+        }
+
+    rounds = [
+        decided(
+            ("Magic number", "ignore", "It is a protocol constant."),
+            ("No timeout", "fix", "Use the client's own."),
+            ("No docs", "defer", ""),
+            ("Old name", "ignore", ""),
+        ),
+        # Decided again: the last decision of a title holds, and Fix holds no finding back.
+        decided(("No timeout", "defer", "After the client moves."), ("Old name", "fix", "")),
     ]
 
-    body = full_cycle.ledger_body(entries)
-
-    assert body.startswith(full_cycle.LEDGER)
-    assert full_cycle.entries_of(body) == entries
-    assert "| ignored | A \\| B --> C | a.py:1 | <!-- no --> |" in body
-    # The data's own comment ends once: a decision's text holds no end of a comment there.
-    assert body.count("-->") == 4
-    for broken in (full_cycle.LEDGER, body.replace('"decision": "ignore"', '"decision": "x"')):
-        with pytest.raises(RuntimeError, match="ledger of review decisions is not as the flow"):
-            full_cycle.entries_of(broken)
-
-
-def test_the_ledger_keeps_the_last_decisions_that_fit_in_one_comment() -> None:
-    def decisions(count: int, note: str) -> list[dict[str, Any]]:
-        return [
-            {"decision": "ignore", "title": f"Finding {n:03d}", "where": "a.py:1", "note": note}
-            for n in range(count)
-        ]
-
-    few = decisions(20, "n" * 500)
-    assert full_cycle.fitting(few) == few
-
-    # A hundred decisions with long notes make far more than GitHub takes: each is written
-    # twice, in the table and in the data.
-    many = decisions(100, "n" * 500)
-    assert len(full_cycle.ledger_body(many)) > 100_000 > COMMENT
-    kept = full_cycle.fitting(many)
-    assert 40 < len(kept) < 100
-    assert kept == many[-len(kept) :]
-    assert len(full_cycle.ledger_body(kept).encode()) <= full_cycle.MOST_LEDGER_BYTES
-    assert (
-        len(full_cycle.ledger_body(many[-len(kept) - 1 :]).encode()) > full_cycle.MOST_LEDGER_BYTES
+    assert full_cycle.held([]) == []
+    assert [(e["title"], e["decision"], e["note"]) for e in full_cycle.held(rounds)] == [
+        ("Magic number", "ignore", "It is a protocol constant."),
+        ("No timeout", "defer", "After the client moves."),
+        ("No docs", "defer", ""),
+    ]
+    assert full_cycle.ledger(TASK, rounds) == (
+        f"The pull request implements this task:\n\n{TASK}\n\n"
+        "A person already decided on the findings below. Do not report them again, nor a "
+        "finding that describes the same problem:\n\n"
+        "- Magic number (`app/health.py:10`): ignored. The person's note: It is a protocol "
+        "constant.\n"
+        "- No timeout (`app/health.py:10`): deferred. The person's note: After the client moves.\n"
+        "- No docs (`app/health.py:10`): deferred."
     )
+    # The first round of a run has no round before it, and so no decision.
+    assert full_cycle.ledger(TASK, []) == f"The pull request implements this task:\n\n{TASK}"
 
-    # The bound is in bytes, which are never fewer than GitHub's characters; and "<" travels as
-    # six characters in the ledger's data.
-    for note in ("é" * 500, "<" * 500):
-        wide = full_cycle.fitting(decisions(100, note))
-        assert 0 < len(wide) < len(kept)
-        assert len(full_cycle.ledger_body(wide).encode()) <= full_cycle.MOST_LEDGER_BYTES
-    assert full_cycle.fitting([]) == []
+    # Each text of a decision is cut, so the reviewers' instructions stay small.
+    (long,) = full_cycle.held([decided(("T" * 900, "ignore", "é" * 900))])
+    assert (long["title"], long["note"]) == ("T" * 199 + "…", "é" * 499 + "…")
+    wide = {"title": "Wide", "where": "w" * 900, "decision": "defer", "note": ""}
+    assert full_cycle.held([{"findings": [wide]}])[0]["where"] == "w" * 299 + "…"
 
 
 def test_a_loop_is_settled_once_clean_or_stuck_or_at_its_last_round() -> None:

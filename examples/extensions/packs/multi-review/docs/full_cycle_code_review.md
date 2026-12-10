@@ -195,8 +195,9 @@ flowchart TD
    decided. It is the run's output.
 
 A run carries on from the agent's branch while its pull request is open. So a person starts the
-flow again after a failed run, with the same branch. Any other run starts the agent's branch
-from the person's branch, and the code worker pushes over what `m3/<branch>` held
+flow again after a failed run, with the same branch. That run holds no decision of the run
+before ([The ledger](#the-ledger)). Any other run starts the agent's branch from the person's
+branch, and the code worker pushes over what `m3/<branch>` held
 ([The decisions](#the-decisions), 6).
 
 ### `full_cycle_code_review_round`
@@ -215,11 +216,8 @@ flowchart TD
 
     deep_round --> triage_brief
     triage_brief --> triage{{triage<br/>a person, on review-triage}}:::person
-    triage_brief --> record
-    triage --> record
     deep_round --> round_outcome
     triage --> round_outcome
-    record --> round_outcome
 
     classDef flow fill:#ede9fe,stroke:#7c3aed,color:#2e1065
     classDef person fill:#fef3c7,stroke:#d97706,color:#451a03
@@ -234,10 +232,10 @@ flowchart TD
 3. **triage_brief** lists what is left for the person: the findings left of the last deep
    review, and the findings to fix of a stuck loop, each with the verifier's verdict.
 4. **triage** waits for a person ([The triage](#the-triage)).
-5. **record** writes the person's decisions to the ledger.
-6. **round_outcome** is the round: the reviews, the decisions, and Ready or Rework. It holds
+5. **round_outcome** is the round: the reviews, the decisions, and Ready or Rework. It holds
    the findings that the person marked Fix, each with its note: on Rework, the agent of the
-   next round starts with them.
+   next round starts with them. It holds every decision too: **ledger** reads them in the
+   rounds after.
 
 ### `deep_review_round`
 
@@ -454,13 +452,13 @@ Two buttons end the screen, Rework and Ready. The person decides on every card f
 |---|---|
 | Fix | on Rework, the code agent fixes the finding, and reads the note as the person's instruction |
 | Ignore | drops the finding. The reviewers of the next rounds are told not to report it again |
-| Defer | as Ignore, in this run. The report and the pull request list it as work for later, with its note |
+| Defer | as Ignore, in this run. The report lists it as work for later, with its note |
 | Rework | starts the next round. The code agent fixes the findings marked Fix, then come CI, the quick review, the deep review, and the triage again. With no finding marked Fix, the round reviews again as the branch stands |
 | Ready | ends the run with its report. Nothing more changes. A finding still marked Fix is listed as not done. The person then squashes the pull request into their branch ([The branches](#the-branches)) |
 
-- The task has no neorc form: neorc takes any result. `record` checks it before it writes
-  anything: one decision of the three and one note per finding, and a verdict of the two. A
-  wrong result fails the run, with the reason.
+- The task has no neorc form: neorc takes any result. `round_outcome` checks it: one decision
+  of the three and one note per finding, and a verdict of the two. A wrong result fails the
+  run, with the reason.
 - The cards come from the round's last review: the deep review, unless the quick loop is stuck.
   They hold its findings left, and its findings to fix when a loop is stuck.
 - The findings left of the reviews before it are left out: the last review read the code after
@@ -500,23 +498,24 @@ Ignore and Defer must hold in the next rounds. Otherwise the reviewers find the 
 again, the person decides it again, and a finding that three reviewers find this time is fixed
 against the person's decision.
 
-The decisions are kept on the pull request, in one comment that the flow writes and reads. So
-they outlive the run: a later run of the same branch reads them, and people read them there.
+The decisions are kept in the run alone. A round's outcome holds each finding with its
+decision and its note, and neorc hands a round the outcomes of the rounds before it. The flow
+writes none of them to the pull request.
 
-- **record** writes it after each triage: the ignored and deferred findings, each with its
-  title, its place and the person's note.
-- **ledger** reads it at the start of each round, and hands it to every reviewer as
-  `multi_review`'s `instructions`, after the task's description.
-- People read it on the pull request: what was decided, and what is deferred.
-- The ledger keeps the last decision of a finding, by its title.
-- The ledger fits in one comment: GitHub takes 65,536 characters, and the flow keeps the ledger
-  under 60,000 bytes. A decision's title is cut at 200 characters, its place at 300 and its
-  note at 500. The oldest decisions leave first, and hold no longer.
+- **round_outcome** keeps them after each triage: each finding with its title, its place, the
+  person's decision and the note.
+- **ledger** reads the rounds before at the start of each round. It hands the ignored and
+  deferred findings to every reviewer as `multi_review`'s `instructions`, after the task's
+  description.
+- People read them in neorc's UI, in each round's output, and in the run's report: what was
+  decided, and what is deferred.
+- A finding keeps its last decision, by its title. A finding that a person marked Fix later
+  holds no longer.
+- The reviewers read a decision's title cut at 200 characters, its place at 300 and its note at
+  500.
 - A reviewer may still report a decided finding. The instructions ask, and nothing checks.
-- The ledger is the pull request's first comment that starts with the flow's marker. Whoever
-  may comment may write one, so the reviewers read it as they read the pull request itself.
-- A ledger that the flow cannot read fails the round. A lost decision would let a fix go
-  against a person.
+- A new run starts with no decision. So a run after a failed or a cancelled one reviews the
+  branch as a first run does, and the person may decide a finding again.
 
 ## Three runs
 
@@ -612,7 +611,7 @@ The flow's shape follows what neorc's loops, switches and sub-flows do
 | sub-flow | Its inputs are strings, numbers, booleans, datetimes, and lists of strings, numbers or objects. No input is one object | The rounds before travel as `list[dict]`. The reviewers and their instructions travel as one string each. A review is one object, so the verifier's steps sit in each round, and are no sub-flow |
 | sub-flow | One step follows another by reading its result | `review_deadline` reads `ci_fix`'s result, and the review reads the deadline |
 | sub-flow | It runs the latest version. A new version of a flow cancels its runs, and the runs that call it | An upload of `multi_review` or `ci_fix` cancels the runs of `full_cycle_code_review` |
-| external queue | Its task waits for a person, and neorc takes any result when the task has no form | The triage, on the pack's screen, and `record` checks the result |
+| external queue | Its task waits for a person, and neorc takes any result when the task has no form | The triage, on the pack's screen, and `round_outcome` checks the result |
 
 ## Where it is
 
@@ -630,8 +629,8 @@ Outside the pack:
 
 | part | what |
 |---|---|
-| `components/worker-basic/src/m3_worker_basic/github.py` | writes to GitHub's API, beside its reads: the branch, the ledger's comment |
-| the functions worker's GitHub token | `contents: write` to create the person's branch, and `pull_requests: write` for the ledger. Every pack's functions see the token |
+| `components/worker-basic/src/m3_worker_basic/github.py` | writes to GitHub's API, beside its reads: the branch |
+| the functions worker's GitHub token | `contents: write` to create the person's branch. Every pack's functions see the token |
 | `examples/extensions/compose.yaml`, `neorc/roles.toml` | `review-triage` in `M3_FACTORY_CONSOLE_MY_QUEUES`, and the console's caller as its responder |
 | `tests/test_multi_review_full_cycle.py` | the flows on neorc's in-memory cluster, with stand-ins for GitHub and the agents |
 
@@ -654,8 +653,9 @@ The flow is built on these choices. Each line holds what the flow does, then the
    findings to fix of that review. The person breaks the tie: Ignore, or Fix with a note. Other
    way: the run fails, as neorc's `max_cycles` does and as `ci_fix` does, and a person starts
    it again on the branch.
-2. **The ledger.** Ignore and Defer hold in the next rounds, kept in a comment of the pull
-   request. Other way: no memory, and the person may decide a finding twice.
+2. **The ledger.** Ignore and Defer hold in the next rounds of the run, kept in each round's
+   outcome. A new run starts with none. Other way: a comment of the pull request, which a later
+   run of the same branch reads, and which shows every decision on the pull request.
 3. **Ready with a finding marked Fix.** Ready ends the run, and the report lists the finding as
    not done. Other way: the agent fixes it, CI runs, and the run ends with no review of that
    fix.
@@ -673,8 +673,8 @@ The flow is built on these choices. Each line holds what the flow does, then the
    person's branch. Other way: every run starts over from the person's branch, as every code
    task does.
 7. **The triage's page.** A screen of the pack, in the console, which My Queue opens, as
-   `ui/ack.ts` is for `review_with_report`. `record` checks the result. Other way: a neorc form,
-   which neorc's UI draws and its manager checks.
+   `ui/ack.ts` is for `review_with_report`. `round_outcome` checks the result. Other way: a
+   neorc form, which neorc's UI draws and its manager checks.
 8. **The token.** The functions worker's GitHub token has write access, which every pack's
    functions then hold. With it the flow creates a person's branch, when GitHub has none.
 9. **`ci_fix` that fails.** It fails the run, as before. Other way: a change to `ci_fix`, so
