@@ -14,7 +14,8 @@ from m3_worker_neorc import run_code_task, run_review_task
 
 
 async def code_task(
-    run_id: str,
+    task_id: str,
+    attempt: int,
     repository: str,
     base_branch: str,
     branch: str,
@@ -28,11 +29,15 @@ async def code_task(
 ) -> Any:
     """The one task of the flow ``m3_code_task``: an agent's change, in draft pull requests.
 
+    ``task_id`` and ``attempt`` are neorc's ``neorc.task_id`` and ``neorc.attempts``. Together
+    they name the agent of this attempt of the task.
+
     ``runner`` names one of the worker's runners, the built-in ones and the image's own; empty
     is the worker's default, ``M3_RUNNER``.
     """
     return await run_code_task(
-        run_id=run_id,
+        task_id=task_id,
+        attempt=attempt,
         repository=repository,
         base_branch=base_branch,
         branch=branch,
@@ -47,7 +52,8 @@ async def code_task(
 
 
 async def review_task(
-    run_id: str,
+    task_id: str,
+    attempt: int,
     pull_request: str,
     deadline: datetime,
     runner: str = "",
@@ -59,12 +65,15 @@ async def review_task(
 ) -> Any:
     """A review of a pull request, or the answer to a question about it, on a runner.
 
+    ``task_id`` and ``attempt`` name the agent, as in ``code_task``.
+
     ``runner`` names one of the worker's runners, the built-in ones and the image's own; empty
     is the worker's default, ``M3_RUNNER``. A runner of one's own may ask its own question, on
     its own model: the flow then passes neither.
     """
     return await run_review_task(
-        run_id=run_id,
+        task_id=task_id,
+        attempt=attempt,
         pull_request=pull_request,
         deadline=deadline,
         runner=runner,
