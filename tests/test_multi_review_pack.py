@@ -133,11 +133,13 @@ async def test_each_reviewer_asks_its_own_model_at_its_effort_with_the_instructi
     cluster: LocalCluster,
 ) -> None:
     asked: list[dict[str, Any]] = []
+    named: list[str] = []
 
     class Agent(Runner):
         async def run(self, task: Task, deadline: datetime) -> Outcome:
             inputs: Any = task.inputs
             asked.append(inputs)
+            named.append(str(task.id))
             if "summary" in inputs["answer_schema"]["properties"]:
                 return Outcome(
                     result={"response": {"summary": "ok", "findings": []}, "usage": None}
@@ -168,6 +170,10 @@ async def test_each_reviewer_asks_its_own_model_at_its_effort_with_the_instructi
     assert consolidation["model"] == {"provider": "anthropic", "model": "claude-opus-5-5"}
     assert consolidation["harness"]["settings"] == {"reasoning_effort": "medium"}
     assert '"reviewer": "reviewer-2"' in consolidation["prompt"]
+    # Each agent of the run has a name of its own: its neorc task's id and its attempt.
+    agents = [t for t in await cluster.manager.run_tasks(run.id) if t.queue == "m3-code"]
+    assert sorted(named) == sorted(f"{t.id}-1" for t in agents)
+    assert len(set(named)) == 3
 
 
 async def test_a_row_names_its_harness_and_the_consolidator_its_own_agent(
