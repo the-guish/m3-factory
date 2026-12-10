@@ -44,7 +44,8 @@ def review_task_inputs(
 
 async def run_review_task(
     *,
-    run_id: str,
+    task_id: str,
+    attempt: int,
     pull_request: str,
     deadline: datetime,
     runner: str = "",
@@ -56,6 +57,7 @@ async def run_review_task(
 ) -> Any:
     """Run the review task on the runner that ``runner`` names, and return its result.
 
+    ``task_id`` and ``attempt`` are neorc's, and name the agent of this attempt (``runs.py``).
     ``runner`` names one of the runners this worker offers; empty is the runner of
     ``M3_RUNNER`` (``runs.py``). Raises ``ReviewTaskFailedError`` with the run's error.
     """
@@ -68,5 +70,10 @@ async def run_review_task(
         model=model,
     )
     return await run_task(
-        inputs, run_id=run_id, deadline=deadline, runner=runner, failed=ReviewTaskFailedError
+        inputs,
+        task_id=task_id,
+        attempt=attempt,
+        deadline=deadline,
+        runner=runner,
+        failed=ReviewTaskFailedError,
     )

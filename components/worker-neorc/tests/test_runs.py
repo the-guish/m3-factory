@@ -87,7 +87,9 @@ def test_a_wrong_list_says_its_form(monkeypatch: pytest.MonkeyPatch, listed: str
 
 
 async def test_a_task_names_a_function_of_the_image() -> None:
-    result = await run_task({"text": "hi"}, run_id="r1", deadline=DEADLINE, runner="shout")
+    result = await run_task(
+        {"text": "hi"}, task_id="t1", attempt=1, deadline=DEADLINE, runner="shout"
+    )
 
     assert result == "HI"
 
@@ -97,14 +99,14 @@ async def test_a_named_runner_is_made_once_and_kept_apart_from_the_default(
 ) -> None:
     monkeypatch.setenv("M3_RUNNER", "receipt")
 
-    await run_task({"n": 1}, run_id="r1", deadline=DEADLINE, runner="recorder")
-    await run_task({"n": 2}, run_id="r2", deadline=DEADLINE, runner="recorder")
-    default = await run_task({}, run_id="r3", deadline=DEADLINE, runner="")
+    await run_task({"n": 1}, task_id="t1", attempt=1, deadline=DEADLINE, runner="recorder")
+    await run_task({"n": 2}, task_id="t2", attempt=1, deadline=DEADLINE, runner="recorder")
+    default = await run_task({}, task_id="t3", attempt=1, deadline=DEADLINE, runner="")
 
     assert Recorder.made == 1
     recorder = await the_runner("recorder")
     assert isinstance(recorder, Recorder)
-    assert [task.id for task in recorder.tasks] == ["r1", "r2"]
+    assert [task.id for task in recorder.tasks] == ["t1-1", "t2-1"]
     assert default == "received"
     await close_runner()
     assert recorder.closed
@@ -115,33 +117,38 @@ async def test_the_default_may_be_a_name_of_the_image_s_list(
 ) -> None:
     monkeypatch.setenv("M3_RUNNER", "shout")
 
-    assert await run_task({"text": "a"}, run_id="r1", deadline=DEADLINE) == "A"
+    assert await run_task({"text": "a"}, task_id="t1", attempt=1, deadline=DEADLINE) == "A"
 
 
 async def test_a_task_names_no_import_path() -> None:
     for name in ("acme_runners:shout", "os:system", "nothing"):
         with pytest.raises(RunnerRefusedError, match=rf"^runner={name}: this worker offers no"):
-            await run_task({}, run_id="r1", deadline=DEADLINE, runner=name)
+            await run_task({}, task_id="t1", attempt=1, deadline=DEADLINE, runner=name)
 
 
 async def test_an_error_of_the_run_raises_the_error_asked_for() -> None:
     use_runner(Recorder(Outcome(error="no words")), "recorder")
 
     with pytest.raises(RunFailedError, match=r"^no words$"):
-        await run_task({}, run_id="r1", deadline=DEADLINE, runner="recorder")
+        await run_task({}, task_id="t1", attempt=1, deadline=DEADLINE, runner="recorder")
 
     class Refused(RunFailedError):
         pass
 
     with pytest.raises(Refused):
-        await run_task({}, run_id="r1", deadline=DEADLINE, runner="recorder", failed=Refused)
+        await run_task(
+            {}, task_id="t1", attempt=1, deadline=DEADLINE, runner="recorder", failed=Refused
+        )
 
 
 async def test_a_listed_runner_that_does_not_load_fails_and_the_next_task_tries_again() -> None:
     with pytest.raises(AdapterNotFoundError, match="the module acme_runners has no none"):
-        await run_task({}, run_id="r1", deadline=DEADLINE, runner="missing")
+        await run_task({}, task_id="t1", attempt=1, deadline=DEADLINE, runner="missing")
 
-    assert await run_task({"text": "a"}, run_id="r2", deadline=DEADLINE, runner="shout") == "A"
+    assert (
+        await run_task({"text": "a"}, task_id="t2", attempt=1, deadline=DEADLINE, runner="shout")
+        == "A"
+    )
 
 
 def _pack(packs: Path, name: str, listing: str, modules: dict[str, str]) -> Path:
@@ -185,7 +192,10 @@ async def test_each_pack_brings_the_runners_its_runners_toml_lists(packs: Path) 
     assert offered["echo"] == "echo_runners:run"
     assert offered["shout"] == "acme_runners:shout"
     assert str(loud) in sys.path
-    assert await run_task({"text": "a"}, run_id="r1", deadline=DEADLINE, runner="loud") == "AA"
+    assert (
+        await run_task({"text": "a"}, task_id="t1", attempt=1, deadline=DEADLINE, runner="loud")
+        == "AA"
+    )
 
 
 @pytest.mark.parametrize("taken", ["receipt", "shout"])

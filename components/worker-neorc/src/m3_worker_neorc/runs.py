@@ -199,7 +199,8 @@ def _make(name: str | None) -> Runner:
 async def run_task(
     inputs: Any,
     *,
-    run_id: str,
+    task_id: str,
+    attempt: int,
     deadline: datetime,
     runner: str | None = None,
     failed: type[M3Error] = RunFailedError,
@@ -207,13 +208,17 @@ async def run_task(
     """Run the task with these inputs on the runner that ``runner`` names, and return its result.
 
     ``runner`` is a name this worker offers (``runner_names``); ``None`` or empty is the runner
-    of ``M3_RUNNER``. ``run_id`` is the neorc run's id, and names the task. A task that runs
-    twice, after a lost lease, has the same id. ``deadline`` ends the run.
+    of ``M3_RUNNER``. ``deadline`` ends the run.
+
+    ``task_id`` is the neorc task's id, and ``attempt`` is its attempt, from 1. The task's id is
+    ``<task_id>-<attempt>``, and names the agent. Each task of a run has an agent of its own. A
+    task that runs again, after a lost lease, has a new agent, so a runtime of its last attempt
+    that did not stop blocks nothing.
 
     Raises ``failed``, ``RunFailedError`` by default, with the run's error, and
     ``RunnerRefusedError`` for a runner the worker does not offer.
     """
-    task = Task(id=run_id, inputs=inputs, deadline=deadline)
+    task = Task(id=f"{task_id}-{attempt}", inputs=inputs, deadline=deadline)
     outcome = await (await the_runner(runner)).run(task, deadline)
     if outcome.error is not None:
         raise failed(outcome.error)
