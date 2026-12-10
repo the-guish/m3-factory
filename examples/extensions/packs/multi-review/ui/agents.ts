@@ -22,7 +22,7 @@ const CLAUDE = "nvidia.fabric.claude";
 
 // As multi_review_functions.AGENTS, with the labels of examples/extensions/catalog.toml. OpenCode
 // is off the list: Fabric's adapter takes no effort. Codex runs on the person's ChatGPT plan
-// alone, so its labels leave out the catalog's ", on ChatGPT".
+// alone.
 const HARNESSES: Harness[] = [
   {
     id: CLAUDE,
