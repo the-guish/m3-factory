@@ -173,7 +173,7 @@ finding that one reviewer alone reported is no less real for it."""
 def majority(severities: list[str]) -> str:
     """The severity most of these gave; a tie goes to the more severe."""
     counts = Counter(severities)
-    return min(counts, key=lambda s: (-counts[s], SEVERITIES.index(s)))
+    return min(counts, key=lambda s: (counts[s], -SEVERITIES.index(s)))
 
 
 def problems_of(
