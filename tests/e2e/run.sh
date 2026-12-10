@@ -116,10 +116,17 @@ run_succeeds() {
     printf 'the run %s succeeded, with the output "received"\n' "$1"
 }
 
+# Checks that the worker printed the receipt of the run's one task, at its first attempt: the
+# task's id and its attempt name it.
 worker_received() {
-    compose logs --no-color worker 2>&1 | grep -q "task received $1" ||
-        fail "the worker printed no 'task received $1'"
-    printf 'the worker printed: task received %s\n' "$1"
+    tasks=$(curl --silent --show-error --fail --max-time 30 "$manager/neorc/runs/$1/tasks" \
+        --header "Authorization: Bearer $scheduler") || fail "GET /neorc/runs/$1/tasks failed"
+    task=$(printf '%s' "$tasks" | python3 -I -c 'import json, sys
+(task,) = json.load(sys.stdin)["tasks"]
+print(task["id"])') || fail "the run $1 holds not one task: $tasks"
+    compose logs --no-color worker 2>&1 | grep -q "task received $task-1" ||
+        fail "the worker printed no 'task received $task-1'"
+    printf 'the worker printed: task received %s-1\n' "$task"
 }
 
 step "build the images with examples/extensions/build.sh"
