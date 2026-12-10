@@ -22,7 +22,7 @@ const CLAUDE = "nvidia.fabric.claude";
 
 // As multi_review_functions.AGENTS, with the labels of examples/extensions/catalog.toml. OpenCode
 // is off the list: Fabric's adapter takes no effort. Codex runs on the person's ChatGPT plan
-// alone, so its labels leave out the catalog's ", on ChatGPT".
+// alone.
 const HARNESSES: Harness[] = [
   {
     id: CLAUDE,
@@ -40,8 +40,10 @@ const HARNESSES: Harness[] = [
     label: "Codex",
     efforts: ["low", "medium", "high"],
     models: [
-      { provider: "openai", model: "gpt-5.6-luna", label: "GPT-5.6 Luna" },
       { provider: "openai", model: "gpt-5.6-terra", label: "GPT-5.6 Terra" },
+      { provider: "openai", model: "gpt-6-astra", label: "GPT-6 Astra" },
+      { provider: "openai", model: "gpt-5.6-sol", label: "GPT-5.6 Sol" },
+      { provider: "openai", model: "gpt-5.6-luna", label: "GPT-5.6 Luna" },
     ],
   },
   {

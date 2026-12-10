@@ -166,10 +166,10 @@ def test_a_person_edits_the_reviewers_and_starts_a_review_with_report(page: Page
     expect(models).to_contain_text(["Gemini 4 Neon", "Nemotron 3 Ultra"])
     page.get_by_label("Model of reviewer-3").select_option(label="Gemini 4 Neon")
     page.get_by_label("Effort of reviewer-3").select_option("low")
-    # Codex offers GPT on the person's ChatGPT plan.
+    # Codex offers GPT on the person's ChatGPT plan. Terra, the everyday tier, comes first.
     page.get_by_label("Harness of reviewer-1").select_option("nvidia.fabric.codex")
     expect(page.get_by_label("Model of reviewer-1").locator("option")).to_have_text(
-        ["GPT-5.6 Luna", "GPT-5.6 Terra"]
+        ["GPT-5.6 Terra", "GPT-6 Astra", "GPT-5.6 Sol", "GPT-5.6 Luna"]
     )
     page.get_by_label("Harness of reviewer-1").select_option(CLAUDE)
     page.get_by_label("Model of reviewer-1").select_option(label="Claude Haiku 5.5")
@@ -342,7 +342,7 @@ def test_the_full_cycle_screen_folds_each_review_s_agents(page: Page) -> None:
     expect(deep).to_have_js_property("open", False)
     form.get_by_label("Harness of the implementer").select_option("nvidia.fabric.codex")
     expect(form.get_by_label("Model of the implementer").locator("option:checked")).to_have_text(
-        "GPT-5.6 Luna"
+        "GPT-5.6 Terra"
     )
     form.get_by_label("Task").fill("Add a health check endpoint.")
     form.get_by_label("Repository").fill("example/web")
@@ -353,7 +353,7 @@ def test_the_full_cycle_screen_folds_each_review_s_agents(page: Page) -> None:
     (inputs,) = sent
     assert inputs["implementer_harness"] == "nvidia.fabric.codex"
     assert inputs["implementer_provider"] == "openai"
-    assert inputs["implementer_model"] == "gpt-5.6-luna"
+    assert inputs["implementer_model"] == "gpt-5.6-terra"
     assert inputs["implementer_effort"] == "high"
     hermes = {
         "harness": "nvidia.fabric.hermes",

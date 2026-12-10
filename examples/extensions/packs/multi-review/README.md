@@ -319,7 +319,7 @@ sub-flows, and holds its rules.
 
 ```
 full_cycle_code_review:        prepare ──► round (full_cycle_code_review_round, in a loop of 20) ──► report
-full_cycle_code_review_round:  ledger ──► deep_round (deep_review_round, in a loop of 3) ──► triage (review-triage, external) ──► record
+full_cycle_code_review_round:  ledger ──► deep_round (deep_review_round, in a loop of 3) ──► triage (review-triage, external)
 deep_review_round:             quick_round (quick_review_round, in a loop of 5) ──► deep review (switch: multi_review ──► verify)
 quick_review_round:            the agent's work (switch) ──► ci (ci_fix) ──► review (multi_review) ──► verify
 ```
@@ -353,8 +353,8 @@ quick_review_round:            the agent's work (switch) ──► ci (ci_fix) �
   and its verifier read.
 - **A loop at its last round goes to the person**, with the findings to fix of its last review,
   where neorc would fail the run.
-- **Ignore and Defer hold in the next rounds.** The flow keeps them in one comment of the pull
-  request, its ledger, and tells them to every reviewer.
+- **Ignore and Defer hold in the next rounds.** The run keeps them, in each round's outcome, and
+  the flow tells them to every reviewer. A new run starts with none.
 - **After Ready, the person squashes** the pull request into their branch, and opens a pull
   request from it to `main`. An agent's commits carry no sign-off and no verified signature.
   The flow merges nothing.
@@ -368,10 +368,10 @@ quick_review_round:            the agent's work (switch) ──► ci (ci_fix) �
   task, once every card has its decision. `examples/extensions` adds `review-triage` to
   `M3_FACTORY_CONSOLE_MY_QUEUES`, and gives the console's caller
   `neorc/queues/review-triage:respond`.
-- **The triage has no neorc form.** neorc takes any result, so `record` checks it: one decision
-  of the three and one note per card, and a verdict of `rework` or `ready`. A wrong result fails
-  the run, with the reason. Opened in neorc's own UI, the task offers a text field for its
-  result.
+- **The triage has no neorc form.** neorc takes any result, so `round_outcome` checks it: one
+  decision of the three and one note per card, and a verdict of `rework` or `ready`. A wrong
+  result fails the run, with the reason. Opened in neorc's own UI, the task offers a text field
+  for its result.
 - **The agent** is the person's implementer, Claude Code on Opus 5.5 at `high` by default. Its
   work is one code task, on the code worker's default runner. The fix of `ci_fix` runs on the
   implementer too, on the agent of `MULTI_REVIEW_AGENT`: `ci_agent` hands `ci_fix` the
@@ -379,8 +379,7 @@ quick_review_round:            the agent's work (switch) ──► ci (ci_fix) �
   before any agent works.
   The stand-in agent answers no code task, so the flow takes the real agent, as `ci_fix` does.
 - **The token** is the functions worker's, as for `ci_fix`. The flow also creates the person's
-  branch and writes the ledger: a fine-grained token takes `contents: write` and
-  `pull_requests: write` too.
+  branch: a fine-grained token takes `contents: write` too.
 
 | variable of the functions worker | default | what |
 |---|---|---|

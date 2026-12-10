@@ -1,7 +1,7 @@
 # One round of full_cycle_code_review's loop of the person: the agent works and the reviews run,
 # in the deep loop, then a person triages what is left.
 name: full_cycle_code_review_round
-version: 3.1.0
+version: 3.2.0
 
 inputs:
   task: string
@@ -24,15 +24,14 @@ output: tasks.round_outcome
 
 steps:
   # The instructions of every reviewer of this round: the task, and the findings that a person
-  # ignored or deferred in the rounds before, read from the pull request's ledger. The first
-  # round of a new branch has no pull request yet, and so no ledger.
+  # ignored or deferred in the rounds before. The run keeps those decisions, in each round's
+  # outcome: the first round has none, and so does a new run.
   ledger:
     queue: m3-functions
     handler: multi_review_full_cycle:ledger
     params:
-      repository: inputs.repository
-      work_branch: inputs.work_branch
       task: inputs.task
+      rounds: inputs.rounds
 
   # The deep loop. It ends once a round is clean, or stuck, or the third.
   deep:
@@ -83,7 +82,7 @@ steps:
   # A person decides Fix, Ignore or Defer on each card, with a note, then presses Ready or
   # Rework. Each card shows the verifier's verdict and reason. The pack's screen ui/triage.ts completes it with
   # {"decision": ["fix", "ignore", ...], "notes": ["...", "", ...], "verdict": "ready"}. The task
-  # has no form: record checks the result, and a wrong one fails the run.
+  # has no form: round_outcome checks the result, and a wrong one fails the run.
   triage:
     queue: review-triage
     handler: Decide on each finding of the reviews, then press Ready or Rework.
@@ -94,17 +93,9 @@ steps:
       # UI.
       m3_screen: x/multi-review/triage
 
-  # Writes the findings ignored and deferred to the ledger, a comment of the pull request.
-  record:
-    queue: m3-functions
-    handler: multi_review_full_cycle:record
-    params:
-      brief: tasks.triage_brief
-      triage: tasks.triage
-
   # The round: the reviews, each finding with the person's decision, and Ready or Rework. No
   # agent works here: on Rework, the agent of the next round starts with the findings marked
-  # Fix. The sub-flow's output.
+  # Fix, and ledger reads the findings ignored and deferred. The sub-flow's output.
   round_outcome:
     queue: m3-functions
     handler: multi_review_full_cycle:round_outcome
@@ -112,4 +103,3 @@ steps:
       rounds: flows.deep_round
       brief: tasks.triage_brief
       triage: tasks.triage
-      recorded: tasks.record
