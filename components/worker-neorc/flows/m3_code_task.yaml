@@ -4,7 +4,7 @@
 # One task, on the queue m3-code, which the neorc worker of components/worker-neorc/ serves.
 # Its handler is m3_tasks:code_task, in that worker's code location, neorc-code/.
 name: m3_code_task
-version: 2.0.0
+version: 2.0.1
 
 inputs:
   repository: string
@@ -32,8 +32,9 @@ steps:
     queue: m3-code
     handler: m3_tasks:code_task
     params:
-      # The run's id names the task.
-      run_id: neorc.flow_run_id
+      # The task's id and its attempt name the agent.
+      task_id: neorc.task_id
+      attempt: neorc.attempts
       repository: inputs.repository
       base_branch: inputs.base_branch
       branch: inputs.branch

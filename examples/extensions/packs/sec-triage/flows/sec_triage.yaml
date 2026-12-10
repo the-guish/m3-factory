@@ -15,7 +15,7 @@
 #
 # The screen "Security triage" starts its runs, with triage_runner "sec-triage".
 name: sec_triage
-version: 1.0.1
+version: 1.0.2
 
 inputs:
   # The link of the pull request, such as https://github.com/example/web/pull/7. The code worker
@@ -33,7 +33,8 @@ steps:
     queue: m3-code
     handler: m3_tasks:review_task
     params:
-      run_id: neorc.flow_run_id
+      task_id: neorc.task_id
+      attempt: neorc.attempts
       pull_request: inputs.pull_request
       deadline: inputs.deadline
       runner: inputs.triage_runner
@@ -48,7 +49,8 @@ steps:
     queue: m3-code
     handler: m3_tasks:review_task
     params:
-      run_id: neorc.flow_run_id
+      task_id: neorc.task_id
+      attempt: neorc.attempts
       pull_request: inputs.pull_request
       deadline: inputs.deadline
       # sec-review-deep or sec-review, as pick_reviewer chose.

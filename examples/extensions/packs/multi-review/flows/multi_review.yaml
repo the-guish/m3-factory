@@ -18,7 +18,7 @@
 # It has no screen of its own: other flows call it as a sub-flow, such as review_with_report of
 # this pack, whose screen starts the runs.
 name: multi_review
-version: 2.0.0
+version: 2.0.1
 
 inputs:
   # The link of the pull request, such as https://github.com/example/web/pull/7. The code worker
@@ -53,7 +53,8 @@ steps:
         queue: m3-code
         handler: m3_tasks:review_task
         params:
-          run_id: neorc.flow_run_id
+          task_id: neorc.task_id
+          attempt: neorc.attempts
           pull_request: inputs.pull_request
           deadline: inputs.deadline
           # This reviewer's brief.
@@ -72,7 +73,8 @@ steps:
     queue: m3-code
     handler: m3_tasks:review_task
     params:
-      run_id: neorc.flow_run_id
+      task_id: neorc.task_id
+      attempt: neorc.attempts
       pull_request: inputs.pull_request
       deadline: inputs.deadline
       prompt: tasks.collect

@@ -19,7 +19,7 @@ the neorc worker receives it, claims it, and calls the handler with the run's in
 
 | input | holds |
 |---|---|
-| `run_id` | the run's id, from `neorc.flow_run_id`: it names the task |
+| `task_id`, `attempt` | the task's id and its attempt, from `neorc.task_id` and `neorc.attempts`: they name the agent |
 | `repository`, `base_branch` | the repository, as `owner/name`, and the branch the agent starts from |
 | `branch` | the task's branch, under `m3/`: the worker pushes it by force and opens its draft from it |
 | `prompt` | the task's description |
@@ -40,7 +40,7 @@ It reads a pull request, and answers: a review, or the answer to a runner's ques
 
 | input | holds |
 |---|---|
-| `run_id` | the run's id, from `neorc.flow_run_id` |
+| `task_id`, `attempt` | the task's id and its attempt, from `neorc.task_id` and `neorc.attempts` |
 | `pull_request` | the link of the pull request |
 | `deadline` | when the task ends, as a datetime |
 | `runner` | a runner the worker offers, or empty for its default |
@@ -116,4 +116,4 @@ neorc runs the flow in one process, with the stand-in runner:
           "model_provider": "anthropic", "model": "claude-opus-5-5",
           "deadline": {"$datetime": "2100-01-01T00:00:00+00:00"}}'
 
-It prints `task received` with the run's id, then the run's output, `"received"`.
+It prints `task received` with the task's id and its attempt, then the run's output, `"received"`.
